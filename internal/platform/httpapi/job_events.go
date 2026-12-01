@@ -75,17 +75,25 @@ func (a *API) streamJobEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	jobEventHeaders(w)
 	var seq int64
+	hasLastID := false
 	if rawLast := strings.TrimSpace(r.Header.Get("Last-Event-ID")); rawLast != "" {
 		if parsed, parseErr := strconv.ParseInt(rawLast, 10, 64); parseErr == nil && parsed >= 0 {
 			seq = parsed
+			hasLastID = true
 		}
 	}
 	ticker := time.NewTicker(jobEventInterval)
 	defer ticker.Stop()
 	for {
-		seq++
 		// There is no event journal. Recheck the cookie before each hint.
-		if r.Context().Err() != nil || !a.authorized(r) || !writeJobHeartbeatSeq(w, controller, seq) {
+		var ok bool
+		if hasLastID {
+			seq++
+			ok = r.Context().Err() == nil && a.authorized(r) && writeJobHeartbeatSeq(w, controller, seq)
+		} else {
+			ok = r.Context().Err() == nil && a.authorized(r) && writeJobHeartbeat(w, controller)
+		}
+		if !ok {
 			return
 		}
 		select {
@@ -103,14 +111,24 @@ func jobEventHeaders(w http.ResponseWriter) {
 }
 
 func writeJobHeartbeat(w http.ResponseWriter, controller *http.ResponseController) bool {
-	return writeJobHeartbeatSeq(w, controller, 1)
+	if err := controller.SetWriteDeadline(time.Now().Add(jobEventWriteTimeout)); err != nil {
+		return false
+	}
+	if _, err := io.WriteString(w, "event: tick\ndata: {}\n\n"); err != nil {
+		return false
+	}
+	if err := controller.Flush(); err != nil {
+		return false
+	}
+	// The deadline covers only the write/flush, not the idle heartbeat gap.
+	return controller.SetWriteDeadline(time.Time{}) == nil
 }
 
 func writeJobHeartbeatSeq(w http.ResponseWriter, controller *http.ResponseController, seq int64) bool {
 	if err := controller.SetWriteDeadline(time.Now().Add(jobEventWriteTimeout)); err != nil {
 		return false
 	}
-	frame := "id: " + strconv.FormatInt(seq, 10) + "\nretry: " + strconv.FormatInt(jobEventInterval.Milliseconds(), 10) + "\nevent: tick\ndata: {}\n\n"
+	frame := "event: tick\nid: " + strconv.FormatInt(seq, 10) + "\nretry: " + strconv.FormatInt(jobEventInterval.Milliseconds(), 10) + "\ndata: {}\n\n"
 	if _, err := io.WriteString(w, frame); err != nil {
 		return false
 	}
