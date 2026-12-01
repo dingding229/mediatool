@@ -71,6 +71,9 @@
 | HEAD | `/api/external/v1/strm/{id}/content` | management | 未检出静态使用 |  |
 | GET | `/api/external/v1/transfers` | management | 未检出静态使用 |  |
 | HEAD | `/api/external/v1/transfers` | management | 未检出静态使用 |  |
+| GET | `/api/v1/dashboard/summary` | management | 首页聚合摘要（含 5 步配置引导进度） | `internal/platform/httpapi/dashboard_summary.go` |
+| HEAD | `/api/v1/dashboard/summary` | management | 首页聚合摘要 HEAD 探活 | `internal/platform/httpapi/dashboard_summary.go` |
+| POST | `/api/v1/settings/network-proxy/test` | management | 网络代理独立连通性测试 | `internal/platform/httpapi/network_proxy.go` |
 | POST | `/api/v1/auth/login` | management | 前端直接调用 | `web/src/stores/auth.ts:9` |
 | POST | `/api/v1/auth/logout` | management | 前端直接调用 | `web/src/stores/auth.ts:11` |
 | POST | `/api/v1/auth/password` | management | 前端直接调用 | `web/src/stores/auth.ts:12` |

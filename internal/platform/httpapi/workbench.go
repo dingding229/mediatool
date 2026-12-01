@@ -89,8 +89,30 @@ func (a *API) readLogs(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "logs_unavailable", "日志存储未启动")
 		return
 	}
+	q := r.URL.Query()
+	if q.Has("page") || q.Has("pageSize") {
+		page, pe := queryInt(q, "page", 1, 1, 1000)
+		size, se := queryInt(q, "pageSize", 100, 1, 500)
+		if pe != nil || se != nil {
+			fail(w, 400, "invalid_limit", "页码或条数无效")
+			return
+		}
+		out, err := a.Deps.Logs.Query(r.Context(), logging.Query{Level: q.Get("level"), Page: page, PageSize: size})
+		if err != nil {
+			fail(w, 400, "logs_unavailable", "日志查询失败，级别或条数无效")
+			return
+		}
+		write(w, 200, map[string]any{
+			"items":    out.Items,
+			"total":    out.Total,
+			"page":     page,
+			"pageSize": size,
+			"hasNext":  page*size < out.Total,
+		})
+		return
+	}
 	limit := 100
-	if raw := r.URL.Query().Get("limit"); raw != "" {
+	if raw := q.Get("limit"); raw != "" {
 		n, e := strconv.Atoi(raw)
 		if e != nil {
 			fail(w, 400, "invalid_limit", "条数无效")
@@ -98,7 +120,7 @@ func (a *API) readLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	v, err := a.Deps.Logs.Read(r.URL.Query().Get("level"), limit)
+	v, err := a.Deps.Logs.Read(q.Get("level"), limit)
 	if err != nil {
 		fail(w, 400, "logs_unavailable", "日志查询失败，级别或条数无效")
 		return

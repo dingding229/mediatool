@@ -200,7 +200,13 @@ func (r Repository) AllowObservation(ctx context.Context, id, label string, revi
 	return r.AddObservation(ctx, id, label, revision, "whitelist")
 }
 func (r Repository) AddObservation(ctx context.Context, id, label string, revision int64, list string) (Policy, error) {
-	if !validObservationID(id) || revision < 1 || list != "whitelist" && list != "blacklist" {
+	return r.AddObservationWithMatch(ctx, id, label, revision, list, "exact", "")
+}
+func (r Repository) AddObservationWithMatch(ctx context.Context, id, label string, revision int64, list, matchType, customUA string) (Policy, error) {
+	if matchType == "" {
+		matchType = "exact"
+	}
+	if !validObservationID(id) || revision < 1 || (list != "whitelist" && list != "blacklist") || (matchType != "exact" && matchType != "prefix" && matchType != "contains") {
 		return Policy{}, ErrInvalid
 	}
 	tx, err := r.begin(ctx)
@@ -223,13 +229,17 @@ func (r Repository) AddObservation(ctx context.Context, id, label string, revisi
 	if err != nil {
 		return p, ErrUnavailable
 	}
+	targetUA := ua
+	if trimmed := strings.TrimSpace(customUA); trimmed != "" {
+		targetUA = trimmed
+	}
 	rules := &p.Rules
 	if list == "blacklist" {
 		rules = &p.BlacklistRules
 	}
 	duplicate := false
 	for i, r := range *rules {
-		if r.MatchType == "exact" && r.UserAgent == ua {
+		if r.MatchType == matchType && r.UserAgent == targetUA {
 			(*rules)[i].Enabled = true
 			if label != "" {
 				(*rules)[i].Label = label
@@ -238,7 +248,7 @@ func (r Repository) AddObservation(ctx context.Context, id, label string, revisi
 		}
 	}
 	if !duplicate {
-		*rules = append(*rules, Rule{Label: label, MatchType: "exact", UserAgent: ua, Enabled: true})
+		*rules = append(*rules, Rule{Label: label, MatchType: matchType, UserAgent: targetUA, Enabled: true})
 	}
 	if err = p.Validate(); err != nil {
 		return p, err

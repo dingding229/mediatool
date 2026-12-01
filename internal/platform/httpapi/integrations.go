@@ -55,7 +55,7 @@ func (a *API) saveIntegration(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if exists {
-			fail(w, 409, "tmdb_already_configured", "TMDB仅配置一个API Token，请在系统设置编辑现有Token")
+			fail(w, 409, "tmdb_already_configured", "TMDB 仅配置一个 API Token，请在「连接 › TMDB / 代理」编辑现有 Token")
 			return
 		}
 	}
@@ -72,7 +72,9 @@ func (a *API) saveIntegration(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			in.Name = t.Name
-			in.Enabled = true
+			if id == "" {
+				in.Enabled = true
+			}
 			in.Settings["endpoint"] = t.Domain
 		}
 	}
@@ -116,18 +118,20 @@ func (a *API) saveIntegration(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	draft := !in.Enabled && len(values) == 0 || in.Kind == "open115" && values["accessToken"] == ""
+	skipProbe := draft || ((heartbeatInput(in.Kind) || in.Kind == "ptsite") && !in.Enabled)
 	var result integrations.CheckResult
-	if !draft && !(heartbeatInput(in.Kind) && !in.Enabled) {
+	if !skipProbe {
 		candidate := integrations.Credentials{Record: integrations.Record{ID: id, Kind: in.Kind, Name: in.Name, Settings: in.Settings, Enabled: in.Enabled}, Values: values}
 		var err error
 		result, err = a.Deps.Integrations.ProbeCredentials(ctx, candidate)
 		if err != nil || !result.Passed {
-			fail(w, 400, "connection_validation_failed", "保存前连接验证失败："+result.Message)
+			msg, reason := classifyConnectError(result.Message, err)
+			failReason(w, 400, "connection_validation_failed", "保存前连接验证失败："+msg, reason)
 			return
 		}
 	}
 	var probe *integrations.CheckResult
-	if !draft && !(heartbeatInput(in.Kind) && !in.Enabled) {
+	if !skipProbe {
 		probe = &result
 	}
 	record, err := a.Deps.Integrations.SaveProbed(ctx, id, in, probe)

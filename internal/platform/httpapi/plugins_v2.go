@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dingding229/mediatool-plugin/sdk/contracts"
@@ -107,6 +109,17 @@ func (a *API) pluginV2Catalog(w http.ResponseWriter, r *http.Request) {
 		pluginV2Error(w, e)
 		return
 	}
+	if q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))); q != "" {
+		filtered := make([]pluginv2.Definition, 0, len(out))
+		for _, d := range out {
+			if strings.Contains(strings.ToLower(d.Manifest.ID), q) ||
+				strings.Contains(strings.ToLower(d.Manifest.Name), q) ||
+				strings.Contains(strings.ToLower(d.Manifest.Description), q) {
+				filtered = append(filtered, d)
+			}
+		}
+		out = filtered
+	}
 	total := len(out)
 	if start > total {
 		start = total
@@ -145,9 +158,25 @@ func (a *API) pluginV2List(w http.ResponseWriter, r *http.Request) {
 		pluginV2Error(w, e)
 		return
 	}
-	out, e := s.List(r.Context(), start, limit)
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	var out []pluginv2.Instance
+	var total int
+	if filterable, ok := s.(interface {
+		ListFiltered(context.Context, int, int, string) ([]pluginv2.Instance, int, error)
+	}); ok {
+		out, total, e = filterable.ListFiltered(r.Context(), start, limit, q)
+	} else {
+		out, e = s.List(r.Context(), start, limit)
+		total = len(out)
+	}
 	if e != nil {
 		pluginV2Error(w, e)
+		return
+	}
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
+	if r.URL.Query().Get("format") == "paged" {
+		pageNum := start/limit + 1
+		write(w, 200, map[string]any{"items": out, "total": total, "page": pageNum, "pageSize": limit})
 		return
 	}
 	write(w, 200, out)

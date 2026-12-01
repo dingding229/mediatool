@@ -66,6 +66,23 @@ func (a *API) syncSiteMetrics(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "metrics_unavailable", "账号读取失败")
 		return
 	}
+	if in.AccountID != "" {
+		found := false
+		for _, p := range profiles {
+			if p.Kind == "ptsite" && p.ID == in.AccountID {
+				found = true
+				if !p.Enabled {
+					fail(w, 400, "site_account_disabled", "该站点账号已停用，请先启用后再执行采集")
+					return
+				}
+				break
+			}
+		}
+		if !found {
+			fail(w, 404, "site_account_not_found", "未找到指定站点账号")
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
 	defer cancel()
 	done, failed := 0, 0

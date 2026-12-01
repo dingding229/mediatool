@@ -101,6 +101,11 @@ func (e Engine) managed(ctx context.Context, out Page, q, kind, category string)
 	if err := e.DB.QueryRow(ctx, sql+`SELECT count(*) FROM entries`, args...).Scan(&out.Total); err != nil {
 		return out, ErrUnavailable
 	}
+	if parent == "" {
+		out.WorkTotal = out.Total
+	} else if out.Total > 0 {
+		out.WorkTotal = 1
+	}
 	args = append(args, out.PageSize, (out.Page-1)*out.PageSize)
 	rows, err := e.DB.Query(ctx, sql+`SELECT id,title,item_year,media_type,overview,poster,file_path,state,season,episode,type,category_id,catalog_bytes,episode_count,coalesce(resolution,''),version_count FROM entries ORDER BY `+order+fmt.Sprintf(` LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
 	if err != nil {

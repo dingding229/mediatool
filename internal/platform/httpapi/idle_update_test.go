@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"media-tool/internal/modules/accounts"
+	"media-tool/internal/modules/idleupdate"
 	"media-tool/internal/platform/auth"
 	"media-tool/internal/platform/updateidle"
 	"media-tool/tests/fixtures"
@@ -110,7 +111,7 @@ func TestT14PasswordReauthenticationPersistsOnlyScopedGrantAndNoSecretAudit(t *t
 		t.Fatal(e)
 	}
 	logs := &bytes.Buffer{}
-	h := New(c, Dependencies{DB: store.DB, Logger: slog.New(slog.NewTextHandler(logs, nil))})
+	h := New(c, Dependencies{DB: store.DB, Logger: slog.New(slog.NewTextHandler(logs, nil)), IdleUpdater: idleupdate.New(store.DB, fakeAvailableUpdater{}, nil)})
 	call := func(password string) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(map[string]any{"enabled": true, "startTime": "23:00", "endTime": "05:00", "quietMinutes": 60, "revision": 1, "password": password, "confirm": true})
 		r := httptest.NewRequest("PUT", "/api/v1/system/online-update/idle", bytes.NewReader(body))

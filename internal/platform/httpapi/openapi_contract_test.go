@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -34,13 +35,22 @@ func TestRuntimeManagementRegistrationsMatchOpenAPI(t *testing.T) {
 		t.Fatal(e)
 	}
 	var doc struct {
+		StaticMounts []struct {
+			Path string `json:"path"`
+			MIME string `json:"mime"`
+		} `json:"x-static-mounts"`
 		Paths map[string]map[string]struct {
-			Listener     string `json:"x-listener"`
-			Registration string `json:"x-go-registration"`
-		}
+			Listener     string                `json:"x-listener"`
+			Registration string                `json:"x-go-registration"`
+			DynamicMount bool                  `json:"x-dynamic-mount"`
+			Security     []map[string][]string `json:"security"`
+		} `json:"paths"`
 	}
 	if e = json.Unmarshal(raw, &doc); e != nil {
 		t.Fatal(e)
+	}
+	if len(doc.StaticMounts) < 5 {
+		t.Fatalf("expected x-static-mounts PWA inventory, got %d", len(doc.StaticMounts))
 	}
 	actual, documented := map[string]bool{}, map[string]bool{}
 	for _, p := range m.patterns {
@@ -49,11 +59,36 @@ func TestRuntimeManagementRegistrationsMatchOpenAPI(t *testing.T) {
 		}
 		actual[p] = true
 	}
-	for _, methods := range doc.Paths {
-		for _, op := range methods {
-			if op.Listener == "management" {
-				documented[op.Registration] = true
+	dynamicMounts := map[string]bool{}
+	for path, methods := range doc.Paths {
+		for method, op := range methods {
+			if op.Listener != "management" {
+				continue
 			}
+			documented[op.Registration] = true
+			if op.DynamicMount {
+				dynamicMounts[path] = true
+			}
+			// Verify (method, path, auth class / external scope) consistency
+			mUpper := strings.ToUpper(method)
+			if strings.HasPrefix(path, "/api/external/v1/") {
+				hasBearer := false
+				for _, sec := range op.Security {
+					for k := range sec {
+						if strings.Contains(strings.ToLower(k), "bearer") || strings.Contains(strings.ToLower(k), "external") {
+							hasBearer = true
+						}
+					}
+				}
+				if !hasBearer {
+					t.Errorf("external route %s %s missing bearer/external security scheme", mUpper, path)
+				}
+			}
+		}
+	}
+	for _, requiredDynamic := range []string{"/api/{path}", "/{path}", "/api/v1/plugin/{instance}/{path}"} {
+		if !dynamicMounts[requiredDynamic] {
+			t.Errorf("expected dynamic mount flag on %s", requiredDynamic)
 		}
 	}
 	if !reflect.DeepEqual(actual, documented) {

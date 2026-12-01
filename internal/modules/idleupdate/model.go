@@ -17,13 +17,15 @@ var ErrConflict = errors.New("闲时更新设置已变化，请刷新后重试")
 var ErrInvalid = errors.New("时间段须为不同的合法HH:mm，安静时长须为15–360分钟整数")
 
 type Policy struct {
-	Enabled      bool   `json:"enabled"`
-	StartTime    string `json:"startTime"`
-	EndTime      string `json:"endTime"`
-	QuietMinutes int    `json:"quietMinutes"`
-	Revision     int64  `json:"revision"`
-	Reason       string `json:"reason"`
-	GrantID      string `json:"-"`
+	Enabled           bool   `json:"enabled"`
+	StartTime         string `json:"startTime"`
+	EndTime           string `json:"endTime"`
+	QuietMinutes      int    `json:"quietMinutes"`
+	Revision          int64  `json:"revision"`
+	Reason            string `json:"reason"`
+	UpdaterAvailable  bool   `json:"updaterAvailable"`
+	UnavailableReason string `json:"unavailableReason,omitempty"`
+	GrantID           string `json:"-"`
 }
 type SaveRequest struct {
 	Enabled      bool   `json:"enabled"`
@@ -115,7 +117,23 @@ func failedReason(err error) string {
 func (s *Service) Get(ctx context.Context) (Policy, error) {
 	var p Policy
 	e := s.DB.QueryRow(ctx, `SELECT enabled,start_time,end_time,quiet_minutes,revision,reason,grant_id FROM idle_update_policy WHERE singleton`).Scan(&p.Enabled, &p.StartTime, &p.EndTime, &p.QuietMinutes, &p.Revision, &p.Reason, &p.GrantID)
-	return p, e
+	if e != nil {
+		return p, e
+	}
+	if s.Updater != nil {
+		st, uerr := s.Updater.IdleStatus(ctx)
+		if uerr == nil && st.Available {
+			p.UpdaterAvailable = true
+		} else {
+			p.UpdaterAvailable = false
+			if st.Reason != "" {
+				p.UnavailableReason = st.Reason
+			} else {
+				p.UnavailableReason = "当前部署未启用在线更新器（如未挂载 docker.sock）"
+			}
+		}
+	}
+	return p, nil
 }
 func (s *Service) audit(ctx context.Context, action string, details any) error {
 	_, e := s.DB.Exec(ctx, `INSERT INTO audit_logs(actor,action,details) VALUES('system:idle-update',$1,$2)`, action, details)

@@ -57,36 +57,70 @@ func (s Store) open(kind, id string, raw []byte) (json.RawMessage, error) {
 	}
 	return out, nil
 }
+func hasDisplayNameColumn(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) bool {
+	var ok bool
+	_ = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='plugin_v2_instances' AND column_name='display_name')`).Scan(&ok)
+	return ok
+}
+func validDisplayName(raw *string) (string, bool) {
+	if raw == nil {
+		return "", true
+	}
+	v := strings.TrimSpace(*raw)
+	if len([]rune(v)) > 64 || strings.ContainsAny(v, "\r\n\x00") {
+		return "", false
+	}
+	return v, true
+}
 func (s Store) List(ctx context.Context, start, limit int) ([]Instance, error) {
+	items, _, err := s.ListFiltered(ctx, start, limit, "")
+	return items, err
+}
+func (s Store) ListFiltered(ctx context.Context, start, limit int, query string) ([]Instance, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if s.DB == nil {
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	if start < 0 || limit < 1 || limit > 200 {
-		return nil, ErrInvalid
+		return nil, 0, ErrInvalid
 	}
-	rows, e := s.DB.Query(ctx, `SELECT i.id::text,plugin_id,desired_state,runtime_state,i.revision,reason,d.manifest,d.availability FROM plugin_v2_instances i JOIN plugin_v2_definitions d ON d.id=i.plugin_id WHERE desired_state<>'absent' ORDER BY i.created_at,i.id LIMIT $1 OFFSET $2`, limit, start)
+	hasDN := hasDisplayNameColumn(ctx, s.DB)
+	q := strings.TrimSpace(query)
+	pattern := "%" + q + "%"
+	dnSelect := "''"
+	dnFilter := ""
+	if hasDN {
+		dnSelect = "i.display_name"
+		dnFilter = " OR i.display_name ILIKE $2"
+	}
+	var total int
+	if e := s.DB.QueryRow(ctx, `SELECT count(*) FROM plugin_v2_instances i JOIN plugin_v2_definitions d ON d.id=i.plugin_id WHERE desired_state<>'absent' AND ($1='' OR i.plugin_id ILIKE $2`+dnFilter+` OR coalesce(d.manifest->>'name','') ILIKE $2 OR coalesce(d.manifest->>'description','') ILIKE $2)`, q, pattern).Scan(&total); e != nil {
+		return nil, 0, e
+	}
+	rows, e := s.DB.Query(ctx, `SELECT i.id::text,plugin_id,`+dnSelect+`,desired_state,runtime_state,i.revision,reason,d.manifest,d.availability FROM plugin_v2_instances i JOIN plugin_v2_definitions d ON d.id=i.plugin_id WHERE desired_state<>'absent' AND ($1='' OR i.plugin_id ILIKE $2`+dnFilter+` OR coalesce(d.manifest->>'name','') ILIKE $2 OR coalesce(d.manifest->>'description','') ILIKE $2) ORDER BY i.created_at,i.id LIMIT $3 OFFSET $4`, q, pattern, limit, start)
 	if e != nil {
-		return nil, e
+		return nil, 0, e
 	}
 	defer rows.Close()
 	out := []Instance{}
 	for rows.Next() {
 		var v Instance
 		var raw []byte
-		if e = rows.Scan(&v.ID, &v.PluginID, &v.Desired, &v.State, &v.Revision, &v.Reason, &raw, &v.Availability); e != nil {
-			return nil, e
+		if e = rows.Scan(&v.ID, &v.PluginID, &v.DisplayName, &v.Desired, &v.State, &v.Revision, &v.Reason, &raw, &v.Availability); e != nil {
+			return nil, 0, e
 		}
 		var m contracts.Manifest
 		if json.Unmarshal(raw, &m) != nil {
-			return nil, ErrUnavailable
+			return nil, 0, ErrUnavailable
 		}
 		meta := metadata(m)
 		v.Metadata = &meta
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 func (s Store) Apply(ctx context.Context, actor string, in Request) (Instance, error) {
 	defer invalidateNameHooks(s.DB)
@@ -242,12 +276,22 @@ func (s Store) apply(ctx context.Context, actor string, in Request) (Instance, e
 		if e = tx.QueryRow(ctx, `SELECT fingerprint FROM plugin_v2_definitions WHERE id=$1`, d.Manifest.ID).Scan(&fp); e != nil || fp != d.Fingerprint {
 			return out, ErrConflict
 		}
+		displayName, ok := validDisplayName(in.DisplayName)
+		if !ok {
+			return out, ErrInvalid
+		}
 		cloneOf := any(nil)
 		if in.Kind == Clone {
 			cloneOf = in.InstanceID
 		}
-		if _, e = tx.Exec(ctx, `INSERT INTO plugin_v2_instances(id,plugin_id,approved_fingerprint,clone_of)VALUES($1,$2,$3,$4)`, id, d.Manifest.ID, d.Fingerprint, cloneOf); e != nil {
-			return out, e
+		if hasDisplayNameColumn(ctx, tx) {
+			if _, e = tx.Exec(ctx, `INSERT INTO plugin_v2_instances(id,plugin_id,display_name,approved_fingerprint,clone_of)VALUES($1,$2,$3,$4,$5)`, id, d.Manifest.ID, displayName, d.Fingerprint, cloneOf); e != nil {
+				return out, e
+			}
+		} else {
+			if _, e = tx.Exec(ctx, `INSERT INTO plugin_v2_instances(id,plugin_id,approved_fingerprint,clone_of)VALUES($1,$2,$3,$4)`, id, d.Manifest.ID, d.Fingerprint, cloneOf); e != nil {
+				return out, e
+			}
 		}
 		if _, e = tx.Exec(ctx, `INSERT INTO plugin_v2_configs(id,ciphertext)VALUES($1,$2)`, id, cipher); e != nil {
 			return out, e
@@ -334,6 +378,10 @@ func (s Store) apply(ctx context.Context, actor string, in Request) (Instance, e
 				return out, e
 			}
 		case Configure:
+			displayName, ok := validDisplayName(in.DisplayName)
+			if !ok {
+				return out, ErrInvalid
+			}
 			if contracts.ValidateJSON(in.Config) != nil || len(in.Config) > 128<<10 {
 				return out, ErrInvalid
 			}
@@ -348,8 +396,14 @@ func (s Store) apply(ctx context.Context, actor string, in Request) (Instance, e
 			if e = tx.QueryRow(ctx, `UPDATE plugin_v2_configs SET ciphertext=$2,revision=revision+1 WHERE id=$1 RETURNING revision`, id, cipher).Scan(&configRevision); e != nil {
 				return out, e
 			}
-			if _, e = tx.Exec(ctx, `UPDATE plugin_v2_instances SET revision=revision+1,grant_revision=grant_revision+1,runtime_state=CASE WHEN generation IS NULL THEN 'stopped' ELSE 'stopping' END,updated_at=now() WHERE id=$1`, id); e != nil {
-				return out, e
+			if in.DisplayName != nil && hasDisplayNameColumn(ctx, tx) {
+				if _, e = tx.Exec(ctx, `UPDATE plugin_v2_instances SET display_name=$2,revision=revision+1,grant_revision=grant_revision+1,runtime_state=CASE WHEN generation IS NULL THEN 'stopped' ELSE 'stopping' END,updated_at=now() WHERE id=$1`, id, displayName); e != nil {
+					return out, e
+				}
+			} else {
+				if _, e = tx.Exec(ctx, `UPDATE plugin_v2_instances SET revision=revision+1,grant_revision=grant_revision+1,runtime_state=CASE WHEN generation IS NULL THEN 'stopped' ELSE 'stopping' END,updated_at=now() WHERE id=$1`, id); e != nil {
+					return out, e
+				}
 			}
 			if e = emitPluginConfig(ctx, tx, id, configRevision); e != nil {
 				return out, e
@@ -387,7 +441,11 @@ func (s Store) apply(ctx context.Context, actor string, in Request) (Instance, e
 }
 func readInstance(ctx context.Context, tx pgx.Tx, id string) (Instance, error) {
 	var out Instance
-	e := tx.QueryRow(ctx, `SELECT id::text,plugin_id,desired_state,runtime_state,revision,reason FROM plugin_v2_instances WHERE id=$1 AND desired_state<>'absent'`, id).Scan(&out.ID, &out.PluginID, &out.Desired, &out.State, &out.Revision, &out.Reason)
+	dnSelect := "''"
+	if hasDisplayNameColumn(ctx, tx) {
+		dnSelect = "display_name"
+	}
+	e := tx.QueryRow(ctx, `SELECT id::text,plugin_id,`+dnSelect+`,desired_state,runtime_state,revision,reason FROM plugin_v2_instances WHERE id=$1 AND desired_state<>'absent'`, id).Scan(&out.ID, &out.PluginID, &out.DisplayName, &out.Desired, &out.State, &out.Revision, &out.Reason)
 	if errors.Is(e, pgx.ErrNoRows) {
 		e = ErrNotFound
 	}
@@ -442,6 +500,10 @@ func (s Store) cloneKV(ctx context.Context, tx pgx.Tx, source, target string) er
 
 func readOperationInstance(ctx context.Context, tx pgx.Tx, id string) (Instance, error) {
 	var out Instance
-	e := tx.QueryRow(ctx, `SELECT id::text,plugin_id,desired_state,runtime_state,revision,reason FROM plugin_v2_instances WHERE id=$1`, id).Scan(&out.ID, &out.PluginID, &out.Desired, &out.State, &out.Revision, &out.Reason)
+	dnSelect := "''"
+	if hasDisplayNameColumn(ctx, tx) {
+		dnSelect = "display_name"
+	}
+	e := tx.QueryRow(ctx, `SELECT id::text,plugin_id,`+dnSelect+`,desired_state,runtime_state,revision,reason FROM plugin_v2_instances WHERE id=$1`, id).Scan(&out.ID, &out.PluginID, &out.DisplayName, &out.Desired, &out.State, &out.Revision, &out.Reason)
 	return out, e
 }

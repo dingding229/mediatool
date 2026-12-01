@@ -95,6 +95,7 @@ type Envelope struct {
 type APIError struct {
 	Code    string       `json:"code"`
 	Message string       `json:"message"`
+	Reason  string       `json:"reason,omitempty"`
 	Flow    *flow.Status `json:"flow,omitempty"`
 }
 
@@ -285,6 +286,8 @@ func newWithMux(c config.Config, d Dependencies, mux routeRegistrar) http.Handle
 	mux.HandleFunc("GET /api/v1/subscriptions/{id}/history", a.protected(a.subscriptionHistory))
 	mux.HandleFunc("GET /api/v1/settings/network-proxy", a.protected(a.networkProxy))
 	mux.HandleFunc("PUT /api/v1/settings/network-proxy", a.protected(a.networkProxy))
+	mux.HandleFunc("POST /api/v1/settings/network-proxy/test", a.protected(a.testNetworkProxy))
+	mux.HandleFunc("GET /api/v1/dashboard/summary", a.protected(a.dashboardSummary))
 	mux.HandleFunc("GET /api/v1/system/runtime", a.protected(a.runtimeSummary))
 	mux.HandleFunc("GET /api/v1/search/{id}", a.protected(a.getSearch))
 	mux.HandleFunc("POST /api/v1/downloads/manual/{id}/retry", a.protected(a.retryManualDownload))
@@ -549,6 +552,12 @@ func write(w http.ResponseWriter, status int, data any) {
 func fail(w http.ResponseWriter, status int, code, message string) {
 	if checkedErr := httpjson.Write(w, status, Envelope{Error: &APIError{Code: code, Message: message}}); checkedErr != nil {
 		deferutil.Report(checkedErr, "internal/platform/httpapi/api.go:fail")
+		return
+	}
+}
+func failReason(w http.ResponseWriter, status int, code, message, reason string) {
+	if checkedErr := httpjson.Write(w, status, Envelope{Error: &APIError{Code: code, Message: message, Reason: reason}}); checkedErr != nil {
+		deferutil.Report(checkedErr, "internal/platform/httpapi/api.go:failReason")
 		return
 	}
 }

@@ -82,6 +82,7 @@ type Definition struct {
 type Instance struct {
 	ID           string       `json:"id"`
 	PluginID     string       `json:"pluginId"`
+	DisplayName  string       `json:"displayName,omitempty"`
 	Desired      Desired      `json:"desiredState"`
 	State        State        `json:"state"`
 	Revision     int64        `json:"revision"`
@@ -94,6 +95,7 @@ type Request struct {
 	Kind             Operation       `json:"kind"`
 	InstanceID       string          `json:"instanceId,omitempty"`
 	PluginID         string          `json:"pluginId,omitempty"`
+	DisplayName      *string         `json:"displayName,omitempty"`
 	Fingerprint      string          `json:"fingerprint"`
 	ExpectedRevision int64           `json:"expectedRevision"`
 	Confirm          bool            `json:"confirm"`

@@ -5,6 +5,8 @@ import (
 	"io"
 	"media-tool/internal/platform/auth"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -72,11 +74,18 @@ func (a *API) streamJobEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jobEventHeaders(w)
+	var seq int64
+	if rawLast := strings.TrimSpace(r.Header.Get("Last-Event-ID")); rawLast != "" {
+		if parsed, parseErr := strconv.ParseInt(rawLast, 10, 64); parseErr == nil && parsed >= 0 {
+			seq = parsed
+		}
+	}
 	ticker := time.NewTicker(jobEventInterval)
 	defer ticker.Stop()
 	for {
+		seq++
 		// There is no event journal. Recheck the cookie before each hint.
-		if r.Context().Err() != nil || !a.authorized(r) || !writeJobHeartbeat(w, controller) {
+		if r.Context().Err() != nil || !a.authorized(r) || !writeJobHeartbeatSeq(w, controller, seq) {
 			return
 		}
 		select {
@@ -94,10 +103,15 @@ func jobEventHeaders(w http.ResponseWriter) {
 }
 
 func writeJobHeartbeat(w http.ResponseWriter, controller *http.ResponseController) bool {
+	return writeJobHeartbeatSeq(w, controller, 1)
+}
+
+func writeJobHeartbeatSeq(w http.ResponseWriter, controller *http.ResponseController, seq int64) bool {
 	if err := controller.SetWriteDeadline(time.Now().Add(jobEventWriteTimeout)); err != nil {
 		return false
 	}
-	if _, err := io.WriteString(w, "event: tick\ndata: {}\n\n"); err != nil {
+	frame := "id: " + strconv.FormatInt(seq, 10) + "\nretry: " + strconv.FormatInt(jobEventInterval.Milliseconds(), 10) + "\nevent: tick\ndata: {}\n\n"
+	if _, err := io.WriteString(w, frame); err != nil {
 		return false
 	}
 	if err := controller.Flush(); err != nil {

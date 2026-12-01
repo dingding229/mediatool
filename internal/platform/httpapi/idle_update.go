@@ -55,6 +55,23 @@ func (a *API) saveIdleUpdate(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		var u idleupdate.Updater
+		if a.Deps.IdleUpdater != nil {
+			u = a.Deps.IdleUpdater.Updater
+		} else {
+			u = a.onlineUpdater()
+		}
+		if u != nil {
+			st, uerr := u.IdleStatus(r.Context())
+			if uerr != nil || !st.Available {
+				msg := st.Reason
+				if msg == "" {
+					msg = "当前部署未启用在线更新器，无法开启闲时自动更新"
+				}
+				fail(w, 400, "online_update_unavailable", msg)
+				return
+			}
+		}
 	}
 	account, e := a.sessionAccount(r)
 	if e != nil {

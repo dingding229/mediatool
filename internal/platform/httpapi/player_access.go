@@ -132,9 +132,11 @@ func (a *API) playerObservations(w http.ResponseWriter, r *http.Request) {
 }
 func (a *API) allowPlayerObservation(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Revision int64  `json:"revision"`
-		Label    string `json:"label"`
-		Confirm  bool   `json:"confirm"`
+		Revision  int64  `json:"revision"`
+		Label     string `json:"label"`
+		MatchType string `json:"matchType"`
+		UserAgent string `json:"userAgent"`
+		Confirm   bool   `json:"confirm"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -149,7 +151,7 @@ func (a *API) allowPlayerObservation(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "/block") {
 		list = "blacklist"
 	}
-	p, err := a.playerAccessRepo().AddObservation(ctx, r.PathValue("id"), in.Label, in.Revision, list)
+	p, err := a.playerAccessRepo().AddObservationWithMatch(ctx, r.PathValue("id"), in.Label, in.Revision, list, in.MatchType, in.UserAgent)
 	if err != nil {
 		playerAccessError(w, err)
 		return

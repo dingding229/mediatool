@@ -37,6 +37,7 @@ type Item struct {
 type Page struct {
 	Items      []Item     `json:"items"`
 	Total      int        `json:"total"`
+	WorkTotal  int        `json:"workTotal"`
 	Page       int        `json:"page"`
 	PageSize   int        `json:"pageSize"`
 	Source     string     `json:"source"`

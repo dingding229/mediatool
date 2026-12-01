@@ -139,8 +139,12 @@ func TestSchemaReferencesErrorsAndProtocolBoundaries(t *testing.T) {
 		case map[string]any:
 			if ref, ok := v["$ref"].(string); ok {
 				prefix := "#/components/schemas/"
-				responses := doc["components"].(map[string]any)["responses"].(map[string]any)
-				if (!strings.HasPrefix(ref, prefix) || schemas[strings.TrimPrefix(ref, prefix)] == nil) && (!strings.HasPrefix(ref, "#/components/responses/") || responses[strings.TrimPrefix(ref, "#/components/responses/")] == nil) {
+				responses, _ := doc["components"].(map[string]any)["responses"].(map[string]any)
+				hdrs, _ := doc["components"].(map[string]any)["headers"].(map[string]any)
+				validSchema := strings.HasPrefix(ref, prefix) && schemas[strings.TrimPrefix(ref, prefix)] != nil
+				validResp := strings.HasPrefix(ref, "#/components/responses/") && responses[strings.TrimPrefix(ref, "#/components/responses/")] != nil
+				validHdr := strings.HasPrefix(ref, "#/components/headers/") && hdrs[strings.TrimPrefix(ref, "#/components/headers/")] != nil
+				if !validSchema && !validResp && !validHdr {
 					t.Error("dangling schema ref", ref)
 				}
 			}

@@ -134,8 +134,36 @@ func (a *API) listAPICalls(w http.ResponseWriter, r *http.Request) {
 	if !a.externalReady(w) {
 		return
 	}
+	q := r.URL.Query()
+	if q.Has("page") || q.Has("pageSize") {
+		page, pe := queryInt(q, "page", 1, 1, 1000)
+		size, se := queryInt(q, "pageSize", 50, 1, 100)
+		if pe != nil || se != nil {
+			fail(w, 400, "invalid_limit", "页码或每页条数无效")
+			return
+		}
+		fetch := min(page*size+1, 1000)
+		all, e := a.apiKeys().Calls(r.Context(), q.Get("keyId"), fetch)
+		if e != nil {
+			fail(w, 503, "api_calls_unavailable", "调用记录读取失败")
+			return
+		}
+		start := (page - 1) * size
+		if start > len(all) {
+			start = len(all)
+		}
+		end := min(start+size, len(all))
+		write(w, 200, map[string]any{
+			"items":    all[start:end],
+			"total":    len(all),
+			"page":     page,
+			"pageSize": size,
+			"hasNext":  len(all) > end,
+		})
+		return
+	}
 	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
+	if raw := q.Get("limit"); raw != "" {
 		v, e := strconv.Atoi(raw)
 		if e != nil || v < 1 || v > 100 {
 			fail(w, 400, "invalid_limit", "调用记录条数须为1–100")
@@ -143,7 +171,7 @@ func (a *API) listAPICalls(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = v
 	}
-	out, e := a.apiKeys().Calls(r.Context(), r.URL.Query().Get("keyId"), limit)
+	out, e := a.apiKeys().Calls(r.Context(), q.Get("keyId"), limit)
 	if e != nil {
 		fail(w, 503, "api_calls_unavailable", "调用记录读取失败")
 		return

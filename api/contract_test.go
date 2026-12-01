@@ -907,7 +907,7 @@ func (s *source) build(t *testing.T) object {
 		}
 	}
 	schemes := object{"AdminSession": object{"type": "apiKey", "in": "cookie", "name": "media_tool_session", "description": "管理员持久会话Cookie；state-changing操作另需X-Requested-With及同源检查。"}, "ExternalAPIKey": object{"type": "http", "scheme": "bearer", "bearerFormat": "JWT", "description": "无exp的HS256 JWT；先验签再查jti状态与scope，撤销后新请求立即拒绝，不接受管理员Cookie或STRM key。"}, "STRMKey": object{"type": "apiKey", "in": "query", "name": "apiKey", "description": "稳定STRM resolver授予或管理员配置key，不是临时CDN URL。"}, "EmbyToken": object{"type": "apiKey", "in": "header", "name": "X-Emby-Token", "description": "仅原生媒体用户token；兼容api_key查询别名详见FRONTEND_API。"}, "PluginAPIKey": object{"type": "apiKey", "in": "header", "name": "X-API-Key", "description": "仅descriptor.auth=apikey。"}, "PluginBearer": object{"type": "http", "scheme": "bearer", "description": "仅descriptor.auth=bearer，不能与X-API-Key混用。"}}
-	s.schemas["ErrorEnvelope"] = object{"type": "object", "required": []string{"error"}, "properties": object{"error": object{"type": "object", "required": []string{"code", "message"}, "properties": object{"code": object{"type": "string"}, "message": object{"type": "string"}, "flow": object{"$ref": "#/components/schemas/FlowStatus"}}}}, "additionalProperties": false}
+	s.schemas["ErrorEnvelope"] = object{"type": "object", "required": []string{"error"}, "properties": object{"error": object{"type": "object", "required": []string{"code", "message"}, "properties": object{"code": object{"type": "string"}, "message": object{"type": "string"}, "reason": object{"type": "string"}, "flow": object{"$ref": "#/components/schemas/FlowStatus"}}}}, "additionalProperties": false}
 	s.schemas["FlowStatus"] = object{"type": "object", "required": []string{"phase", "retryable", "nextAction", "reason"}, "properties": object{"phase": object{"type": "string", "enum": []string{"approve", "complete", "download", "execute", "inspect", "organize", "preview", "strm", "verify"}}, "retryable": object{"type": "boolean"}, "nextAction": object{"type": "string", "description": "动作提示，不是授权；unknown不得自动重放。"}, "reason": object{"type": "string"}}}
 	seen := map[string]bool{}
 	for _, pattern := range actual {
@@ -1286,7 +1286,130 @@ func (s *source) build(t *testing.T) object {
 		}
 	}
 
-	return object{"openapi": "3.1.0", "info": object{"title": "Media Tool frontend and mounted protocol API", "version": "1.0.0", "description": "API 文档版本独立于程序构建版本；程序版本通过 /api/v1/system/version 读取。由实际路由注册与Go DTO派生；JSON是YAML1.2兼容写法，无新增运行依赖。schema79；说明与示例见docs/FRONTEND_API.md。"}, "servers": []any{object{"url": "/"}}, "paths": paths, "components": object{"schemas": s.schemas, "securitySchemes": schemes}, "x-protocol-boundaries": object{"emby": "挂载入口单列；原生Emby协议不是管理员Envelope。", "plugin": "仅声明宿主挂载；实际path/method/auth来自当前同pin运行descriptor，禁止远程代码。", "fallback": "/api/*为明确404；cloudStorage兼容前缀为明确501，不代表已实现功能。"}}
+	doc := object{
+		"openapi": "3.1.0",
+		"info": object{
+			"title":       "Media Tool frontend and mounted protocol API",
+			"version":     "1.0.0",
+			"description": "API 文档版本独立于程序构建版本；程序版本与当前/最低数据库 schema 通过 /api/v1/system/version 读取。由实际路由注册与 Go DTO 派生；JSON 是 YAML 1.2 兼容写法，无新增运行依赖；说明与示例见 docs/FRONTEND_API.md。",
+		},
+		"servers": []any{object{"url": "/"}},
+		"paths":   paths,
+		"components": object{
+			"schemas":         s.schemas,
+			"securitySchemes": schemes,
+			"headers": object{
+				"X-Request-ID": object{"description": "单次请求追踪标识。", "schema": object{"type": "string"}},
+				"Set-Cookie":   object{"description": "HttpOnly 管理员会话 Cookie。", "schema": object{"type": "string"}},
+				"Retry-After":  object{"description": "速率限制或并发保护建议等待秒数。", "schema": object{"type": "string"}},
+			},
+		},
+		"x-static-mounts": []any{
+			object{"path": "/sw.js", "mime": "application/javascript", "cacheControl": "no-cache"},
+			object{"path": "/manifest.webmanifest", "mime": "application/manifest+json", "cacheControl": "no-cache"},
+			object{"path": "/offline.html", "mime": "text/html; charset=utf-8", "cacheControl": "no-cache"},
+			object{"path": "/pwa/icon-192.png", "mime": "image/png"},
+			object{"path": "/pwa/icon-512.png", "mime": "image/png"},
+		},
+		"x-protocol-boundaries": object{"emby": "挂载入口单列；原生Emby协议不是管理员Envelope。", "plugin": "仅声明宿主挂载；实际path/method/auth来自当前同pin运行descriptor，禁止远程代码。", "fallback": "/api/*为明确404；cloudStorage兼容前缀为明确501，不代表已实现功能。"},
+	}
+	applyS2OpenAPIEnrichments(doc)
+	return doc
+}
+
+func applyS2OpenAPIEnrichments(doc object) {
+	paths, _ := doc["paths"].(object)
+	for _, dp := range []string{"/api/{path}", "/{path}", "/api/v1/cloudStorage/{path}", "/watch/{rest}", "/api/v1/plugin/{instance}/{path}"} {
+		if m, ok := paths[dp].(object); ok {
+			for _, v := range m {
+				if op, ok := v.(object); ok {
+					op["x-dynamic-mount"] = true
+				}
+			}
+		}
+	}
+	limitOnly := []string{
+		"/api/v1/external-api/calls",
+		"/api/v1/logs",
+		"/api/v1/media-server/device-ips",
+		"/api/v1/media-server/native/library-mappings",
+		"/api/v1/media-server/playback-events",
+		"/api/v1/media-server/playback-ips",
+		"/api/v1/media-server/playback-statistics",
+		"/api/v1/media-server/users/{id}/devices",
+		"/api/v1/media-server/users/{id}/history",
+	}
+	for _, lp := range limitOnly {
+		m, ok := paths[lp].(object)
+		if !ok {
+			continue
+		}
+		for _, method := range []string{"get", "head"} {
+			op, ok := m[method].(object)
+			if !ok {
+				continue
+			}
+			params, _ := op["parameters"].([]any)
+			hasPage, hasSize := false, false
+			for _, raw := range params {
+				if pr, ok := raw.(object); ok {
+					name, _ := pr["name"].(string)
+					if name == "limit" || name == "startIndex" {
+						pr["deprecated"] = true
+					}
+					if name == "page" {
+						hasPage = true
+					}
+					if name == "pageSize" {
+						hasSize = true
+					}
+				}
+			}
+			if !hasPage {
+				params = append(params, object{"name": "page", "in": "query", "required": false, "schema": object{"type": "integer", "minimum": 1, "default": 1}})
+			}
+			if !hasSize {
+				params = append(params, object{"name": "pageSize", "in": "query", "required": false, "schema": object{"type": "integer", "minimum": 1, "maximum": 200, "default": 50}})
+			}
+			op["parameters"] = params
+		}
+	}
+	addQueryIfMissing := func(op object, name, desc string) {
+		params, _ := op["parameters"].([]any)
+		for _, raw := range params {
+			if pr, ok := raw.(object); ok && pr["in"] == "query" && pr["name"] == name {
+				if desc != "" && pr["description"] == nil {
+					pr["description"] = desc
+				}
+				return
+			}
+		}
+		op["parameters"] = append(params, object{"name": name, "in": "query", "required": false, "description": desc, "schema": object{"type": "string"}})
+	}
+	for _, pp := range []string{"/api/v1/plugins/catalog", "/api/v1/plugins"} {
+		if m, ok := paths[pp].(object); ok {
+			if op, ok := m["get"].(object); ok {
+				addQueryIfMissing(op, "q", "按插件 ID、名称、显示别名或描述筛选")
+			}
+		}
+	}
+	if m, ok := paths["/api/v1/pt/templates/{id}/favicon"].(object); ok {
+		if op, ok := m["get"].(object); ok {
+			addQueryIfMissing(op, "v", "模板版本缓存标识")
+		}
+	}
+	for _, cp := range []string{"/api/v1/library/outputs/{id}/content", "/api/external/v1/strm/{id}/content"} {
+		if m, ok := paths[cp].(object); ok {
+			if op, ok := m["get"].(object); ok {
+				params, _ := op["parameters"].([]any)
+				for _, raw := range params {
+					if pr, ok := raw.(object); ok && pr["name"] == "path" {
+						pr["required"] = true
+					}
+				}
+			}
+		}
+	}
 }
 func httpDescription(code int) string {
 	switch {

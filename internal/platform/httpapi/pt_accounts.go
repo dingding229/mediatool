@@ -177,7 +177,8 @@ func (a *API) savePTAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	client := sites.Client{Config: cfg, Account: sites.Account{Endpoint: t.Domain, Cookie: values["cookie"], UserAgent: ua, UserID: seedID}, HTTP: transport}
 	if e = client.Test(ctx); e != nil {
-		fail(w, 400, "site_validation_failed", "保存前站点登录验证失败，请核对Cookie/UA/代理")
+		msg, reason := classifyConnectError("", e)
+		failReason(w, 400, "site_validation_failed", "保存前站点登录验证失败："+msg, reason)
 		return
 	}
 	autoID, autoErr := client.AuthenticatedUserID(ctx)
