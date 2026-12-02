@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { expect, type Page, type Route } from '@playwright/test'
 import type { components, paths } from '../../src/api/generated/schema'
 
@@ -5,7 +6,29 @@ export const ADMIN_USER = process.env.E2E_ADMIN_USERNAME || 'e2e_admin'
 export const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD || 'e2e_password_1234'
 export const INIT_TOKEN = process.env.E2E_ADMIN_INITIALIZATION_TOKEN || ''
 
+const COOKIE_CACHE_PATH = `/tmp/mediatool-e2e-cookies-${process.pid}.json`
+
 export async function ensureLoggedIn(page: Page) {
+  // Reuse authenticated admin session cookie within this worker process so fast CI runners
+  // do not trip the 20/min administrator login rate limit across 21 serial tests.
+  if (existsSync(COOKIE_CACHE_PATH)) {
+    try {
+      const cookies = JSON.parse(readFileSync(COOKIE_CACHE_PATH, 'utf8'))
+      if (Array.isArray(cookies) && cookies.length > 0) {
+        await page.context().addCookies(cookies)
+        const sessionRes = await page.request.get('/api/v1/auth/session')
+        const sessionBody = (await sessionRes.json()) as { data?: { authenticated?: boolean } }
+        if (sessionBody?.data?.authenticated) {
+          await page.goto('/dashboard')
+          await expect(page).toHaveURL(/\/dashboard/)
+          return
+        }
+      }
+    } catch {
+      // Fall through to fresh login
+    }
+  }
+
   await page.goto('/login')
   const setupRes = await page.request.get('/api/v1/auth/setup')
   const setupBody = (await setupRes.json()) as { data?: { registrationOpen?: boolean } }
@@ -21,6 +44,12 @@ export async function ensureLoggedIn(page: Page) {
     await page.getByRole('button', { name: '登录工作台' }).click()
   }
   await expect(page).toHaveURL(/\/dashboard/)
+  try {
+    const cookies = await page.context().cookies()
+    writeFileSync(COOKIE_CACHE_PATH, JSON.stringify(cookies))
+  } catch {
+    // Non-fatal cache write error
+  }
 }
 
 type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete'
