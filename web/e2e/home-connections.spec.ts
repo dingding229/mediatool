@@ -66,7 +66,7 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     await page.unroute('**/api/v1/dashboard/summary')
 
     // S1-11: STRM 播放入口卡片直达「设置 › 通用与访问」
-    await page.getByText('STRM 播放入口').locator('..').locator('..').getByRole('button', { name: /前往管理/ }).click()
+    await page.locator('.mt-card', { hasText: 'STRM 播放入口' }).getByRole('button', { name: /前往管理/ }).click()
     await expect(page).toHaveURL(/\/settings\?tab=general/)
   })
 
