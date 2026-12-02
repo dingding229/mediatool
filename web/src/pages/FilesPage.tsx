@@ -1,0 +1,580 @@
+import { useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate, useRouterState } from '@tanstack/react-router'
+import {
+  ArrowRight,
+  CheckCircle2,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderOpen,
+  LayoutGrid,
+  List,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  Wrench,
+} from 'lucide-react'
+import {
+  executeFileOperation,
+  getPlaybackPreflight,
+  listFileRoots,
+  listFiles,
+  previewFileOperation,
+  previewStrm,
+  type FileEntry,
+  type StrmPreviewResult,
+} from '@/api/files'
+import { queryKeys } from '@/api/query-client'
+import { AsyncActionButton } from '@/components/common/AsyncActionButton'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { PageHeader } from '@/components/common/PageHeader'
+import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/sonner'
+import { useTabSearch } from '@/router/use-tab-search'
+
+type FilesTab = 'browser' | 'strm' | 'tools'
+const VALID_TABS: readonly FilesTab[] = ['browser', 'strm', 'tools']
+const PAGE_SIZE = 50
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let v = bytes
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i += 1
+  }
+  return `${v.toFixed(i >= 2 ? 2 : 0)} ${units[i]}`
+}
+
+export function FilesPage() {
+  const { activeTab: tab, setTab } = useTabSearch('browser', VALID_TABS)
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const searchParams = useRouterState({
+    select: (s) => (s.location.search as Record<string, unknown>) ?? {},
+  })
+  const page = Math.max(1, Number(searchParams.page) || 1)
+
+  const [selectedRootId, setSelectedRootId] = useState('')
+  const [currentPath, setCurrentPath] = useState('/')
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list')
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([])
+  const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null)
+  const [renameDest, setRenameDest] = useState('')
+  const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null)
+
+  const [strmPath, setStrmPath] = useState('/115/Movies/Dune.Part.Two.2024.mkv')
+  const [strmPreview, setStrmPreview] = useState<StrmPreviewResult | null>(null)
+
+  const rootsQuery = useQuery({
+    queryKey: queryKeys.files.roots,
+    queryFn: listFileRoots,
+  })
+
+  const roots = rootsQuery.data ?? []
+  const activeRoot = useMemo(
+    () => roots.find((r) => r.id === selectedRootId) ?? roots[0],
+    [roots, selectedRootId],
+  )
+  const activeConnId = activeRoot?.id ?? ''
+
+  const filesQuery = useQuery({
+    queryKey: queryKeys.files.list(activeConnId, currentPath, page),
+    queryFn: () => listFiles({ connectionId: activeConnId, path: currentPath, page, pageSize: PAGE_SIZE }),
+    enabled: tab === 'browser' && Boolean(activeConnId),
+  })
+
+  const preflightQuery = useQuery({
+    queryKey: queryKeys.files.preflight,
+    queryFn: getPlaybackPreflight,
+    enabled: tab === 'tools',
+  })
+
+  const renameMutation = useMutation({
+    mutationFn: async () => {
+      if (!renameTarget || !renameDest.trim()) throw new Error('请填写目标路径')
+      const plan = await previewFileOperation({
+        connectionId: activeConnId,
+        operation: 'move',
+        source: renameTarget.path,
+        destination: renameDest.trim(),
+      })
+      return executeFileOperation(plan.id, plan.digest)
+    },
+    onSuccess: () => {
+      setRenameTarget(null)
+      void queryClient.invalidateQueries({ queryKey: ['files'] })
+      toast.success('重命名 / 移动操作已执行')
+    },
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: async (entry: FileEntry) => {
+      const plan = await previewFileOperation({
+        connectionId: activeConnId,
+        operation: 'delete',
+        source: entry.path,
+      })
+      return executeFileOperation(plan.id, plan.digest)
+    },
+    onSuccess: () => {
+      setDeleteTarget(null)
+      setSelectedPaths([])
+      void queryClient.invalidateQueries({ queryKey: ['files'] })
+      toast.success('文件已安全删除（移入回收站或清理）')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '删除文件失败')
+    },
+  })
+
+  const strmPreviewMutation = useMutation({
+    mutationFn: () => previewStrm({ path: strmPath.trim() }),
+    onSuccess: (res) => setStrmPreview(res),
+  })
+
+  const entries = filesQuery.data?.items ?? []
+  const total = filesQuery.data?.total ?? 0
+  const pathSegments = currentPath.split('/').filter(Boolean)
+
+  const toggleSelect = (p: string) => {
+    setSelectedPaths((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]))
+  }
+
+  const navigatePath = (nextPath: string) => {
+    setCurrentPath(nextPath)
+    setSelectedPaths([])
+    void navigate({
+      to: '/files',
+      search: { tab: 'browser', page: 1 } as never,
+      replace: true,
+    })
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="文件"
+        description="浏览 115 / CloudDrive2 / 本地目录，预览原始 STRM 解析地址并诊断 302 播放链路"
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void queryClient.invalidateQueries({ queryKey: ['files'] })}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            刷新
+          </Button>
+        }
+      />
+
+      <Tabs value={tab} onValueChange={(v) => setTab(v as FilesTab)}>
+        <TabsList>
+          <TabsTrigger value="browser">
+            <FolderOpen className="mr-1.5 h-3.5 w-3.5" />
+            目录浏览
+          </TabsTrigger>
+          <TabsTrigger value="strm">
+            <FileText className="mr-1.5 h-3.5 w-3.5" />
+            STRM 生成预览
+          </TabsTrigger>
+          <TabsTrigger value="tools">
+            <Wrench className="mr-1.5 h-3.5 w-3.5" />
+            STRM 工具与诊断
+          </TabsTrigger>
+        </TabsList>
+
+        {/* 1. 目录浏览 */}
+        <TabsContent value="browser" className="space-y-4">
+          <Card>
+            <CardHeader className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {roots.length > 0 && (
+                    <Select
+                      value={activeConnId}
+                      onValueChange={(v) => {
+                        setSelectedRootId(v)
+                        const found = roots.find((r) => r.id === v)
+                        navigatePath(found?.path || '/')
+                      }}
+                    >
+                      <SelectTrigger aria-label="存储根目录" className="h-8 w-52 text-xs">
+                        <SelectValue placeholder="选择存储源" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {roots.map((r) => (
+                          <SelectItem key={r.id} value={r.id}>
+                            {r.name} ({r.kind})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  <div className="inline-flex rounded-lg border border-border bg-secondary/60 p-0.5">
+                    <button
+                      type="button"
+                      aria-label="列表视图"
+                      aria-pressed={viewMode === 'list'}
+                      onClick={() => setViewMode('list')}
+                      className={`rounded-md p-1.5 cursor-pointer ${viewMode === 'list' ? 'bg-card shadow-xs' : 'text-muted-foreground'}`}
+                    >
+                      <List className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="网格视图"
+                      aria-pressed={viewMode === 'grid'}
+                      onClick={() => setViewMode('grid')}
+                      className={`rounded-md p-1.5 cursor-pointer ${viewMode === 'grid' ? 'bg-card shadow-xs' : 'text-muted-foreground'}`}
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {selectedPaths.length > 0 ? `已选 ${selectedPaths.length} 项 · ` : ''}共 {total} 项
+                </span>
+              </div>
+
+              {/* 面包屑 */}
+              <nav aria-label="目录面包屑" className="flex flex-wrap items-center gap-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => navigatePath('/')}
+                  className="font-medium text-primary hover:underline cursor-pointer"
+                >
+                  根目录
+                </button>
+                {pathSegments.map((seg, idx) => {
+                  const segPath = '/' + pathSegments.slice(0, idx + 1).join('/')
+                  return (
+                    <span key={segPath} className="inline-flex items-center gap-1">
+                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+                      <button
+                        type="button"
+                        onClick={() => navigatePath(segPath)}
+                        className="text-foreground hover:text-primary hover:underline cursor-pointer"
+                      >
+                        {seg}
+                      </button>
+                    </span>
+                  )
+                })}
+              </nav>
+            </CardHeader>
+
+            <CardContent className="space-y-3">
+              {rootsQuery.isLoading || filesQuery.isLoading ? (
+                <LoadingSkeleton rows={5} cards={0} />
+              ) : rootsQuery.isError ? (
+                <ErrorState title="存储根目录加载失败" error={rootsQuery.error} />
+              ) : roots.length === 0 ? (
+                <EmptyState
+                  icon={FolderOpen}
+                  title="尚未配置可用存储源"
+                  description="前往「连接 › 存储」完成 115 授权或 CloudDrive2 配置后，即可浏览目录。"
+                  actionLabel="前往存储连接"
+                  onAction={() => void navigate({ to: '/connections', search: { tab: 'storage' } as never })}
+                />
+              ) : filesQuery.isError ? (
+                <ErrorState title="目录读取失败" error={filesQuery.error} onRetry={() => void filesQuery.refetch()} />
+              ) : entries.length === 0 ? (
+                <EmptyState icon={Folder} title="当前目录为空" description="没有可展示的子目录或文件。" />
+              ) : viewMode === 'list' ? (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {entries.map((entry) => (
+                    <div
+                      key={entry.path || entry.id}
+                      className="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`选择 ${entry.name}`}
+                          checked={selectedPaths.includes(entry.path)}
+                          onChange={() => toggleSelect(entry.path)}
+                          className="h-4 w-4 accent-primary"
+                        />
+                        {entry.isDir ? (
+                          <button
+                            type="button"
+                            onClick={() => navigatePath(entry.path)}
+                            className="flex min-w-0 items-center gap-2 text-left text-sm font-medium text-foreground hover:text-primary cursor-pointer"
+                          >
+                            <Folder className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                            <span className="truncate">{entry.name}</span>
+                          </button>
+                        ) : (
+                          <div className="flex min-w-0 items-center gap-2 text-sm text-foreground">
+                            <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <span className="truncate">{entry.name}</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                        <span>{entry.isDir ? '目录' : formatBytes(entry.size)}</span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setRenameTarget(entry)
+                            setRenameDest(entry.path)
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          移动
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                          onClick={() => setDeleteTarget(entry)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          删除
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                  {entries.map((entry) => (
+                    <div
+                      key={entry.path || entry.id}
+                      className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-secondary/35 p-3 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (entry.isDir) navigatePath(entry.path)
+                        }}
+                        className="flex flex-col items-start gap-1.5 text-left cursor-pointer"
+                      >
+                        {entry.isDir ? (
+                          <Folder className="h-6 w-6 text-amber-600 dark:text-amber-400" />
+                        ) : (
+                          <FileText className="h-6 w-6 text-muted-foreground" />
+                        )}
+                        <span className="line-clamp-2 font-medium text-foreground break-all">{entry.name}</span>
+                      </button>
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                        <span>{entry.isDir ? '目录' : formatBytes(entry.size)}</span>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(entry)}
+                          className="text-rose-600 hover:underline cursor-pointer"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {total > PAGE_SIZE && (
+                <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
+                  <span className="tabular-nums">第 {page} 页 · 共 {total} 项</span>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={page <= 1}
+                      onClick={() =>
+                        void navigate({ to: '/files', search: { tab: 'browser', page: page - 1 } as never, replace: true })
+                      }
+                    >
+                      上一页
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={page * PAGE_SIZE >= total}
+                      onClick={() =>
+                        void navigate({ to: '/files', search: { tab: 'browser', page: page + 1 } as never, replace: true })
+                      }
+                    >
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 2. STRM 生成预览 */}
+        <TabsContent value="strm" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>原始 STRM 地址预览</CardTitle>
+              <CardDescription>
+                STRM 文件严格保留稳定解析入口地址，播放时按播放器实际 UA 获取官方临时链接并 302 跳转至 CDN（不做中转或转码）。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {strmPreviewMutation.error && <ErrorState title="STRM 预览失败" error={strmPreviewMutation.error} />}
+              <form
+                className="flex flex-col gap-2 sm:flex-row"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (strmPath.trim()) strmPreviewMutation.mutate()
+                }}
+              >
+                <Input
+                  aria-label="云端文件路径"
+                  value={strmPath}
+                  onChange={(e) => setStrmPath(e.target.value)}
+                  placeholder="输入云端媒体路径，如 /115/Movies/Dune.mkv"
+                />
+                <AsyncActionButton
+                  type="submit"
+                  size="sm"
+                  className="shrink-0"
+                  pending={strmPreviewMutation.isPending}
+                  pendingLabel="生成预览..."
+                  disabled={!strmPath.trim()}
+                >
+                  预览 STRM 内容
+                </AsyncActionButton>
+              </form>
+
+              {strmPreview && (
+                <div className="space-y-2 rounded-xl border border-border bg-secondary/45 p-4 text-xs">
+                  <div className="font-medium text-foreground">生成结果</div>
+                  <div className="rounded-lg border border-border bg-card p-3 font-mono text-[11px] break-all">
+                    {strmPreview.content || strmPreview.url}
+                  </div>
+                  {strmPreview.warning && (
+                    <div className="text-amber-700 dark:text-amber-300">{strmPreview.warning}</div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 3. STRM 工具与 302 诊断 */}
+        <TabsContent value="tools" className="space-y-4">
+          <Card>
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <div>
+                <CardTitle>302 播放链路预检</CardTitle>
+                <CardDescription className="mt-1">检查云端存储授权、解析超时配置与真实播放器校验状态</CardDescription>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void navigate({ to: '/settings', search: { tab: 'general' } as never })}
+              >
+                前往通用与访问设置
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {preflightQuery.isLoading ? (
+                <LoadingSkeleton rows={3} cards={0} />
+              ) : preflightQuery.isError ? (
+                <ErrorState title="预检读取失败" error={preflightQuery.error} />
+              ) : preflightQuery.data ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-xl bg-secondary/60 p-3.5 text-xs">
+                    <div className="text-muted-foreground">云端存储就绪</div>
+                    <div className="mt-1 flex items-center gap-1.5 font-semibold">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      {preflightQuery.data.cloudConfigured ? '已配置' : '未配置'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-secondary/60 p-3.5 text-xs">
+                    <div className="text-muted-foreground">当前存储来源</div>
+                    <div className="mt-1 font-semibold">{preflightQuery.data.cloudSource || '未指定'}</div>
+                  </div>
+                  <div className="rounded-xl bg-secondary/60 p-3.5 text-xs">
+                    <div className="text-muted-foreground">302 解析超时</div>
+                    <div className="mt-1 font-mono font-semibold tabular-nums">
+                      {preflightQuery.data.playbackResolveTimeoutMs} ms
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-secondary/60 p-3.5 text-xs">
+                    <div className="text-muted-foreground">真实播放器验证</div>
+                    <div className="mt-1 font-semibold">
+                      {preflightQuery.data.realPlayerVerified ? '已通过' : '待验证'}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* 重命名 / 移动弹窗 */}
+      <Dialog open={Boolean(renameTarget)} onOpenChange={(o) => !o && setRenameTarget(null)}>
+        <DialogContent className="max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>重命名 / 移动文件</DialogTitle>
+            <DialogDescription>原路径：{renameTarget?.path}</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3">
+            {renameMutation.error && <ErrorState title="移动操作失败" error={renameMutation.error} />}
+            <div className="space-y-1.5">
+              <label htmlFor="file-move-dest" className="text-xs font-medium text-muted-foreground">
+                目标路径
+              </label>
+              <Input id="file-move-dest" value={renameDest} onChange={(e) => setRenameDest(e.target.value)} />
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setRenameTarget(null)}>
+              取消
+            </Button>
+            <AsyncActionButton
+              size="sm"
+              pending={renameMutation.isPending}
+              pendingLabel="执行中..."
+              disabled={!renameDest.trim()}
+              onClick={() => renameMutation.mutate()}
+            >
+              确认移动
+            </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 删除文件确认弹窗 */}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+        title="确认删除文件？"
+        description={`将删除「${deleteTarget?.name ?? ''}」（${deleteTarget?.path ?? ''}），请确认后再执行。`}
+        confirmLabel="确认删除"
+        destructive
+        pending={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget)
+        }}
+      />
+    </div>
+  )
+}

@@ -18,9 +18,13 @@ import { WORKSPACES } from '@/navigation/pages'
 import { ConnectionsPage } from '@/pages/ConnectionsPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { DownloadsPage } from '@/pages/DownloadsPage'
+import { FilesPage } from '@/pages/FilesPage'
+import { LibraryPage } from '@/pages/LibraryPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MigratingWorkspacePage } from '@/pages/MigratingWorkspacePage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
+import { OrganizePage } from '@/pages/OrganizePage'
+import { PlaybackPage } from '@/pages/PlaybackPage'
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
 import { SearchPage } from '@/pages/SearchPage'
 import { SearchResultsPage } from '@/pages/SearchResultsPage'
@@ -151,6 +155,10 @@ const workspaceRoutes = WORKSPACES.map((ws) =>
       if (ws.id === 'search') return <SearchPage />
       if (ws.id === 'subscriptions') return <SubscriptionsPage />
       if (ws.id === 'downloads') return <DownloadsPage />
+      if (ws.id === 'library') return <LibraryPage />
+      if (ws.id === 'organize') return <OrganizePage />
+      if (ws.id === 'files') return <FilesPage />
+      if (ws.id === 'playback') return <PlaybackPage />
       return <MigratingWorkspacePage workspace={ws} />
     },
   }),

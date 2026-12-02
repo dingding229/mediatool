@@ -1,0 +1,194 @@
+import { APIError, CSRF_HEADER, openapiClient, unwrap, type components, type ListPage, type paths } from './client'
+
+export type LibraryCandidate = components['schemas']['modules_library_Candidate']
+export type LibraryHistoryEntry = components['schemas']['modules_library_HistoryEntry']
+export type LibraryScan = components['schemas']['modules_library_Scan']
+export type LibraryConfirmation = components['schemas']['modules_library_Confirmation']
+
+type Assets200Data =
+  paths['/api/v1/media/assets']['get']['responses'][200]['content']['application/json']['data']
+export type MediaAssetRow = NonNullable<
+  Extract<Assets200Data, { items: unknown }>['items']
+>[number]
+
+export interface ScanSubmitFailure {
+  unknownOutcome: boolean
+  title: string
+  description: string
+}
+
+/**
+ * Classifies scan submission failures (S1-04):
+ * 5xx, network errors, or missing scan id receipt => unknownOutcome=true so the form
+ * remains immediately usable with a direct "核对扫描记录" entry (zero storage locks).
+ */
+export function classifyScanSubmitError(err: unknown): ScanSubmitFailure {
+  if (err instanceof APIError) {
+    if (err.status >= 500 || err.status === 0 || err.code === 'invalid_response') {
+      return {
+        unknownOutcome: true,
+        title: '扫描请求结果未知',
+        description: '服务端响应异常，扫描可能已创建。表单已保持可用，请先核对扫描记录。',
+      }
+    }
+    return {
+      unknownOutcome: false,
+      title: '扫描请求未受理',
+      description: err.message || '请检查扫描目录路径后重试。',
+    }
+  }
+  return {
+    unknownOutcome: true,
+    title: '扫描请求结果未知',
+    description: '网络连接中断或未收到扫描编号回执，请核对扫描记录或重新发起。',
+  }
+}
+
+export async function listCandidates(params?: {
+  page?: number
+  pageSize?: number
+  state?: string
+}): Promise<ListPage<LibraryCandidate>> {
+  const res = await openapiClient.GET('/api/v1/library/candidates', {
+    params: {
+      query: {
+        page: params?.page ?? 1,
+        pageSize: params?.pageSize ?? 25,
+        state: params?.state || undefined,
+      },
+    },
+  })
+  const data = unwrap(res)
+  if (Array.isArray(data)) {
+    return { items: data, total: data.length, page: params?.page ?? 1, pageSize: params?.pageSize ?? 25 }
+  }
+  if (!data) {
+    return { items: [], total: 0, page: params?.page ?? 1, pageSize: params?.pageSize ?? 25 }
+  }
+  return {
+    items: data.items ?? [],
+    total: data.total,
+    page: data.page,
+    pageSize: data.pageSize,
+  }
+}
+
+export async function confirmCandidate(
+  id: string,
+  body: LibraryConfirmation,
+): Promise<{ assetId: string }> {
+  const res = await openapiClient.POST('/api/v1/library/candidates/{id}/confirm', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body,
+  })
+  const data = unwrap(res)
+  return { assetId: data.assetId }
+}
+
+export async function batchConfirmCandidates(
+  items: Array<{ id: string; confirmation: LibraryConfirmation }>,
+): Promise<Array<{ id: string; assetId: string; succeeded: boolean; message: string }>> {
+  const res = await openapiClient.POST('/api/v1/library/candidates/batch-confirm', {
+    params: { header: CSRF_HEADER },
+    body: { items },
+  })
+  return unwrap(res) ?? []
+}
+
+export async function listMediaAssets(params?: {
+  page?: number
+  pageSize?: number
+}): Promise<ListPage<MediaAssetRow>> {
+  const res = await openapiClient.GET('/api/v1/media/assets', {
+    params: {
+      query: {
+        page: params?.page ?? 1,
+        pageSize: params?.pageSize ?? 25,
+      },
+    },
+  })
+  const data = unwrap(res)
+  if (Array.isArray(data)) {
+    return {
+      items: data as unknown as MediaAssetRow[],
+      total: data.length,
+      page: params?.page ?? 1,
+      pageSize: params?.pageSize ?? 25,
+    }
+  }
+  if (!data) {
+    return { items: [], total: 0, page: params?.page ?? 1, pageSize: params?.pageSize ?? 25 }
+  }
+  return {
+    items: data.items ?? [],
+    total: data.total,
+    page: data.page,
+    pageSize: data.pageSize,
+  }
+}
+
+export async function listLibraryActivity(params?: {
+  page?: number
+  pageSize?: number
+  kind?: string
+  state?: string
+  q?: string
+}): Promise<ListPage<LibraryHistoryEntry>> {
+  const res = await openapiClient.GET('/api/v1/library/activity', {
+    params: {
+      query: {
+        page: params?.page ?? 1,
+        pageSize: params?.pageSize ?? 25,
+        kind: params?.kind || undefined,
+        state: params?.state || undefined,
+        q: params?.q?.trim() || undefined,
+      },
+    },
+  })
+  const data = unwrap(res)
+  return {
+    items: data.items ?? [],
+    total: data.total,
+    page: params?.page ?? 1,
+    pageSize: params?.pageSize ?? 25,
+  }
+}
+
+export async function listLibraryScans(params?: {
+  page?: number
+  pageSize?: number
+}): Promise<ListPage<LibraryScan>> {
+  const res = await openapiClient.GET('/api/v1/library/scans', {
+    params: {
+      query: {
+        page: params?.page ?? 1,
+        pageSize: params?.pageSize ?? 25,
+      },
+    },
+  })
+  const data = unwrap(res)
+  if (Array.isArray(data)) {
+    return { items: data, total: data.length, page: params?.page ?? 1, pageSize: params?.pageSize ?? 25 }
+  }
+  if (!data) {
+    return { items: [], total: 0, page: params?.page ?? 1, pageSize: params?.pageSize ?? 25 }
+  }
+  return {
+    items: (data.items ?? []) as LibraryScan[],
+    total: data.total,
+    page: data.page,
+    pageSize: data.pageSize,
+  }
+}
+
+export async function startLibraryScan(root: string): Promise<{ id: string }> {
+  const res = await openapiClient.POST('/api/v1/library/scans', {
+    params: { header: CSRF_HEADER },
+    body: { root: root.trim() },
+  })
+  const data = unwrap(res)
+  if (!data?.id) {
+    throw new APIError(500, 'invalid_response', '未收到扫描编号回执')
+  }
+  return { id: data.id }
+}

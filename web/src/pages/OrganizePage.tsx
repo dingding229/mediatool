@@ -1,0 +1,622 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate, useRouterState } from '@tanstack/react-router'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FolderSearch,
+  History,
+  Layers,
+  Pencil,
+  Play,
+  RefreshCw,
+  ScanSearch,
+} from 'lucide-react'
+import { updateAssetIdentity } from '@/api/library'
+import {
+  batchConfirmCandidates,
+  classifyScanSubmitError,
+  confirmCandidate,
+  listCandidates,
+  listLibraryActivity,
+  listLibraryScans,
+  listMediaAssets,
+  startLibraryScan,
+  type LibraryCandidate,
+  type MediaAssetRow,
+  type ScanSubmitFailure,
+} from '@/api/organize'
+import { queryKeys } from '@/api/query-client'
+import { AsyncActionButton } from '@/components/common/AsyncActionButton'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { PageHeader } from '@/components/common/PageHeader'
+import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/sonner'
+import { useTabSearch } from '@/router/use-tab-search'
+
+type OrganizeTab = 'candidates' | 'assets' | 'history' | 'scans'
+const VALID_TABS: readonly OrganizeTab[] = ['candidates', 'assets', 'history', 'scans']
+const PAGE_SIZE = 25
+
+type IdentityTarget =
+  | { kind: 'candidate'; item: LibraryCandidate }
+  | { kind: 'asset'; item: MediaAssetRow }
+
+export function OrganizePage() {
+  const { activeTab: tab, setTab } = useTabSearch('candidates', VALID_TABS)
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const searchParams = useRouterState({
+    select: (s) => (s.location.search as Record<string, unknown>) ?? {},
+  })
+  const page = Math.max(1, Number(searchParams.page) || 1)
+
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([])
+  const [batchConfirmOpen, setBatchConfirmOpen] = useState(false)
+
+  // S1-03: Pure mutation IdentityEditor state (zero localStorage/sessionStorage locks)
+  const [identityTarget, setIdentityTarget] = useState<IdentityTarget | null>(null)
+  const [idMediaType, setIdMediaType] = useState<'movie' | 'series'>('movie')
+  const [idTmdbId, setIdTmdbId] = useState('')
+  const [idSeason, setIdSeason] = useState('1')
+
+  // S1-04: Pure mutation ScanPanel state (zero storage locks)
+  const [scanRoot, setScanRoot] = useState('/115/Media')
+  const [scanFailure, setScanFailure] = useState<ScanSubmitFailure | null>(null)
+  const [lastScanId, setLastScanId] = useState<string | null>(null)
+
+  const [historyQueryText, setHistoryQueryText] = useState('')
+
+  const candidatesQuery = useQuery({
+    queryKey: queryKeys.organize.candidates(tab === 'candidates' ? page : 1),
+    queryFn: () => listCandidates({ page: tab === 'candidates' ? page : 1, pageSize: PAGE_SIZE }),
+  })
+
+  const assetsQuery = useQuery({
+    queryKey: queryKeys.organize.assets(tab === 'assets' ? page : 1),
+    queryFn: () => listMediaAssets({ page: tab === 'assets' ? page : 1, pageSize: PAGE_SIZE }),
+    enabled: tab === 'assets',
+  })
+
+  const activityQuery = useQuery({
+    queryKey: queryKeys.organize.activity({ page: tab === 'history' ? page : 1, q: historyQueryText }),
+    queryFn: () =>
+      listLibraryActivity({
+        page: tab === 'history' ? page : 1,
+        pageSize: PAGE_SIZE,
+        q: historyQueryText || undefined,
+      }),
+    enabled: tab === 'history',
+  })
+
+  const scansQuery = useQuery({
+    queryKey: queryKeys.organize.scans(tab === 'scans' ? page : 1),
+    queryFn: () => listLibraryScans({ page: tab === 'scans' ? page : 1, pageSize: PAGE_SIZE }),
+    enabled: tab === 'scans',
+  })
+
+  const invalidateAll = () => {
+    void queryClient.invalidateQueries({ queryKey: ['organize'] })
+    void queryClient.invalidateQueries({ queryKey: ['library'] })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.summary })
+  }
+
+  const openIdentityEditor = (target: IdentityTarget) => {
+    setIdentityTarget(target)
+    if (target.kind === 'asset') {
+      setIdMediaType(target.item.mediaType === 'series' ? 'series' : 'movie')
+    } else {
+      setIdMediaType('movie')
+    }
+    setIdTmdbId('')
+    setIdSeason('1')
+    identityMutation.reset()
+  }
+
+  const identityMutation = useMutation({
+    mutationFn: async () => {
+      if (!identityTarget) throw new Error('未选择目标对象')
+      const tmdbId = Number.parseInt(idTmdbId.trim(), 10)
+      if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
+        throw new Error('请填写有效的 TMDB ID')
+      }
+      const season = idMediaType === 'series' ? Math.max(1, Number.parseInt(idSeason, 10) || 1) : 0
+      if (identityTarget.kind === 'candidate') {
+        return confirmCandidate(identityTarget.item.id, {
+          tmdbId,
+          mediaType: idMediaType,
+          season,
+          episodes: [],
+          migrateOutputs: false,
+          revision: identityTarget.item.revision,
+        })
+      }
+      return updateAssetIdentity(identityTarget.item.id, {
+        tmdbId,
+        mediaType: idMediaType,
+        season,
+        revision: identityTarget.item.revision,
+      })
+    },
+    onSuccess: () => {
+      setIdentityTarget(null)
+      invalidateAll()
+      toast.success('身份修正已保存，可随时继续修正')
+    },
+  })
+
+  const batchConfirmMutation = useMutation({
+    mutationFn: async () => {
+      const rows = (candidatesQuery.data?.items ?? []).filter((c) => selectedCandidateIds.includes(c.id))
+      return batchConfirmCandidates(
+        rows.map((c) => ({
+          id: c.id,
+          confirmation: {
+            revision: c.revision,
+            tmdbId: 0,
+            mediaType: 'movie',
+            season: 0,
+            episodes: [],
+            migrateOutputs: false,
+          },
+        })),
+      )
+    },
+    onSuccess: (res) => {
+      setBatchConfirmOpen(false)
+      setSelectedCandidateIds([])
+      invalidateAll()
+      const okCount = res.filter((r) => r.succeeded).length
+      toast.success(`批量入库完成：成功 ${okCount} / ${res.length} 项`)
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '批量确认入库失败')
+    },
+  })
+
+  const scanMutation = useMutation({
+    mutationFn: () => startLibraryScan(scanRoot),
+    onMutate: () => {
+      setScanFailure(null)
+      setLastScanId(null)
+    },
+    onSuccess: (res) => {
+      setLastScanId(res.id)
+      invalidateAll()
+      toast.success('扫描任务已受理，完成后可直接发起下一次扫描')
+    },
+    onError: (err) => {
+      setScanFailure(classifyScanSubmitError(err))
+    },
+  })
+
+  const candidates = candidatesQuery.data?.items ?? []
+  const candidatesTotal = candidatesQuery.data?.total ?? 0
+  const assets = assetsQuery.data?.items ?? []
+  const assetsTotal = assetsQuery.data?.total ?? 0
+  const historyItems = activityQuery.data?.items ?? []
+  const historyTotal = activityQuery.data?.total ?? 0
+  const scans = scansQuery.data?.items ?? []
+  const scansTotal = scansQuery.data?.total ?? 0
+
+  const toggleSelectCandidate = (id: string) => {
+    setSelectedCandidateIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const setPage = (nextTab: OrganizeTab, nextPage: number) => {
+    void navigate({
+      to: '/organize',
+      search: { tab: nextTab, page: nextPage } as never,
+      replace: true,
+    })
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="入库整理"
+        description="核对扫描发现的待确认候选、修正已入库资产身份、追踪入库历史与发起目录扫描"
+        actions={
+          <Button variant="outline" size="sm" onClick={invalidateAll}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            刷新
+          </Button>
+        }
+      />
+
+      <Tabs value={tab} onValueChange={(v) => setTab(v as OrganizeTab)}>
+        <TabsList>
+          <TabsTrigger value="candidates">
+            <FolderSearch className="mr-1.5 h-3.5 w-3.5" />
+            待确认候选
+            <Badge variant="secondary" className="ml-1.5 tabular-nums">
+              {candidatesTotal}
+            </Badge>
+          </TabsTrigger>
+          <TabsTrigger value="assets">
+            <Layers className="mr-1.5 h-3.5 w-3.5" />
+            已入库资产
+          </TabsTrigger>
+          <TabsTrigger value="history">
+            <History className="mr-1.5 h-3.5 w-3.5" />
+            入库历史
+          </TabsTrigger>
+          <TabsTrigger value="scans">
+            <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
+            目录扫描
+          </TabsTrigger>
+        </TabsList>
+
+        {/* 1. 待确认候选 */}
+        <TabsContent value="candidates" className="space-y-4">
+          <Card>
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <div>
+                <CardTitle>待确认媒体候选</CardTitle>
+                <CardDescription className="mt-1 tabular-nums">共 {candidatesTotal} 条候选等待确认或修正身份</CardDescription>
+              </div>
+              {selectedCandidateIds.length > 0 && (
+                <Button size="sm" onClick={() => setBatchConfirmOpen(true)}>
+                  批量确认入库（{selectedCandidateIds.length}）
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {candidatesQuery.isLoading ? (
+                <LoadingSkeleton rows={4} cards={0} />
+              ) : candidatesQuery.isError ? (
+                <ErrorState title="候选列表加载失败" error={candidatesQuery.error} onRetry={() => void candidatesQuery.refetch()} />
+              ) : candidates.length === 0 ? (
+                <EmptyState
+                  icon={FolderSearch}
+                  title="当前没有待确认候选"
+                  description="在「目录扫描」发起云盘目录扫描后，新发现的媒体文件将出现在这里。"
+                  actionLabel="前往目录扫描"
+                  onAction={() => setTab('scans')}
+                />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {candidates.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <label className="flex min-w-0 flex-1 items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedCandidateIds.includes(c.id)}
+                          onChange={() => toggleSelectCandidate(c.id)}
+                          className="mt-1 h-4 w-4 accent-primary"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-sm font-medium text-foreground">{c.name}</span>
+                            <Badge variant="secondary">{c.state}</Badge>
+                          </div>
+                          <div className="truncate font-mono text-[11px] text-muted-foreground">{c.path}</div>
+                        </div>
+                      </label>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openIdentityEditor({ kind: 'candidate', item: c })}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          修正并确认
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 2. 已入库资产（S1-03 连续修正身份） */}
+        <TabsContent value="assets" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>已入库资产</CardTitle>
+              <CardDescription className="tabular-nums">共 {assetsTotal} 条资产 · 支持随时连续修正 TMDB 作品身份</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {assetsQuery.isLoading ? (
+                <LoadingSkeleton rows={4} cards={0} />
+              ) : assetsQuery.isError ? (
+                <ErrorState title="资产列表加载失败" error={assetsQuery.error} onRetry={() => void assetsQuery.refetch()} />
+              ) : assets.length === 0 ? (
+                <EmptyState
+                  icon={Layers}
+                  title="暂无已入库资产"
+                  description="确认候选入库后，关联资产与 STRM 路径将在此管理。"
+                />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {assets.map((a) => (
+                    <div
+                      key={a.id}
+                      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-medium text-foreground">{a.title || a.id}</span>
+                          <Badge variant="secondary">{a.mediaType === 'series' ? '剧集' : '电影'}</Badge>
+                          <Badge variant="outline">{a.state}</Badge>
+                        </div>
+                        <div className="truncate font-mono text-[11px] text-muted-foreground">{a.path}</div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => openIdentityEditor({ kind: 'asset', item: a })}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        修正身份
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 3. 入库历史 */}
+        <TabsContent value="history" className="space-y-4">
+          <Card>
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <div>
+                <CardTitle>入库整理历史</CardTitle>
+                <CardDescription className="mt-1 tabular-nums">共 {historyTotal} 条记录</CardDescription>
+              </div>
+              <Input
+                aria-label="搜索入库历史"
+                value={historyQueryText}
+                onChange={(e) => setHistoryQueryText(e.target.value)}
+                placeholder="按片名或路径筛选"
+                className="h-8 w-52 text-xs"
+              />
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {activityQuery.isLoading ? (
+                <LoadingSkeleton rows={4} cards={0} />
+              ) : activityQuery.isError ? (
+                <ErrorState title="入库历史加载失败" error={activityQuery.error} />
+              ) : historyItems.length === 0 ? (
+                <EmptyState icon={History} title="暂无入库历史记录" description="整理、上传或入库完成后的操作轨迹会记录于此。" />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {historyItems.map((h) => (
+                    <div key={h.id} className="space-y-1 px-4 py-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-foreground">{h.media?.title || h.destination || h.id}</span>
+                        <Badge variant={h.state === 'succeeded' ? 'success' : h.state === 'failed' ? 'destructive' : 'secondary'}>
+                          {h.state}
+                        </Badge>
+                      </div>
+                      <div className="font-mono text-[11px] text-muted-foreground break-all">{h.destination || h.source}</div>
+                      {h.message && <div className="text-muted-foreground">{h.message}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {historyTotal > PAGE_SIZE && (
+                <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
+                  <span className="tabular-nums">第 {page} 页 · 共 {historyTotal} 条</span>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage('history', page - 1)}>
+                      上一页
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={page * PAGE_SIZE >= historyTotal}
+                      onClick={() => setPage('history', page + 1)}
+                    >
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 4. 目录扫描（S1-04 无持久锁，5xx 表单立即可用） */}
+        <TabsContent value="scans" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>发起云端目录扫描</CardTitle>
+              <CardDescription>扫描指定目录并发现新媒体文件；提交失败或结果未知时表单保持可用，不会锁定页面</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {scanFailure && (
+                <div
+                  role="alert"
+                  className={`flex flex-col gap-3 rounded-xl border p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between ${
+                    scanFailure.unknownOutcome
+                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                      : 'border-rose-500/35 bg-rose-500/[0.06] text-rose-800 dark:text-rose-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div>
+                      <div className="font-semibold">{scanFailure.title}</div>
+                      <div className="mt-0.5 opacity-90">{scanFailure.description}</div>
+                    </div>
+                  </div>
+                  {scanFailure.unknownOutcome && (
+                    <Button size="sm" variant="outline" onClick={() => void scansQuery.refetch()}>
+                      核对扫描记录
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {lastScanId && (
+                <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>扫描任务已受理（编号 {lastScanId}），可直接调整目录并随时发起下一次扫描。</span>
+                </div>
+              )}
+
+              <form
+                className="flex flex-col gap-2 sm:flex-row"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (scanRoot.trim()) scanMutation.mutate()
+                }}
+              >
+                <Input
+                  aria-label="扫描目录路径"
+                  value={scanRoot}
+                  onChange={(e) => setScanRoot(e.target.value)}
+                  placeholder="输入云端目录路径，如 /115/Movies"
+                />
+                <AsyncActionButton
+                  type="submit"
+                  size="sm"
+                  className="shrink-0"
+                  pending={scanMutation.isPending}
+                  pendingLabel="提交扫描..."
+                  disabled={!scanRoot.trim()}
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  发起扫描
+                </AsyncActionButton>
+              </form>
+
+              <div className="space-y-2 pt-2">
+                <div className="text-xs font-medium text-muted-foreground tabular-nums">
+                  最近扫描记录（共 {scansTotal} 条）
+                </div>
+                {scansQuery.isLoading ? (
+                  <LoadingSkeleton rows={3} cards={0} />
+                ) : scans.length === 0 ? (
+                  <div className="rounded-xl border border-border bg-secondary/40 px-4 py-5 text-center text-xs text-muted-foreground">
+                    暂无扫描记录
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border rounded-xl border border-border">
+                    {scans.map((s) => (
+                      <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                        <div className="space-y-0.5">
+                          <div className="font-mono font-medium text-foreground">{s.root}</div>
+                          <div className="text-muted-foreground tabular-nums">
+                            文件 {s.files} · 目录 {s.completedDirectories}/{s.directories} · {new Date(s.createdAt).toLocaleString('zh-CN')}
+                          </div>
+                        </div>
+                        <Badge variant={s.state === 'succeeded' ? 'success' : s.state === 'failed' ? 'destructive' : 'info'}>
+                          {s.state}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* S1-03: 身份修正弹窗（纯 mutation，保存成功后立即可二次修正） */}
+      <Dialog open={Boolean(identityTarget)} onOpenChange={(o) => !o && setIdentityTarget(null)}>
+        <DialogContent className="max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>修正媒体身份</DialogTitle>
+            <DialogDescription>
+              目标：{identityTarget?.kind === 'candidate' ? identityTarget.item.name : identityTarget?.item.title || identityTarget?.item.path}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3.5">
+            {identityMutation.error && <ErrorState title="身份修正失败" error={identityMutation.error} />}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">媒体类型</label>
+                <Select value={idMediaType} onValueChange={(v) => setIdMediaType(v as 'movie' | 'series')}>
+                  <SelectTrigger aria-label="身份媒体类型">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="movie">电影</SelectItem>
+                    <SelectItem value="series">剧集</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="identity-tmdb-id" className="text-xs font-medium text-muted-foreground">
+                  TMDB ID
+                </label>
+                <Input
+                  id="identity-tmdb-id"
+                  inputMode="numeric"
+                  value={idTmdbId}
+                  onChange={(e) => setIdTmdbId(e.target.value.replace(/\D/g, ''))}
+                  placeholder="如 693134"
+                />
+              </div>
+            </div>
+            {idMediaType === 'series' && (
+              <div className="space-y-1.5">
+                <label htmlFor="identity-season" className="text-xs font-medium text-muted-foreground">
+                  季数
+                </label>
+                <Input
+                  id="identity-season"
+                  type="number"
+                  min={1}
+                  value={idSeason}
+                  onChange={(e) => setIdSeason(e.target.value)}
+                />
+              </div>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setIdentityTarget(null)}>
+              取消
+            </Button>
+            <AsyncActionButton
+              size="sm"
+              pending={identityMutation.isPending}
+              pendingLabel="保存中..."
+              disabled={!idTmdbId.trim()}
+              onClick={() => identityMutation.mutate()}
+            >
+              保存身份
+            </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 批量确认入库弹窗 */}
+      <ConfirmDialog
+        open={batchConfirmOpen}
+        onOpenChange={setBatchConfirmOpen}
+        title="确认批量入库？"
+        description={`将按已识别结果批量确认 ${selectedCandidateIds.length} 个媒体候选入库。`}
+        confirmLabel="确认批量入库"
+        pending={batchConfirmMutation.isPending}
+        onConfirm={() => batchConfirmMutation.mutate()}
+      />
+    </div>
+  )
+}
