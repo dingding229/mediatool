@@ -10,9 +10,18 @@ export const queryKeys = {
     version: ['system', 'version'] as const,
     updates: ['system', 'updates'] as const,
     status: ['system', 'status'] as const,
+    runtime: ['system', 'runtime'] as const,
   },
   dashboard: {
     summary: ['dashboard', 'summary'] as const,
+    readiness: ['dashboard', 'readiness'] as const,
+    recentMedia: ['dashboard', 'recent-media'] as const,
+    recentSearches: ['dashboard', 'recent-searches'] as const,
+  },
+  connections: {
+    all: ['connections'] as const,
+    cloudAccount: ['connections', 'cloud-account'] as const,
+    networkProxy: ['connections', 'network-proxy'] as const,
   },
   ops: {
     overview: ['ops', 'overview'] as const,

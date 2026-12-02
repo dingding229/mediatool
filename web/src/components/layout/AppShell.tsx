@@ -88,10 +88,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const hasUpdate = Boolean(updateQuery.data?.hasUpdate)
   const latestVersion = updateQuery.data?.result?.latest?.version
   const currentVersion = versionQuery.data?.version || updateQuery.data?.current?.version || 'dev'
-  const pendingTotal =
-    (summaryQuery.data?.failedJobs ?? 0) +
-    (summaryQuery.data?.pendingCandidates ?? 0) +
-    (summaryQuery.data?.activeAlerts ?? 0)
+  const failedJobs = summaryQuery.data?.pending?.failedJobs ?? 0
+  const pendingCandidates = summaryQuery.data?.pending?.candidates ?? 0
+  const activeAlerts = summaryQuery.data?.pending?.alerts ?? 0
+  const pendingTotal = failedJobs + pendingCandidates + activeAlerts
 
   const go = (to: string, tab?: string) => {
     void navigate({
@@ -336,9 +336,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-secondary/60 cursor-pointer"
                   >
                     <span>失败的后台任务</span>
-                    <Badge variant={(summaryQuery.data?.failedJobs ?? 0) > 0 ? 'destructive' : 'secondary'}>
-                      {summaryQuery.data?.failedJobs ?? 0}
-                    </Badge>
+                    <Badge variant={failedJobs > 0 ? 'destructive' : 'secondary'}>{failedJobs}</Badge>
                   </button>
                   <button
                     type="button"
@@ -346,9 +344,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-secondary/60 cursor-pointer"
                   >
                     <span>待确认入库候选</span>
-                    <Badge variant={(summaryQuery.data?.pendingCandidates ?? 0) > 0 ? 'warning' : 'secondary'}>
-                      {summaryQuery.data?.pendingCandidates ?? 0}
-                    </Badge>
+                    <Badge variant={pendingCandidates > 0 ? 'warning' : 'secondary'}>{pendingCandidates}</Badge>
                   </button>
                   <button
                     type="button"
@@ -356,9 +352,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-secondary/60 cursor-pointer"
                   >
                     <span>未确认运维告警</span>
-                    <Badge variant={(summaryQuery.data?.activeAlerts ?? 0) > 0 ? 'warning' : 'secondary'}>
-                      {summaryQuery.data?.activeAlerts ?? 0}
-                    </Badge>
+                    <Badge variant={activeAlerts > 0 ? 'warning' : 'secondary'}>{activeAlerts}</Badge>
                   </button>
                 </div>
                 <div className="flex items-center justify-between border-t border-border px-4 py-2.5 text-xs">

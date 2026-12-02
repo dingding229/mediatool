@@ -15,6 +15,8 @@ import { queryKeys } from '@/api/query-client'
 import { LoadingSkeleton } from '@/components/common/StateViews'
 import { AppShell } from '@/components/layout/AppShell'
 import { WORKSPACES } from '@/navigation/pages'
+import { ConnectionsPage } from '@/pages/ConnectionsPage'
+import { DashboardPage } from '@/pages/DashboardPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MigratingWorkspacePage } from '@/pages/MigratingWorkspacePage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
@@ -139,7 +141,11 @@ const workspaceRoutes = WORKSPACES.map((ws) =>
   createRoute({
     getParentRoute: () => protectedLayoutRoute,
     path: ws.path,
-    component: () => <MigratingWorkspacePage workspace={ws} />,
+    component: () => {
+      if (ws.id === 'dashboard') return <DashboardPage />
+      if (ws.id === 'connections') return <ConnectionsPage />
+      return <MigratingWorkspacePage workspace={ws} />
+    },
   }),
 )
 

@@ -22,8 +22,8 @@ func sanitizeConnectMessage(raw string) string {
 	s = reQuerySecret.ReplaceAllString(s, "?<redacted>")
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s) > 240 {
-		s = s[:240] + "..."
+	if runes := []rune(s); len(runes) > 240 {
+		s = string(runes[:240]) + "..."
 	}
 	return s
 }
