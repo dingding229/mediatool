@@ -120,13 +120,16 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await expect(page.getByText('smoke_media_user', { exact: true })).toHaveCount(0)
 
     await page.getByRole('tab', { name: /IP 黑名单/ }).click()
-    await page.getByLabel('封禁 IP 或网段').fill('203.0.113.0/24')
+    await expect(page.getByText('IP 访问封禁列表')).toBeVisible()
+    const testCidr = '203.0.113.77/32'
+    const beforeBlockCount = await page.getByText(testCidr).count()
+    await page.getByLabel('封禁 IP 或网段').fill(testCidr)
     await page.getByLabel('封禁备注').fill('smoke-block')
     await page.getByRole('button', { name: '添加封禁' }).click()
-    await expect(page.getByText('203.0.113.0/24')).toBeVisible()
-    await page.getByRole('button', { name: '移除' }).first().click()
+    await expect(page.getByText(testCidr)).toHaveCount(beforeBlockCount + 1)
+    await page.locator('div', { hasText: testCidr }).getByRole('button', { name: '移除' }).first().click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认移除' }).click()
-    await expect(page.getByText('203.0.113.0/24')).toHaveCount(0)
+    await expect(page.getByText(testCidr)).toHaveCount(beforeBlockCount)
 
     expect(pageErrors).toEqual([])
   })
