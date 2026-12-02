@@ -208,7 +208,7 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
 
     await page.goto('/connections?tab=aux')
     const panel = page.getByRole('region', { name: '网络代理' })
-    await expect(panel.getByLabel('代理密码')).toHaveValue('')
+    await expect(panel.getByLabel('代理密码', { exact: true })).toHaveValue('')
 
     // 测试代理连通性（S1-31）
     await panel.getByRole('button', { name: '测试代理连通性' }).click()
