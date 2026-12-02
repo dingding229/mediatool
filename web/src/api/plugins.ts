@@ -89,9 +89,16 @@ export async function inspect(id: string): Promise<Inspection> {
 }
 
 export async function operate(input: PluginOperation): Promise<PluginInstance> {
+  const operationKey =
+    input.operationKey && input.operationKey.length >= 8
+      ? input.operationKey
+      : `op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
   const res = await openapiClient.POST('/api/v1/plugins/operations', {
     params: { header: CSRF_HEADER },
-    body: input,
+    body: {
+      ...input,
+      operationKey,
+    },
   })
   return unwrap(res)
 }

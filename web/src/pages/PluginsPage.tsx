@@ -107,6 +107,7 @@ export function PluginsPage() {
         pluginId: def.manifest.id,
         fingerprint: def.fingerprint,
         scopes: (def.manifest.permissions ?? []).map((p) => p.scope),
+        config: {},
         confirm: true,
       }),
     onSuccess: (created) => {
@@ -414,6 +415,7 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
   const inst = detailQuery.data?.instance
   const label = inst ? formatPluginInstanceLabel(inst) : '插件实例'
   const enabled = inst ? isInstanceEnabled(inst) : false
+  const fingerprint = (detailQuery.data as { fingerprint?: string } | undefined)?.fingerprint
 
   const toggleMutation = useMutation({
     mutationFn: (nextEnabled: boolean) =>
@@ -421,6 +423,7 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
         kind: nextEnabled ? 'enable' : 'disable',
         instanceId: id,
         expectedRevision: inst?.revision,
+        fingerprint,
         confirm: true,
       }),
     onSuccess: (_data, nextEnabled) => {
@@ -436,6 +439,7 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
         kind: 'remove',
         instanceId: id,
         expectedRevision: inst?.revision,
+        fingerprint,
         confirm: true,
       }),
     onSuccess: () => {
