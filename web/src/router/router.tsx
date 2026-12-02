@@ -60,6 +60,7 @@ function ProtectedShell() {
 
   useEffect(() => {
     if (sessionQuery.isLoading) return
+    if (location.pathname.startsWith('/login') || location.pathname.startsWith('/reset-password')) return
     const session = sessionQuery.data
     if (!session?.authenticated) {
       const target = `${location.pathname}${location.searchStr || ''}${location.hash || ''}`
@@ -70,7 +71,7 @@ function ProtectedShell() {
       })
       return
     }
-    if (session.account.mustChangePassword && location.pathname !== '/reset-password') {
+    if (session.account.mustChangePassword) {
       void navigate({ to: '/reset-password', replace: true })
     }
   }, [location.hash, location.pathname, location.searchStr, navigate, sessionQuery.data, sessionQuery.isLoading])

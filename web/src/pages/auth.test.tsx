@@ -49,7 +49,12 @@ describe('LoginPage auth flows', () => {
     await user.click(screen.getByRole('button', { name: '登录工作台' }))
 
     await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/sites?tab=templates', replace: true })
+      expect(mockNavigate).toHaveBeenCalledWith({
+        to: '/sites',
+        search: { tab: 'templates' },
+        hash: undefined,
+        replace: true,
+      })
     })
     expect(fetchSpy).toHaveBeenCalled()
   })

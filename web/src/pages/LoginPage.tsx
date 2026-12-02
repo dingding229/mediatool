@@ -83,8 +83,14 @@ export function LoginPage() {
         await navigate({ to: '/reset-password', replace: true })
         return
       }
-      window.history.replaceState(null, '', redirectTarget)
-      await navigate({ to: redirectTarget as never, replace: true })
+      const parsed = new URL(redirectTarget, window.location.origin)
+      const nextSearch = Object.fromEntries(parsed.searchParams.entries())
+      await navigate({
+        to: parsed.pathname as never,
+        search: nextSearch as never,
+        hash: parsed.hash ? parsed.hash.slice(1) : undefined,
+        replace: true,
+      })
     },
   })
 
