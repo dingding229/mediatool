@@ -32,14 +32,24 @@ const SAMPLE_MEDIA = {
   posterPath: '',
 }
 
-const SAMPLE_RUN = (id: string) => ({
+const ALT_MEDIA = {
+  id: 438631,
+  title: '沙丘',
+  originalTitle: 'Dune',
+  mediaType: 'movie',
+  year: '2021',
+  overview: '第一部。',
+  posterPath: '',
+}
+
+const SAMPLE_RUN = (id: string, media = SAMPLE_MEDIA, excluded = 3) => ({
   id,
   keyword: '沙丘2',
   state: 'succeeded',
   total: 2,
-  excluded: 0,
+  excluded,
   createdAt: '2026-12-02T04:00:00Z',
-  media: SAMPLE_MEDIA,
+  media,
   sites: [
     { accountId: 'site-1', name: '测试站点 A', state: 'succeeded', count: 2, message: '' },
   ],
@@ -72,12 +82,16 @@ const SAMPLE_RUN = (id: string) => ({
 })
 
 test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)', () => {
-  test('1. 搜索全流程：提交→结果页→下载确认完整 TMDB ID→重新搜索传空 accountIds→返回旧页按钮可用→模拟 5xx 不锁页（S1-05/15/16）', async ({
+  test('1. 搜索全流程：提交→结果页→排序/排除过滤/身份修正→下载确认完整 TMDB ID 并提交→重新搜索传空 accountIds→返回旧页可用→模拟 5xx 不锁页（S1-05/15/16）', async ({
     page,
   }) => {
     await ensureLoggedIn(page)
 
     const postedBodies: Array<Record<string, unknown>> = []
+    const resultQueries: string[] = []
+    let downloadPayload: Record<string, unknown> | null = null
+    let mediaUpdatePayload: Record<string, unknown> | null = null
+    let activeMedia = SAMPLE_MEDIA
     let postCount = 0
     let failNextPost = false
 
@@ -85,7 +99,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
       route.fulfill({
         json: {
           data: {
-            items: [SAMPLE_MEDIA],
+            items: [SAMPLE_MEDIA, ALT_MEDIA],
             cached: false,
             cacheSeconds: 0,
             mediaType: 'movie',
@@ -114,14 +128,30 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
         })
       }
       return route.fulfill({
-        json: { data: [SAMPLE_RUN('run-e2e-1')] },
+        json: { data: [SAMPLE_RUN('run-e2e-1', activeMedia)] },
       })
+    })
+
+    await page.route('**/api/v1/search/run-e2e-*/media', (route) => {
+      mediaUpdatePayload = route.request().postDataJSON() as Record<string, unknown>
+      activeMedia = ALT_MEDIA
+      return route.fulfill({ json: { data: ALT_MEDIA } })
     })
 
     await page.route('**/api/v1/search/run-e2e-*', (route) => {
       const url = new URL(route.request().url())
+      if (url.pathname.endsWith('/media')) return route.fallback()
+      resultQueries.push(url.search)
       const id = url.pathname.split('/').pop() || 'run-e2e-1'
-      return route.fulfill({ json: { data: SAMPLE_RUN(id) } })
+      return route.fulfill({ json: { data: SAMPLE_RUN(id, activeMedia) } })
+    })
+
+    await page.route('**/api/v1/downloads', (route) => {
+      if (route.request().method() === 'POST') {
+        downloadPayload = route.request().postDataJSON() as Record<string, unknown>
+        return route.fulfill({ status: 202, json: { data: { id: 'dl-created-1' } } })
+      }
+      return route.continue()
     })
 
     await page.goto('/search?tab=query')
@@ -134,13 +164,38 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     await page.getByRole('button', { name: '搜索资源' }).first().click()
     await expect(page).toHaveURL(/\/search\/results\/run-e2e-1/)
 
-    // 结果页：检查资源卡片、下载确认弹窗完整展示 TMDB 693134（S1-16）
+    // 结果页：检查资源卡片、排除提示（i29-search-identity）与服务端排序参数（t6/u3-search）
     await expect(page.getByText('Dune.Part.Two.2024.2160p.WEB-DL.H265-TEST')).toBeVisible()
+    await expect(page.getByText('已按身份过滤排除 3 条不匹配资源')).toBeVisible()
+    await page.getByRole('button', { name: '显示全部资源' }).click()
+    await expect.poll(() => resultQueries.some((q) => q.includes('ignoreMediaIdentity=true'))).toBe(true)
+
+    await page.getByRole('combobox', { name: '结果排序' }).click()
+    await page.getByRole('option', { name: '促销优先' }).click()
+    await expect.poll(() => resultQueries.some((q) => q.includes('sort=promotion_asc'))).toBe(true)
+
+    // 下载确认弹窗完整展示 TMDB 693134 并提交 POST /api/v1/downloads（S1-16 / u3-search）
     await page.locator('main').getByRole('button', { name: '下载', exact: true }).first().click()
     const dlDialog = page.getByRole('dialog')
     await expect(dlDialog).toContainText('确认媒体身份与下载')
     await expect(dlDialog).toContainText('TMDB 693134')
-    await dlDialog.getByRole('button', { name: '取消' }).click()
+    await dlDialog.getByRole('button', { name: '创建下载任务' }).click()
+    await expect.poll(() => downloadPayload).toMatchObject({
+      searchRunId: 'run-e2e-1',
+      resourceId: 'res-1',
+      tmdbId: 693134,
+      mediaType: 'movie',
+    })
+    await expect(dlDialog).toContainText('下载任务已创建')
+    await dlDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+    // 修正搜索结果媒体身份（i29-search-identity）
+    await page.getByRole('button', { name: '修正身份' }).click()
+    const idDialog = page.getByRole('dialog')
+    await idDialog.getByRole('button', { name: '查询' }).click()
+    await idDialog.getByRole('button', { name: /TMDB 438631/ }).click()
+    await expect.poll(() => mediaUpdatePayload).toEqual({ id: 438631, mediaType: 'movie' })
+    await expect(page.getByText('TMDB 438631')).toBeVisible()
 
     // 重新搜索：传 accountIds: []，跳转新结果页；返回旧页时按钮依然可用（S1-15）
     await page.getByRole('button', { name: '重新搜索' }).click()
@@ -173,9 +228,13 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     expect(overflow).toBeLessThanOrEqual(1)
   })
 
-  test('2. 订阅页增改删、启停、立即执行、Cron 校验与计划已结束（i5/i6/t9/i15-subscriptions）', async ({ page }) => {
+  test('2. 订阅页增改删、范围/状态筛选、立即执行、运行决策明细、Cron 最小间隔与计划已结束（i5/i6/t9/i15-subscriptions/subscriptions-redesign）', async ({
+    page,
+  }) => {
     await ensureLoggedIn(page)
 
+    const listQueries: string[] = []
+    let evaluateCalled = false
     let subs: Array<Record<string, unknown>> = [
       {
         id: 'sub-ended',
@@ -206,11 +265,12 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
       },
     ]
 
-    await page.route('**/api/v1/subscriptions?*', (route) =>
-      route.fulfill({
+    await page.route('**/api/v1/subscriptions?*', (route) => {
+      listQueries.push(new URL(route.request().url()).search)
+      return route.fulfill({
         json: { data: { items: subs, total: subs.length, page: 1, pageSize: 25 } },
-      }),
-    )
+      })
+    })
     await page.route('**/api/v1/subscriptions', (route) => {
       if (route.request().method() === 'POST') {
         const body = route.request().postDataJSON() as Record<string, unknown>
@@ -235,13 +295,56 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
         json: { data: { items: subs, total: subs.length, page: 1, pageSize: 25 } },
       })
     })
+    await page.route('**/api/v1/subscriptions/*/history?*', (route) =>
+      route.fulfill({
+        json: {
+          data: {
+            items: [
+              {
+                id: 'sub-run-1',
+                createdAt: '2026-12-02T04:10:00Z',
+                finishedAt: '2026-12-02T04:10:05Z',
+                preview: false,
+                state: 'succeeded',
+              },
+            ],
+            total: 1,
+            page: 1,
+            pageSize: 25,
+          },
+        },
+      }),
+    )
+    await page.route('**/api/v1/subscription-runs/sub-run-1', (route) =>
+      route.fulfill({
+        json: {
+          data: {
+            id: 'sub-run-1',
+            subscriptionId: 'sub-ended',
+            preview: false,
+            state: 'succeeded',
+            decisions: [
+              {
+                id: 'dec-1',
+                title: 'Dune.Part.Two.2024.2160p.WEB-DL-TEST',
+                action: 'download',
+                reasons: ['分辨率匹配 2160p', '免费促销满足条件'],
+                episodes: [],
+                checks: [],
+              },
+            ],
+          },
+        },
+      }),
+    )
+    await page.route('**/api/v1/subscriptions/*/evaluate', (route) => {
+      evaluateCalled = true
+      return route.fulfill({ status: 202, json: { data: { id: 'sub-run-1' } } })
+    })
     await page.route('**/api/v1/subscriptions/*', (route) => {
       const url = new URL(route.request().url())
       const parts = url.pathname.split('/')
       const method = route.request().method()
-      if (url.pathname.endsWith('/evaluate')) {
-        return route.fulfill({ status: 202, json: { data: { id: 'sub-run-1' } } })
-      }
       const id = parts[parts.length - 1]
       if (method === 'PUT') {
         const body = route.request().postDataJSON() as Record<string, unknown>
@@ -295,7 +398,28 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     // T9: nextRunAt === null 显式显示「计划已结束」
     await expect(page.getByText(/计划已结束/)).toBeVisible()
 
-    // 新建订阅 + Cron 校验（最小间隔拒绝 & 每天 HH:mm 合法通过）
+    // 状态与范围筛选透传后端查询参数
+    await page.getByRole('combobox', { name: '订阅状态筛选' }).click()
+    await page.getByRole('option', { name: '已启用' }).click()
+    await expect.poll(() => listQueries.some((q) => q.includes('status=enabled'))).toBe(true)
+
+    await page.getByRole('combobox', { name: '订阅范围' }).click()
+    await page.getByRole('option', { name: '已归档' }).click()
+    await expect.poll(() => listQueries.some((q) => q.includes('view=history'))).toBe(true)
+    await page.getByRole('combobox', { name: '订阅范围' }).click()
+    await page.getByRole('option', { name: '当前订阅' }).click()
+
+    // 立即执行 & 查看运行决策明细（subscriptions-redesign）
+    await page.getByRole('button', { name: '立即执行' }).first().click()
+    await expect.poll(() => evaluateCalled).toBe(true)
+    await page.getByRole('button', { name: '记录' }).first().click()
+    await expect(page.getByRole('button', { name: '查看决策明细' })).toBeVisible()
+    await page.getByRole('button', { name: '查看决策明细' }).click()
+    await expect(page.getByRole('dialog')).toContainText('分辨率匹配 2160p')
+    await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+    await page.getByRole('tab', { name: /订阅列表/ }).click()
+
+    // 新建订阅 + Cron 校验（最小间隔拒绝、计划已结束拒绝、每天 HH:mm 通过）
     await page.getByRole('button', { name: '新建订阅' }).click()
     await page.getByLabel('或直接填写 TMDB ID').fill('693134')
     await page.getByLabel('资源匹配关键词').fill('沙丘2')
@@ -305,6 +429,10 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     await page.getByRole('option', { name: '自定义' }).click()
     await page.getByLabel('订阅调度时间自定义 Cron').fill('0 */1 * * * * *')
     await expect(page.getByText(/最小间隔/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '保存订阅' })).toBeDisabled()
+
+    await page.getByLabel('订阅调度时间自定义 Cron').fill('0 0 0 1 1 * 2020')
+    await expect(page.getByText(/计划已结束（未来无可执行时间）/)).toBeVisible()
     await expect(page.getByRole('button', { name: '保存订阅' })).toBeDisabled()
 
     await page.getByRole('combobox', { name: '订阅调度时间预设' }).click()
@@ -324,12 +452,17 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     await expect(page.getByText('新订阅电影')).toHaveCount(0)
   })
 
-  test('3. 下载页后端真实总数（>25 条）、上传入库与 375px 无横向滚动（S1-16 / i15-downloads / u3-downloads）', async ({
+  test('3. 下载页分页条数严格匹配（第 1 页 25 条、第 2 页 7 条、页头共 32 项）、同步/清理/上传控制/手动提交与 375px 无横向滚动（A2 / S1-16 / u3-downloads）', async ({
     page,
   }) => {
     await ensureLoggedIn(page)
 
-    const page1Tasks = Array.from({ length: 25 }, (_, i) => ({
+    let syncCalled = false
+    let cleanupPayload: Record<string, unknown> | null = null
+    let transferControlPayload: Record<string, unknown> | null = null
+    let manualPayload: Record<string, unknown> | null = null
+
+    const all32Tasks = Array.from({ length: 32 }, (_, i) => ({
       id: `dl-${i + 1}`,
       resourceId: `res-${i + 1}`,
       siteName: '测试站点 A',
@@ -359,10 +492,19 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     await page.route('**/api/v1/downloads?*', (route) => {
       const url = new URL(route.request().url())
       const p = Number(url.searchParams.get('page') || '1')
-      const items = p === 1 ? page1Tasks : page1Tasks.slice(0, 7)
+      const ps = Number(url.searchParams.get('pageSize') || '25')
+      const start = (p - 1) * ps
       return route.fulfill({
-        json: { data: { items, total: 32, page: p, pageSize: 25 } },
+        json: { data: { items: all32Tasks.slice(start, start + ps), total: all32Tasks.length, page: p, pageSize: ps } },
       })
+    })
+    await page.route('**/api/v1/downloads/sync', (route) => {
+      syncCalled = true
+      return route.fulfill({ json: { data: { message: '已同步 32 条下载任务' } } })
+    })
+    await page.route('**/api/v1/downloads/*/cleanup', (route) => {
+      cleanupPayload = route.request().postDataJSON() as Record<string, unknown>
+      return route.fulfill({ status: 202, json: { data: { queued: true } } })
     })
     await page.route('**/api/v1/transfers?*', (route) =>
       route.fulfill({
@@ -393,20 +535,62 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
         },
       }),
     )
+    await page.route('**/api/v1/transfers/*/control', (route) => {
+      transferControlPayload = route.request().postDataJSON() as Record<string, unknown>
+      return route.fulfill({ json: { data: { accepted: true } } })
+    })
+    await page.route('**/api/v1/downloads/manual?*', (route) =>
+      route.fulfill({ json: { data: { items: [], total: 0, page: 1, pageSize: 25 } } }),
+    )
+    await page.route('**/api/v1/downloads/manual', (route) => {
+      if (route.request().method() === 'POST') {
+        manualPayload = route.request().postDataJSON() as Record<string, unknown>
+        return route.fulfill({ status: 202, json: { data: { id: 'manual-1' } } })
+      }
+      return route.continue()
+    })
 
     await page.goto('/downloads?tab=tasks')
     await expect(page.getByRole('heading', { level: 1, name: '下载' })).toBeVisible()
-    // S1-16: 当前页 25 条，但页头必须显示后端真实总数「共 32 项」
+
+    // A2 / S1-16: 32 条数据，pageSize=25 -> 第 1 页精确渲染 25 条，页头显示「共 32 项」
     await expect(page.getByText(/共 32 项/).first()).toBeVisible()
+    await expect(page.getByRole('button', { name: '清理本地与种子' })).toHaveCount(25)
+
+    // 同步与清理确认（u3-downloads）
+    await page.getByRole('button', { name: '同步下载任务' }).click()
+    await expect.poll(() => syncCalled).toBe(true)
+
+    await page.getByRole('button', { name: '清理本地与种子' }).first().click()
+    const cleanDlg = page.getByRole('alertdialog')
+    await expect(cleanDlg).toContainText('确认清理本地下载与种子？')
+    await expect(cleanDlg).toContainText('H&R')
+    await cleanDlg.getByRole('button', { name: '确认清理' }).click()
+    await expect.poll(() => cleanupPayload).toEqual({ confirm: true, hrSatisfied: true })
+
+    // 翻至第 2 页 -> 精确渲染 32 - 25 = 7 条（A2）
     await page.getByRole('button', { name: '下一页' }).click()
     await expect(page).toHaveURL(/page=2/)
+    await expect(page.getByRole('button', { name: '清理本地与种子' })).toHaveCount(7)
 
-    // 切换到上传入库：页头显示后端真实总数「共 28 项」
+    // 切换到上传入库：页头显示后端真实总数「共 28 项」+ 上传暂停确认发送 control
     await page.getByRole('tab', { name: /上传入库/ }).click()
     await expect(page.getByText(/共 28 项/).first()).toBeVisible()
+    await page.getByRole('button', { name: '暂停' }).first().click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '确认执行' }).click()
+    await expect.poll(() => transferControlPayload).toEqual({ action: 'pause' })
+
+    // 切换到手动添加：提交磁力链接
+    await page.getByRole('tab', { name: /手动添加/ }).click()
+    await page.getByLabel('磁力或种子链接').fill('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')
+    await page.getByRole('button', { name: '提交下载' }).click()
+    await expect.poll(() => manualPayload).toEqual({
+      url: 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567',
+    })
 
     // 375px 无横向滚动
     await page.setViewportSize({ width: 375, height: 812 })
+    await page.getByRole('tab', { name: /下载任务/ }).click()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
   })
