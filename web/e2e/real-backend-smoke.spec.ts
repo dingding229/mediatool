@@ -106,7 +106,7 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     // 9) 播放服务（/playback）— 真实读取服务设置、创建并删除真实媒体用户、添加并移除真实 IP 封禁
     await page.goto('/playback?tab=settings')
     await expect(page.getByRole('heading', { level: 1, name: '播放服务' })).toBeVisible()
-    await expect(page.getByText(/监听端口|内置播放/)).toBeVisible()
+    await expect(page.getByText('监听端口', { exact: true })).toBeVisible()
 
     await page.getByRole('tab', { name: /媒体用户/ }).click()
     await page.getByRole('button', { name: '新建媒体用户' }).first().click()
