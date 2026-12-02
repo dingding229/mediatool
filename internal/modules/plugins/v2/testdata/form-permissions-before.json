@@ -356,7 +356,7 @@
       ]
     },
     "ui": {
-      "mode": "vue",
+      "mode": "react",
       "entry": "ui/dist/index.js",
       "sidebar": [
         {
