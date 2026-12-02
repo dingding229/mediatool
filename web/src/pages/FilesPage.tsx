@@ -95,10 +95,12 @@ export function FilesPage() {
     [roots, selectedRootId],
   )
   const activeConnId = activeRoot?.id ?? ''
+  const effectivePath =
+    currentPath === '/' && activeRoot?.path && activeRoot.path !== '/' ? activeRoot.path : currentPath
 
   const filesQuery = useQuery({
-    queryKey: queryKeys.files.list(activeConnId, currentPath, page),
-    queryFn: () => listFiles({ connectionId: activeConnId, path: currentPath, page, pageSize: PAGE_SIZE }),
+    queryKey: queryKeys.files.list(activeConnId, effectivePath, page),
+    queryFn: () => listFiles({ connectionId: activeConnId, path: effectivePath, page, pageSize: PAGE_SIZE }),
     enabled: tab === 'browser' && Boolean(activeConnId),
   })
 
