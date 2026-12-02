@@ -170,7 +170,8 @@ export function SettingsPage() {
       createExternalApiKey({
         name: newKeyName.trim(),
         scopes: ['status.read', 'library.read'],
-      } as Parameters<typeof createExternalApiKey>[0]),
+        confirm: true,
+      }),
     onSuccess: (created) => {
       toast.success('外部 API 凭据已创建')
       setCreatedToken(created.token || null)
