@@ -27,7 +27,7 @@ test.describe.serial('S4 Batch 1 React Foundation E2E', () => {
     }
 
     await expect(page).toHaveURL(/\/dashboard/)
-    await expect(page.getByRole('heading', { name: '首页' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: '首页' })).toBeVisible()
 
     // 退出登录
     await page.getByRole('button', { name: '退出' }).click()
@@ -58,7 +58,7 @@ test.describe.serial('S4 Batch 1 React Foundation E2E', () => {
     const navItems = ['搜索', '订阅', '下载', '媒体库', '入库整理', '文件', '播放服务', '连接', '站点', '插件', '运维', '设置', '首页']
     for (const label of navItems) {
       await page.locator('aside').getByRole('button', { name: label, exact: true }).click()
-      await expect(page.getByRole('heading', { name: label })).toBeVisible()
+      await expect(page.getByRole('heading', { level: 1, name: label })).toBeVisible()
     }
 
     // ⌘K 搜索页内子标签并跳转（S1-34）
