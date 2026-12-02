@@ -43,7 +43,7 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     // 4) 订阅（/subscriptions）— 真后端列表接口返回 200 并渲染总数
     await page.goto('/subscriptions?tab=list')
     await expect(page.getByRole('heading', { level: 1, name: '订阅' })).toBeVisible()
-    await expect(page.getByText(/共 \d+ 项/).first()).toBeVisible()
+    await expect(page.getByText(/共 \d+ 条订阅/).first()).toBeVisible()
 
     // 5) 下载（/downloads）— 真后端任务/上传/手动三标签均返回 200 并渲染总数
     await page.goto('/downloads?tab=tasks')
