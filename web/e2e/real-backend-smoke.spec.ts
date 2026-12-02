@@ -192,7 +192,7 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await expect(page.getByText('smoke-key')).toBeVisible()
     await page.getByRole('button', { name: '撤销' }).first().click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认撤销' }).click()
-    await expect(page.getByText('已撤销')).toBeVisible()
+    await expect(page.getByText('已撤销', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '删除' }).first().click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click()
     await expect(page.getByText('smoke-key')).toHaveCount(0)
