@@ -10149,6 +10149,33 @@ export interface components {
             fingerprint: string;
             instance: components["schemas"]["modules_plugins_v2_Instance"];
         };
+        platform_httpapi_runtimeServerMetrics: {
+            /** Format: int64 */
+            diskAvailable?: number;
+            diskScope?: string;
+            /** Format: int64 */
+            diskTotal?: number;
+            loadAverage?: number[] | null;
+            /** Format: int64 */
+            memoryAvailable?: number;
+            /** Format: int64 */
+            memoryTotal?: number;
+            /** Format: int64 */
+            memoryUsed?: number;
+            procAvailable: boolean;
+            /** Format: date-time */
+            sampledAt: string;
+            scope: string;
+            timezone: string;
+            uptimeSeconds?: number;
+        };
+        platform_httpapi_runtimeSummaryResponse: {
+            daily: {
+                [key: string]: number;
+            } | null;
+            server: components["schemas"]["platform_httpapi_runtimeServerMetrics"];
+            unavailableCounts: string[] | null;
+        };
         platform_httpapi_startDownloadInput: {
             confirmYearMismatch: boolean;
             correctMediaIdentity: boolean;
@@ -12031,44 +12058,6 @@ export interface components {
             };
         };
         /** @description 实际业务响应；排队/批准不等于执行完成。 */
-        HTTP200_a0cbec8b34e9: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": {
-                    data: {
-                        daily: {
-                            [key: string]: number;
-                        } | null;
-                        server: {
-                            /** Format: int64 */
-                            diskAvailable?: number;
-                            diskScope?: string;
-                            /** Format: int64 */
-                            diskTotal?: number;
-                            loadAverage?: number[];
-                            /** Format: int64 */
-                            memoryAvailable?: number;
-                            /** Format: int64 */
-                            memoryTotal?: number;
-                            /** Format: int64 */
-                            memoryUsed?: number;
-                            procAvailable: boolean;
-                            /** Format: date-time */
-                            sampledAt: string;
-                            scope: string;
-                            timezone: string;
-                            uptimeSeconds?: number;
-                        };
-                        unavailableCounts: string[];
-                    } & {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-        /** @description 实际业务响应；排队/批准不等于执行完成。 */
         HTTP200_a1f247c889e3: {
             headers: {
                 [name: string]: unknown;
@@ -13443,6 +13432,17 @@ export interface components {
                     } & {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+        /** @description 实际业务响应；排队/批准不等于执行完成。 */
+        HTTP200_ff6297c6ea59: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    data: components["schemas"]["platform_httpapi_runtimeSummaryResponse"];
                 };
             };
         };
@@ -33112,15 +33112,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": {
-                    host?: string;
-                    /** Format: int64 */
-                    port?: number;
-                    /** @enum {string} */
-                    protocol?: "" | "http" | "socks5";
-                };
+                    [key: string]: unknown;
+                } | unknown[] | string | number | boolean | null;
             };
         };
         responses: {
@@ -34019,7 +34015,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: components["responses"]["HTTP200_a0cbec8b34e9"];
+            200: components["responses"]["HTTP200_ff6297c6ea59"];
             401: components["responses"]["HTTP401_171de3e3d8d6"];
             403: components["responses"]["HTTP403_2601227bedbe"];
             423: components["responses"]["HTTP423_9c3cf62a8281"];

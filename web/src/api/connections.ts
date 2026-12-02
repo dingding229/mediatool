@@ -46,7 +46,7 @@ export interface ProxyUpdateInput {
   revision: number
 }
 
-export interface ProxyTestInput {
+export type ProxyTestInput = {
   protocol?: 'http' | 'socks5' | ''
   host?: string
   port?: number

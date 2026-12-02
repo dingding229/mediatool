@@ -3893,106 +3893,6 @@
         },
         "description": "实际业务响应；排队/批准不等于执行完成。"
       },
-      "HTTP200_a0cbec8b34e9": {
-        "content": {
-          "application/json": {
-            "schema": {
-              "additionalProperties": false,
-              "properties": {
-                "data": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "daily": {
-                      "additionalProperties": {
-                        "format": "int64",
-                        "type": "integer"
-                      },
-                      "type": [
-                        "object",
-                        "null"
-                      ]
-                    },
-                    "server": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "diskAvailable": {
-                          "format": "int64",
-                          "type": "integer"
-                        },
-                        "diskScope": {
-                          "type": "string"
-                        },
-                        "diskTotal": {
-                          "format": "int64",
-                          "type": "integer"
-                        },
-                        "loadAverage": {
-                          "items": {
-                            "type": "number"
-                          },
-                          "type": "array"
-                        },
-                        "memoryAvailable": {
-                          "format": "int64",
-                          "type": "integer"
-                        },
-                        "memoryTotal": {
-                          "format": "int64",
-                          "type": "integer"
-                        },
-                        "memoryUsed": {
-                          "format": "int64",
-                          "type": "integer"
-                        },
-                        "procAvailable": {
-                          "type": "boolean"
-                        },
-                        "sampledAt": {
-                          "format": "date-time",
-                          "type": "string"
-                        },
-                        "scope": {
-                          "type": "string"
-                        },
-                        "timezone": {
-                          "type": "string"
-                        },
-                        "uptimeSeconds": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "procAvailable",
-                        "sampledAt",
-                        "scope",
-                        "timezone"
-                      ],
-                      "type": "object"
-                    },
-                    "unavailableCounts": {
-                      "items": {
-                        "type": "string"
-                      },
-                      "type": "array"
-                    }
-                  },
-                  "required": [
-                    "daily",
-                    "server",
-                    "unavailableCounts"
-                  ],
-                  "type": "object"
-                }
-              },
-              "required": [
-                "data"
-              ],
-              "type": "object"
-            }
-          }
-        },
-        "description": "实际业务响应；排队/批准不等于执行完成。"
-      },
       "HTTP200_a1f247c889e3": {
         "content": {
           "application/json": {
@@ -7216,6 +7116,25 @@
                     "revision"
                   ],
                   "type": "object"
+                }
+              },
+              "required": [
+                "data"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "description": "实际业务响应；排队/批准不等于执行完成。"
+      },
+      "HTTP200_ff6297c6ea59": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "additionalProperties": false,
+              "properties": {
+                "data": {
+                  "$ref": "#/components/schemas/platform_httpapi_runtimeSummaryResponse"
                 }
               },
               "required": [
@@ -32385,6 +32304,101 @@
         ],
         "type": "object",
         "x-go-type": "media-tool/internal/platform/httpapi.pluginConfiguration"
+      },
+      "platform_httpapi_runtimeServerMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "diskAvailable": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "diskScope": {
+            "type": "string"
+          },
+          "diskTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "loadAverage": {
+            "items": {
+              "type": "number"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "memoryAvailable": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memoryTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memoryUsed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "procAvailable": {
+            "type": "boolean"
+          },
+          "sampledAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "uptimeSeconds": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "procAvailable",
+          "sampledAt",
+          "scope",
+          "timezone"
+        ],
+        "type": "object",
+        "x-go-type": "media-tool/internal/platform/httpapi.runtimeServerMetrics"
+      },
+      "platform_httpapi_runtimeSummaryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "daily": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "server": {
+            "$ref": "#/components/schemas/platform_httpapi_runtimeServerMetrics"
+          },
+          "unavailableCounts": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "daily",
+          "server",
+          "unavailableCounts"
+        ],
+        "type": "object",
+        "x-go-type": "media-tool/internal/platform/httpapi.runtimeSummaryResponse"
       },
       "platform_httpapi_startDownloadInput": {
         "additionalProperties": false,
@@ -80925,29 +80939,33 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "host": {
+                "description": "字段级与条件必填校验由业务规则决定；确认字段只在明确批准时传true，不能自动补全。",
+                "oneOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "items": {},
+                    "type": "array"
+                  },
+                  {
                     "type": "string"
                   },
-                  "port": {
-                    "format": "int64",
-                    "type": "integer"
+                  {
+                    "type": "number"
                   },
-                  "protocol": {
-                    "enum": [
-                      "",
-                      "http",
-                      "socks5"
-                    ],
-                    "type": "string"
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
                   }
-                },
-                "type": "object"
+                ]
               }
             }
           },
-          "required": false
+          "required": true
         },
         "responses": {
           "200": {
@@ -83259,7 +83277,7 @@
         "operationId": "get_api_v1_system_runtime_54ce075d",
         "responses": {
           "200": {
-            "$ref": "#/components/responses/HTTP200_a0cbec8b34e9"
+            "$ref": "#/components/responses/HTTP200_ff6297c6ea59"
           },
           "401": {
             "$ref": "#/components/responses/HTTP401_171de3e3d8d6"

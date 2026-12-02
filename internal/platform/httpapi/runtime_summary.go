@@ -10,9 +10,35 @@ import (
 	"time"
 )
 
+type runtimeServerMetrics struct {
+	Scope           string    `json:"scope"`
+	Timezone        string    `json:"timezone"`
+	SampledAt       time.Time `json:"sampledAt"`
+	ProcAvailable   bool      `json:"procAvailable"`
+	LoadAverage     []float64 `json:"loadAverage,omitempty"`
+	MemoryTotal     uint64    `json:"memoryTotal,omitempty"`
+	MemoryAvailable uint64    `json:"memoryAvailable,omitempty"`
+	MemoryUsed      uint64    `json:"memoryUsed,omitempty"`
+	UptimeSeconds   float64   `json:"uptimeSeconds,omitempty"`
+	DiskTotal       uint64    `json:"diskTotal,omitempty"`
+	DiskAvailable   uint64    `json:"diskAvailable,omitempty"`
+	DiskScope       string    `json:"diskScope,omitempty"`
+}
+
+type runtimeSummaryResponse struct {
+	Server            runtimeServerMetrics `json:"server"`
+	Daily             map[string]int64     `json:"daily"`
+	UnavailableCounts []string             `json:"unavailableCounts"`
+}
+
 // Host proc is a read-only, explicitly configured mount; never enable privileged mode.
 func (a *API) runtimeSummary(w http.ResponseWriter, r *http.Request) {
-	metrics := map[string]any{"scope": "host", "timezone": "Asia/Shanghai", "sampledAt": time.Now(), "procAvailable": false}
+	metrics := runtimeServerMetrics{
+		Scope:         "host",
+		Timezone:      "Asia/Shanghai",
+		SampledAt:     time.Now(),
+		ProcAvailable: false,
+	}
 	proc := a.Config.HostProcDir
 	if proc == "" {
 		proc = "/proc"
@@ -25,8 +51,8 @@ func (a *API) runtimeSummary(w http.ResponseWriter, r *http.Request) {
 				n, _ := strconv.ParseFloat(v, 64)
 				load = append(load, n)
 			}
-			metrics["loadAverage"] = load
-			metrics["procAvailable"] = true
+			metrics.LoadAverage = load
+			metrics.ProcAvailable = true
 		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(proc, "meminfo")); err == nil {
@@ -40,23 +66,23 @@ func (a *API) runtimeSummary(w http.ResponseWriter, r *http.Request) {
 		}
 		if total := values["MemTotal"]; total > 0 {
 			available := values["MemAvailable"]
-			metrics["memoryTotal"] = total
-			metrics["memoryAvailable"] = available
-			metrics["memoryUsed"] = total - min(total, available)
+			metrics.MemoryTotal = total
+			metrics.MemoryAvailable = available
+			metrics.MemoryUsed = total - min(total, available)
 		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(proc, "uptime")); err == nil {
 		f := strings.Fields(string(raw))
 		if len(f) > 0 {
 			n, _ := strconv.ParseFloat(f[0], 64)
-			metrics["uptimeSeconds"] = n
+			metrics.UptimeSeconds = n
 		}
 	}
 	var disk unix.Statfs_t
 	if err := unix.Statfs(a.Config.STRMOutputDir, &disk); err == nil {
-		metrics["diskTotal"] = uint64(disk.Blocks) * uint64(disk.Bsize)
-		metrics["diskAvailable"] = uint64(disk.Bavail) * uint64(disk.Bsize)
-		metrics["diskScope"] = "STRM 数据目录所在文件系统"
+		metrics.DiskTotal = uint64(disk.Blocks) * uint64(disk.Bsize)
+		metrics.DiskAvailable = uint64(disk.Bavail) * uint64(disk.Bsize)
+		metrics.DiskScope = "STRM 数据目录所在文件系统"
 	}
 	counts := map[string]int64{}
 	errors := []string{}
@@ -79,5 +105,5 @@ func (a *API) runtimeSummary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	write(w, 200, map[string]any{"server": metrics, "daily": counts, "unavailableCounts": errors})
+	write(w, 200, runtimeSummaryResponse{Server: metrics, Daily: counts, UnavailableCounts: errors})
 }
