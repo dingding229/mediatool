@@ -42,11 +42,11 @@ export function LoginPage() {
   const queryClient = useQueryClient()
   const { theme, toggleTheme } = useUIPrefs()
   const location = useRouterState({ select: (s) => s.location })
-  const search = (location.search ?? {}) as Record<string, string | undefined>
+  const search = (location.search ?? {}) as Record<string, unknown>
 
-  const passwordChanged = search.passwordChanged === '1'
-  const sessionExpired = search.expired === '1' || search.sessionRevoked === '1'
-  const redirectTarget = sanitizeRedirectPath(search.redirect, '/dashboard')
+  const passwordChanged = String(search.passwordChanged ?? '') === '1'
+  const sessionExpired = String(search.expired ?? '') === '1' || String(search.sessionRevoked ?? '') === '1'
+  const redirectTarget = sanitizeRedirectPath(typeof search.redirect === 'string' ? search.redirect : undefined, '/dashboard')
 
   const setupQuery = useQuery({
     queryKey: queryKeys.auth.setup,
