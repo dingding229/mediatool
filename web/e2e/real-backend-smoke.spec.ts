@@ -70,7 +70,7 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await page.goto('/organize?tab=candidates')
     await expect(page.getByRole('heading', { level: 1, name: '入库整理' })).toBeVisible()
     await page.getByRole('tab', { name: /已入库资产/ }).click()
-    await page.getByRole('tab', { name: /整理历史/ }).click()
+    await page.getByRole('tab', { name: /入库历史/ }).click()
     await page.getByRole('tab', { name: /目录扫描/ }).click()
     await expect(page.getByRole('button', { name: '发起扫描' })).toBeVisible()
 
