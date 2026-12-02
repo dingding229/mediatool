@@ -263,7 +263,7 @@ export function PlaybackPage() {
   })
 
   const deleteIpBlockMutation = useMutation({
-    mutationFn: (id: string) => deleteIpBlockRule(id),
+    mutationFn: (id: string) => deleteIpBlockRule(id, ipBlocklistQuery.data?.revision ?? 1),
     onSuccess: () => {
       setDeleteBlockId(null)
       void queryClient.invalidateQueries({ queryKey: ['playback', 'ip-blocklist'] })

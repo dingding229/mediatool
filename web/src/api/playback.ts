@@ -250,10 +250,10 @@ export async function addIpBlockRule(body: {
   return { revision: data.revision }
 }
 
-export async function deleteIpBlockRule(id: string): Promise<void> {
+export async function deleteIpBlockRule(id: string, revision: number): Promise<void> {
   const res = await openapiClient.DELETE('/api/v1/player-access/ip-blocklist/{id}', {
     params: { path: { id }, header: CSRF_HEADER },
-    body: { confirm: true },
+    body: { confirm: true, revision },
   })
   unwrap(res)
 }
