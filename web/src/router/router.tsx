@@ -17,10 +17,14 @@ import { AppShell } from '@/components/layout/AppShell'
 import { WORKSPACES } from '@/navigation/pages'
 import { ConnectionsPage } from '@/pages/ConnectionsPage'
 import { DashboardPage } from '@/pages/DashboardPage'
+import { DownloadsPage } from '@/pages/DownloadsPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MigratingWorkspacePage } from '@/pages/MigratingWorkspacePage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
+import { SearchPage } from '@/pages/SearchPage'
+import { SearchResultsPage } from '@/pages/SearchResultsPage'
+import { SubscriptionsPage } from '@/pages/SubscriptionsPage'
 import { resolveRedirect } from '@/router/redirects'
 
 export interface RouterContext {
@@ -144,6 +148,9 @@ const workspaceRoutes = WORKSPACES.map((ws) =>
     component: () => {
       if (ws.id === 'dashboard') return <DashboardPage />
       if (ws.id === 'connections') return <ConnectionsPage />
+      if (ws.id === 'search') return <SearchPage />
+      if (ws.id === 'subscriptions') return <SubscriptionsPage />
+      if (ws.id === 'downloads') return <DownloadsPage />
       return <MigratingWorkspacePage workspace={ws} />
     },
   }),
@@ -151,8 +158,8 @@ const workspaceRoutes = WORKSPACES.map((ws) =>
 
 const searchResultsRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
-  path: '/search/results/$id',
-  component: () => <MigratingWorkspacePage workspace={WORKSPACES.find((w) => w.id === 'search')!} />,
+  path: '/search/results/$runId',
+  component: SearchResultsPage,
 })
 
 const pluginDetailRoute = createRoute({

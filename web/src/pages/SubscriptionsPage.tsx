@@ -1,0 +1,811 @@
+import { useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate, useRouterState } from '@tanstack/react-router'
+import {
+  CalendarClock,
+  Film,
+  History,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+} from 'lucide-react'
+import { listConnections } from '@/api/connections'
+import { formatDownloadTmdbLabel } from '@/api/downloads'
+import { queryKeys } from '@/api/query-client'
+import { searchTmdbMedia, type MetadataItem } from '@/api/search'
+import {
+  createSubscription,
+  deleteSubscription,
+  evaluateSubscription,
+  getSubscriptionRun,
+  listSubscriptionHistory,
+  listSubscriptions,
+  updateSubscription,
+  type SubscriptionRecord,
+  type SubscriptionUpsertInput,
+} from '@/api/subscriptions'
+import { AsyncActionButton } from '@/components/common/AsyncActionButton'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { CronScheduleField } from '@/components/common/CronScheduleField'
+import { PageHeader } from '@/components/common/PageHeader'
+import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/sonner'
+import { useTabSearch } from '@/router/use-tab-search'
+
+type SubscriptionTab = 'list' | 'history'
+const VALID_TABS: readonly SubscriptionTab[] = ['list', 'history']
+const PAGE_SIZE = 25
+
+function runStateBadge(state: string): { label: string; variant: 'success' | 'warning' | 'destructive' | 'info' | 'secondary' } {
+  switch (state) {
+    case 'succeeded':
+      return { label: '成功', variant: 'success' }
+    case 'failed':
+      return { label: '失败', variant: 'destructive' }
+    case 'running':
+    case 'pending':
+      return { label: '运行中', variant: 'info' }
+    case 'cancelled':
+      return { label: '已取消', variant: 'secondary' }
+    default:
+      return { label: state || '尚未运行', variant: 'secondary' }
+  }
+}
+
+export function SubscriptionsPage() {
+  const { activeTab: tab, setTab } = useTabSearch('list', VALID_TABS)
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const searchParams = useRouterState({
+    select: (s) => (s.location.search as Record<string, unknown>) ?? {},
+  })
+  const page = Math.max(1, Number(searchParams.page) || 1)
+
+  const [scope, setScope] = useState<'current' | 'history'>('current')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'paused'>('all')
+  const [searchKeyword, setSearchKeyword] = useState('')
+  const [selectedHistorySubId, setSelectedHistorySubId] = useState<string>('')
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<SubscriptionRecord | null>(null)
+
+  // Editor dialog state
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editing, setEditing] = useState<SubscriptionRecord | null>(null)
+  const [tmdbQuery, setTmdbQuery] = useState('')
+  const [tmdbType, setTmdbType] = useState<'movie' | 'series'>('movie')
+  const [tmdbIdInput, setTmdbIdInput] = useState('')
+  const [chosenMedia, setChosenMedia] = useState<MetadataItem | null>(null)
+  const [tmdbCandidates, setTmdbCandidates] = useState<MetadataItem[]>([])
+  const [ruleKeyword, setRuleKeyword] = useState('')
+  const [ruleResolution, setRuleResolution] = useState('any')
+  const [ruleFreeOnly, setRuleFreeOnly] = useState(false)
+  const [ruleSeason, setRuleSeason] = useState('1')
+  const [ruleMinSeeders, setRuleMinSeeders] = useState('1')
+  const [intervalMinutes, setIntervalMinutes] = useState('30')
+  const [enabled, setEnabled] = useState(true)
+  const [cronPreviewExpr, setCronPreviewExpr] = useState('*/30 * * * *')
+  const [cronValid, setCronValid] = useState(true)
+  const [showCronHelper, setShowCronHelper] = useState(false)
+
+  const listParams = useMemo(
+    () => ({
+      page,
+      pageSize: PAGE_SIZE,
+      q: searchKeyword.trim() || undefined,
+      status: statusFilter === 'all' ? undefined : statusFilter,
+      view: scope,
+    }),
+    [page, searchKeyword, statusFilter, scope],
+  )
+
+  const subsQuery = useQuery({
+    queryKey: queryKeys.subscriptions.list(listParams),
+    queryFn: () => listSubscriptions(listParams),
+  })
+
+  const connectionsQuery = useQuery({
+    queryKey: queryKeys.connections.all,
+    queryFn: listConnections,
+  })
+  const ptSites = useMemo(
+    () => (connectionsQuery.data ?? []).filter((c) => c.kind === 'ptsite' && c.enabled),
+    [connectionsQuery.data],
+  )
+
+  const items = subsQuery.data?.items ?? []
+  const total = subsQuery.data?.total ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+
+  const activeHistorySubId = selectedHistorySubId || items[0]?.id || ''
+  const historyQuery = useQuery({
+    queryKey: queryKeys.subscriptions.history(activeHistorySubId, 1),
+    queryFn: () => listSubscriptionHistory(activeHistorySubId, { page: 1, pageSize: 25 }),
+    enabled: tab === 'history' && Boolean(activeHistorySubId),
+  })
+
+  const runDetailQuery = useQuery({
+    queryKey: queryKeys.subscriptions.run(selectedRunId ?? ''),
+    queryFn: () => getSubscriptionRun(selectedRunId!),
+    enabled: Boolean(selectedRunId),
+  })
+
+  const lookupTmdbMutation = useMutation({
+    mutationFn: () => searchTmdbMedia({ q: tmdbQuery.trim(), mediaType: tmdbType }),
+    onSuccess: (res) => setTmdbCandidates(res.items),
+  })
+
+  const invalidateAll = () => {
+    void queryClient.invalidateQueries({ queryKey: ['subscriptions'] })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.summary })
+  }
+
+  const openCreateDialog = () => {
+    setEditing(null)
+    setTmdbQuery('')
+    setTmdbType('movie')
+    setTmdbIdInput('')
+    setChosenMedia(null)
+    setTmdbCandidates([])
+    setRuleKeyword('')
+    setRuleResolution('any')
+    setRuleFreeOnly(false)
+    setRuleSeason('1')
+    setRuleMinSeeders('1')
+    setIntervalMinutes('30')
+    setEnabled(true)
+    setCronPreviewExpr('*/30 * * * *')
+    setCronValid(true)
+    setShowCronHelper(false)
+    setEditorOpen(true)
+  }
+
+  const openEditDialog = (rec: SubscriptionRecord) => {
+    setEditing(rec)
+    setTmdbQuery(rec.title)
+    setTmdbType(rec.media?.mediaType === 'series' ? 'series' : 'movie')
+    setTmdbIdInput(String(rec.media?.id ?? ''))
+    setChosenMedia(rec.media)
+    setTmdbCandidates([])
+    setRuleKeyword(rec.rules?.keyword ?? '')
+    setRuleResolution(rec.rules?.resolution || 'any')
+    setRuleFreeOnly(Boolean(rec.rules?.freeOnly))
+    setRuleSeason(String(rec.rules?.season || 1))
+    setRuleMinSeeders(String(rec.rules?.minSeeders ?? 0))
+    setIntervalMinutes(String(rec.intervalMinutes || 30))
+    setEnabled(rec.enabled)
+    setCronPreviewExpr('*/30 * * * *')
+    setCronValid(true)
+    setShowCronHelper(false)
+    setEditorOpen(true)
+  }
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const tmdbId = chosenMedia?.id ?? Number.parseInt(tmdbIdInput.trim(), 10)
+      if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
+        throw new Error('请先检索选择 TMDB 作品，或填写有效的 TMDB ID')
+      }
+      const mins = Math.max(5, Number.parseInt(intervalMinutes, 10) || 30)
+      const payload: SubscriptionUpsertInput = {
+        tmdbId,
+        mediaType: chosenMedia?.mediaType || tmdbType,
+        enabled,
+        intervalMinutes: mins,
+        source: editing?.source || 'search',
+        revision: editing?.revision ?? 0,
+        rules: {
+          accountIds: ptSites.map((s) => s.id),
+          keyword: ruleKeyword.trim() || chosenMedia?.title || tmdbQuery.trim(),
+          resolution: ruleResolution === 'any' ? '' : ruleResolution,
+          freeOnly: ruleFreeOnly,
+          include: editing?.rules?.include ?? [],
+          exclude: editing?.rules?.exclude ?? [],
+          includeHistory: editing?.rules?.includeHistory ?? false,
+          minSize: editing?.rules?.minSize ?? 0,
+          maxSize: editing?.rules?.maxSize ?? 0,
+          minSeeders: Math.max(0, Number.parseInt(ruleMinSeeders, 10) || 0),
+          season: (chosenMedia?.mediaType || tmdbType) === 'series' ? Math.max(1, Number.parseInt(ruleSeason, 10) || 1) : 0,
+          episodes: editing?.rules?.episodes ?? [],
+        },
+      }
+      if (editing) {
+        return updateSubscription(editing.id, payload)
+      }
+      return createSubscription(payload)
+    },
+    onSuccess: () => {
+      setEditorOpen(false)
+      invalidateAll()
+      toast.success(editing ? '订阅已更新' : '订阅已创建')
+    },
+  })
+
+  const toggleMutation = useMutation({
+    mutationFn: (rec: SubscriptionRecord) =>
+      updateSubscription(rec.id, {
+        tmdbId: rec.media.id,
+        mediaType: rec.media.mediaType,
+        enabled: !rec.enabled,
+        intervalMinutes: rec.intervalMinutes || 30,
+        source: rec.source || 'search',
+        revision: rec.revision,
+        rules: rec.rules,
+      }),
+    onSuccess: (updated) => {
+      invalidateAll()
+      toast.success(updated.enabled ? '已启用订阅' : '已停用订阅')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '切换订阅状态失败')
+    },
+  })
+
+  const evaluateMutation = useMutation({
+    mutationFn: ({ id, preview }: { id: string; preview: boolean }) => evaluateSubscription(id, preview),
+    onSuccess: (_data, vars) => {
+      invalidateAll()
+      toast.success(vars.preview ? '规则预演已提交' : '已触发立即执行')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '触发订阅执行失败')
+    },
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteSubscription(id),
+    onSuccess: () => {
+      setDeleteTarget(null)
+      invalidateAll()
+      toast.success('订阅已删除')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '删除订阅失败')
+    },
+  })
+
+  const setPage = (nextPage: number) => {
+    void navigate({
+      to: '/subscriptions',
+      search: { tab: 'list', page: nextPage } as never,
+      replace: true,
+    })
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="订阅"
+        description="选择关注的电影或剧集并配置筛选规则，自动跟进新发布的匹配资源"
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={invalidateAll}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              刷新
+            </Button>
+            <Button size="sm" onClick={openCreateDialog}>
+              <Plus className="h-3.5 w-3.5" />
+              新建订阅
+            </Button>
+          </>
+        }
+      />
+
+      <Tabs value={tab} onValueChange={(v) => setTab(v as SubscriptionTab)}>
+        <TabsList>
+          <TabsTrigger value="list">
+            <CalendarClock className="mr-1.5 h-3.5 w-3.5" />
+            订阅列表
+            <Badge variant="secondary" className="ml-1.5 tabular-nums">
+              {total}
+            </Badge>
+          </TabsTrigger>
+          <TabsTrigger value="history">
+            <History className="mr-1.5 h-3.5 w-3.5" />
+            执行记录
+          </TabsTrigger>
+        </TabsList>
+
+        {/* 1. 订阅列表 */}
+        <TabsContent value="list" className="space-y-4">
+          <Card>
+            <CardHeader className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    aria-label="搜索订阅"
+                    value={searchKeyword}
+                    onChange={(e) => setSearchKeyword(e.target.value)}
+                    placeholder="按片名筛选订阅"
+                    className="h-8 w-48 text-xs"
+                  />
+                  <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as 'all' | 'enabled' | 'paused')}>
+                    <SelectTrigger aria-label="订阅状态筛选" className="h-8 w-28 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">全部状态</SelectItem>
+                      <SelectItem value="enabled">已启用</SelectItem>
+                      <SelectItem value="paused">已停用</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select value={scope} onValueChange={(v) => setScope(v as 'current' | 'history')}>
+                    <SelectTrigger aria-label="订阅范围" className="h-8 w-28 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="current">当前订阅</SelectItem>
+                      <SelectItem value="history">已归档</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <span className="text-xs text-muted-foreground tabular-nums">共 {total} 条订阅</span>
+              </div>
+            </CardHeader>
+
+            <CardContent className="space-y-3">
+              {subsQuery.isLoading ? (
+                <LoadingSkeleton rows={4} cards={0} />
+              ) : subsQuery.isError ? (
+                <ErrorState title="订阅列表加载失败" error={subsQuery.error} onRetry={() => void subsQuery.refetch()} />
+              ) : items.length === 0 ? (
+                <EmptyState
+                  icon={CalendarClock}
+                  title="还没有订阅任务"
+                  description="新建订阅并设置分辨率、免费与做种人数等规则，系统将按计划自动检出并投递。"
+                  actionLabel="新建订阅"
+                  onAction={openCreateDialog}
+                />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {items.map((rec) => {
+                    const st = runStateBadge(rec.lastState)
+                    return (
+                      <div
+                        key={rec.id}
+                        className="flex flex-col gap-3 px-4 py-3.5 lg:flex-row lg:items-center lg:justify-between"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Film className="h-4 w-4 shrink-0 text-primary" />
+                            <span className="truncate text-sm font-semibold text-foreground">{rec.title}</span>
+                            <Badge variant={rec.enabled ? 'success' : 'secondary'}>
+                              {rec.enabled ? '已启用' : '已停用'}
+                            </Badge>
+                            <Badge variant="outline" className="font-mono text-[11px] tabular-nums">
+                              {formatDownloadTmdbLabel(rec.media)}
+                            </Badge>
+                            <Badge variant={st.variant}>{st.label}</Badge>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                            <span>{rec.media?.mediaType === 'series' ? `剧集 · 第 ${rec.rules?.season || 1} 季` : '电影'}</span>
+                            {rec.rules?.resolution && <span>{rec.rules.resolution}</span>}
+                            {rec.rules?.freeOnly && <span>仅免费</span>}
+                            <span>间隔 {rec.intervalMinutes || 30} 分钟</span>
+                            <span>
+                              下次执行：
+                              {rec.nextRunAt === null
+                                ? '计划已结束'
+                                : new Date(rec.nextRunAt).toLocaleString('zh-CN')}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Switch
+                            checked={rec.enabled}
+                            disabled={toggleMutation.isPending}
+                            onCheckedChange={() => toggleMutation.mutate(rec)}
+                            aria-label={`切换 ${rec.title} 启停`}
+                          />
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={evaluateMutation.isPending && evaluateMutation.variables?.id === rec.id}
+                            pendingLabel="执行中..."
+                            onClick={() => evaluateMutation.mutate({ id: rec.id, preview: false })}
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                            立即执行
+                          </AsyncActionButton>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setSelectedHistorySubId(rec.id)
+                              setTab('history')
+                            }}
+                          >
+                            <History className="h-3.5 w-3.5" />
+                            记录
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => openEditDialog(rec)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                            编辑
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                            onClick={() => setDeleteTarget(rec)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            删除
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
+                  <span className="tabular-nums">
+                    第 {page} / {totalPages} 页 · 共 {total} 条
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                      上一页
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 2. 执行记录 */}
+        <TabsContent value="history" className="space-y-4">
+          <Card>
+            <CardHeader className="flex-col gap-3 sm:flex-row sm:items-center sm:justify-between space-y-0">
+              <div>
+                <CardTitle>订阅执行记录</CardTitle>
+                <CardDescription className="mt-1">查看每次自动运行或规则预演的资源命中与决策明细</CardDescription>
+              </div>
+              {items.length > 0 && (
+                <Select value={activeHistorySubId} onValueChange={setSelectedHistorySubId}>
+                  <SelectTrigger aria-label="选择订阅查看记录" className="w-56 text-xs">
+                    <SelectValue placeholder="选择订阅" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {items.map((rec) => (
+                      <SelectItem key={rec.id} value={rec.id}>
+                        {rec.title}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </CardHeader>
+            <CardContent>
+              {!activeHistorySubId ? (
+                <EmptyState
+                  icon={History}
+                  title="暂无可查看的订阅记录"
+                  description="请先创建并执行订阅任务。"
+                  actionLabel="前往订阅列表"
+                  onAction={() => setTab('list')}
+                />
+              ) : historyQuery.isLoading ? (
+                <LoadingSkeleton rows={4} cards={0} />
+              ) : historyQuery.isError ? (
+                <ErrorState title="执行记录加载失败" error={historyQuery.error} onRetry={() => void historyQuery.refetch()} />
+              ) : (historyQuery.data?.items?.length ?? 0) === 0 ? (
+                <EmptyState
+                  icon={History}
+                  title="该订阅尚无执行记录"
+                  description="点击订阅行的「立即执行」后，将在此展示详细运行结果。"
+                />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(historyQuery.data?.items ?? []).map((run) => {
+                    const st = runStateBadge(run.state)
+                    return (
+                      <div key={run.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-foreground">
+                              {run.preview ? '规则预演' : '正式执行'}
+                            </span>
+                            <Badge variant={st.variant}>{st.label}</Badge>
+                          </div>
+                          <div className="text-muted-foreground tabular-nums">
+                            {new Date(run.createdAt).toLocaleString('zh-CN')}
+                          </div>
+                        </div>
+                        <Button size="sm" variant="outline" onClick={() => setSelectedRunId(run.id)}>
+                          查看决策明细
+                        </Button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* 新建 / 编辑订阅弹窗 */}
+      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+        <DialogContent className="max-w-[640px]">
+          <DialogHeader>
+            <DialogTitle>{editing ? '编辑订阅' : '新建订阅'}</DialogTitle>
+            <DialogDescription>指定 TMDB 作品身份与资源筛选规则，支持实时校验调度周期。</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-4">
+            {saveMutation.error && <ErrorState title="保存订阅失败" error={saveMutation.error} />}
+
+            {!editing && (
+              <div className="space-y-2.5 rounded-xl border border-border p-3.5">
+                <div className="text-xs font-medium text-muted-foreground">1. 选择关注的电影或剧集</div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Select value={tmdbType} onValueChange={(v) => setTmdbType(v as 'movie' | 'series')}>
+                    <SelectTrigger aria-label="订阅媒体类型" className="sm:w-28">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="movie">电影</SelectItem>
+                      <SelectItem value="series">剧集</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    aria-label="搜索作品名称"
+                    value={tmdbQuery}
+                    onChange={(e) => setTmdbQuery(e.target.value)}
+                    placeholder="输入片名检索 TMDB"
+                  />
+                  <AsyncActionButton
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    pending={lookupTmdbMutation.isPending}
+                    disabled={!tmdbQuery.trim()}
+                    onClick={() => lookupTmdbMutation.mutate()}
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    检索
+                  </AsyncActionButton>
+                </div>
+
+                {tmdbCandidates.length > 0 && (
+                  <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                    {tmdbCandidates.map((item) => {
+                      const active = chosenMedia?.id === item.id && chosenMedia?.mediaType === item.mediaType
+                      return (
+                        <button
+                          key={`${item.mediaType}-${item.id}`}
+                          type="button"
+                          onClick={() => {
+                            setChosenMedia(item)
+                            setTmdbIdInput(String(item.id))
+                            if (!ruleKeyword) setRuleKeyword(item.title)
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs cursor-pointer ${
+                            active ? 'border-primary bg-[var(--accent-soft)]' : 'border-border hover:bg-secondary/60'
+                          }`}
+                        >
+                          <span className="truncate font-medium">
+                            {item.title} · {item.year || '年份未知'} · {formatDownloadTmdbLabel(item)}
+                          </span>
+                          <Badge variant={active ? 'default' : 'outline'}>{active ? '已选' : '选择'}</Badge>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label htmlFor="sub-tmdb-id" className="text-xs font-medium text-muted-foreground">
+                    或直接填写 TMDB ID
+                  </label>
+                  <Input
+                    id="sub-tmdb-id"
+                    inputMode="numeric"
+                    value={tmdbIdInput}
+                    onChange={(e) => {
+                      setTmdbIdInput(e.target.value.replace(/\D/g, ''))
+                      setChosenMedia(null)
+                    }}
+                    placeholder="如 693134"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="sub-keyword" className="text-xs font-medium text-muted-foreground">
+                  资源匹配关键词
+                </label>
+                <Input
+                  id="sub-keyword"
+                  value={ruleKeyword}
+                  onChange={(e) => setRuleKeyword(e.target.value)}
+                  placeholder="默认使用作品标题"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">分辨率偏好</label>
+                <Select value={ruleResolution} onValueChange={setRuleResolution}>
+                  <SelectTrigger aria-label="分辨率偏好">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="any">不限分辨率</SelectItem>
+                    <SelectItem value="1080p">1080p</SelectItem>
+                    <SelectItem value="2160p">2160p (4K)</SelectItem>
+                    <SelectItem value="720p">720p</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="sub-interval" className="text-xs font-medium text-muted-foreground">
+                  检查间隔（分钟）
+                </label>
+                <Input
+                  id="sub-interval"
+                  type="number"
+                  min={5}
+                  value={intervalMinutes}
+                  onChange={(e) => setIntervalMinutes(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="sub-min-seeders" className="text-xs font-medium text-muted-foreground">
+                  最少做种人数
+                </label>
+                <Input
+                  id="sub-min-seeders"
+                  type="number"
+                  min={0}
+                  value={ruleMinSeeders}
+                  onChange={(e) => setRuleMinSeeders(e.target.value)}
+                />
+              </div>
+              {(chosenMedia?.mediaType || tmdbType) === 'series' && (
+                <div className="space-y-1.5">
+                  <label htmlFor="sub-season" className="text-xs font-medium text-muted-foreground">
+                    追更季数
+                  </label>
+                  <Input
+                    id="sub-season"
+                    type="number"
+                    min={1}
+                    value={ruleSeason}
+                    onChange={(e) => setRuleSeason(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/40 px-3 py-2.5 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ruleFreeOnly}
+                  onChange={(e) => setRuleFreeOnly(e.target.checked)}
+                  className="h-4 w-4 accent-primary"
+                />
+                <span>仅下载免费促销资源</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <span>启用该订阅</span>
+                <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="启用该订阅" />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowCronHelper((v) => !v)}
+                className="text-xs font-medium text-primary underline cursor-pointer"
+              >
+                {showCronHelper ? '收起 Cron 调度时间校验' : '展开 Cron 调度时间预设与校验'}
+              </button>
+              {showCronHelper && (
+                <CronScheduleField
+                  label="订阅调度时间"
+                  value={cronPreviewExpr}
+                  purpose="subscription"
+                  onChange={setCronPreviewExpr}
+                  onValidityChange={setCronValid}
+                />
+              )}
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setEditorOpen(false)}>
+              取消
+            </Button>
+            <AsyncActionButton
+              size="sm"
+              pending={saveMutation.isPending}
+              pendingLabel="保存中..."
+              disabled={showCronHelper && !cronValid}
+              onClick={() => saveMutation.mutate()}
+            >
+              保存订阅
+            </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 运行决策明细弹窗 */}
+      <Dialog open={Boolean(selectedRunId)} onOpenChange={(o) => !o && setSelectedRunId(null)}>
+        <DialogContent className="max-w-[600px]">
+          <DialogHeader>
+            <DialogTitle>订阅运行决策明细</DialogTitle>
+            <DialogDescription>展示本次检索命中的资源及逐条规则筛选结论。</DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            {runDetailQuery.isLoading ? (
+              <LoadingSkeleton rows={3} cards={0} />
+            ) : runDetailQuery.isError ? (
+              <ErrorState title="读取运行明细失败" error={runDetailQuery.error} />
+            ) : (runDetailQuery.data?.decisions?.length ?? 0) === 0 ? (
+              <div className="rounded-xl border border-border bg-secondary/40 p-4 text-center text-xs text-muted-foreground">
+                本次运行未产生资源决策记录。
+              </div>
+            ) : (
+              <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-xl border border-border">
+                {(runDetailQuery.data?.decisions ?? []).map((d) => (
+                  <div key={d.id} className="space-y-1 px-3.5 py-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-foreground break-words">{d.title}</span>
+                      <Badge variant={d.action === 'download' ? 'success' : 'secondary'}>{d.action}</Badge>
+                    </div>
+                    {d.reasons && d.reasons.length > 0 && (
+                      <div className="text-muted-foreground">{d.reasons.join('；')}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setSelectedRunId(null)}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 删除确认弹窗 */}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+        title="确认删除订阅？"
+        description={`将删除订阅「${deleteTarget?.title ?? ''}」，此操作不可撤销。`}
+        confirmLabel="确认删除"
+        destructive
+        pending={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id)
+        }}
+      />
+    </div>
+  )
+}

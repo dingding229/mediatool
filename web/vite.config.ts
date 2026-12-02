@@ -64,5 +64,25 @@ export default defineConfig({
     outDir: fileURLToPath(new URL('../internal/platform/webui/assets', import.meta.url)),
     emptyOutDir: false,
     chunkSizeWarningLimit: 700,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+            return 'react-vendor'
+          }
+          if (id.includes('node_modules/@tanstack/')) {
+            return 'tanstack-vendor'
+          }
+          if (
+            id.includes('node_modules/@radix-ui/') ||
+            id.includes('node_modules/lucide-react/') ||
+            id.includes('node_modules/cmdk/') ||
+            id.includes('node_modules/sonner/')
+          ) {
+            return 'ui-vendor'
+          }
+        },
+      },
+    },
   },
 })

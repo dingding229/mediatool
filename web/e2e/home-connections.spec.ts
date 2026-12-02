@@ -68,9 +68,9 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     // A1: 服务器状态卡片必须展示真实主机内存与运行时长（非占位「—」）
     const runtimeCard = page.locator('.mt-card', { hasText: '服务器状态' })
     await expect(runtimeCard).toBeVisible()
-    const memoryBox = runtimeCard.locator('div', { hasText: /^已用内存/ }).first()
-    const uptimeBox = runtimeCard.locator('div', { hasText: /^连续运行/ }).first()
-    await expect(memoryBox).toContainText(/\d+(\.\d+)?\s*(MB|GB|TB)/)
+    const memoryBox = runtimeCard.locator('.rounded-xl', { hasText: '已用内存' })
+    const uptimeBox = runtimeCard.locator('.rounded-xl', { hasText: '连续运行' })
+    await expect(memoryBox).toContainText(/\d+(\.\d+)?\s*(MiB|GiB|TiB|MB|GB|TB)/)
     await expect(uptimeBox).toContainText(/\d+\s*(天|小时|分钟)/)
 
     // S1-11: STRM 播放入口卡片直达「设置 › 通用与访问」

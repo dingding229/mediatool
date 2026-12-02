@@ -23,6 +23,21 @@ export const queryKeys = {
     cloudAccount: ['connections', 'cloud-account'] as const,
     networkProxy: ['connections', 'network-proxy'] as const,
   },
+  search: {
+    runs: ['search', 'runs'] as const,
+    run: (id: string, query?: Record<string, string | undefined>) => ['search', 'run', id, query ?? {}] as const,
+    discover: (kind: string) => ['search', 'discover', kind] as const,
+  },
+  subscriptions: {
+    list: (params: Record<string, unknown>) => ['subscriptions', 'list', params] as const,
+    history: (id: string, page: number) => ['subscriptions', 'history', id, page] as const,
+    run: (id: string) => ['subscriptions', 'run', id] as const,
+  },
+  downloads: {
+    tasks: (page: number, pageSize: number) => ['downloads', 'tasks', page, pageSize] as const,
+    transfers: (page: number, pageSize: number) => ['downloads', 'transfers', page, pageSize] as const,
+    manual: (page: number, pageSize: number) => ['downloads', 'manual', page, pageSize] as const,
+  },
   ops: {
     overview: ['ops', 'overview'] as const,
     jobs: (params?: Record<string, unknown>) => ['ops', 'jobs', params ?? {}] as const,

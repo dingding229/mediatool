@@ -1,0 +1,413 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const ADMIN_USER = process.env.E2E_ADMIN_USERNAME || 'e2e_admin'
+const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD || 'e2e_password_1234'
+const INIT_TOKEN = process.env.E2E_ADMIN_INITIALIZATION_TOKEN || ''
+
+async function ensureLoggedIn(page: Page) {
+  await page.goto('/login')
+  const setupRes = await page.request.get('/api/v1/auth/setup')
+  const setupBody = await setupRes.json()
+  if (setupBody?.data?.registrationOpen) {
+    await page.getByLabel('初始化令牌').fill(INIT_TOKEN)
+    await page.getByLabel('管理员用户名').fill(ADMIN_USER)
+    await page.getByLabel('设置密码').fill(ADMIN_PASS)
+    await page.getByLabel('确认密码').fill(ADMIN_PASS)
+    await page.getByRole('button', { name: '完成初始化并进入' }).click()
+  } else {
+    await page.getByLabel('用户名').fill(ADMIN_USER)
+    await page.getByLabel('密码').fill(ADMIN_PASS)
+    await page.getByRole('button', { name: '登录工作台' }).click()
+  }
+  await expect(page).toHaveURL(/\/dashboard/)
+}
+
+const SAMPLE_MEDIA = {
+  id: 693134,
+  title: '沙丘2',
+  originalTitle: 'Dune: Part Two',
+  mediaType: 'movie',
+  year: '2024',
+  overview: '保罗·厄崔迪与弗雷曼人结盟的故事。',
+  posterPath: '',
+}
+
+const SAMPLE_RUN = (id: string) => ({
+  id,
+  keyword: '沙丘2',
+  state: 'succeeded',
+  total: 2,
+  excluded: 0,
+  createdAt: '2026-12-02T04:00:00Z',
+  media: SAMPLE_MEDIA,
+  sites: [
+    { accountId: 'site-1', name: '测试站点 A', state: 'succeeded', count: 2, message: '' },
+  ],
+  resources: [
+    {
+      id: 'res-1',
+      accountId: 'site-1',
+      siteName: '测试站点 A',
+      torrentId: 't-1001',
+      title: 'Dune.Part.Two.2024.2160p.WEB-DL.H265-TEST',
+      size: 18 * 1024 ** 3,
+      seeders: 120,
+      leechers: 14,
+      downloadFactor: 0,
+      metadata: null,
+    },
+    {
+      id: 'res-2',
+      accountId: 'site-1',
+      siteName: '测试站点 A',
+      torrentId: 't-1002',
+      title: 'Dune.Part.Two.2024.1080p.BluRay.x264-TEST',
+      size: 11 * 1024 ** 3,
+      seeders: 45,
+      leechers: 5,
+      downloadFactor: 1,
+      metadata: null,
+    },
+  ],
+})
+
+test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)', () => {
+  test('1. 搜索全流程：提交→结果页→下载确认完整 TMDB ID→重新搜索传空 accountIds→返回旧页按钮可用→模拟 5xx 不锁页（S1-05/15/16）', async ({
+    page,
+  }) => {
+    await ensureLoggedIn(page)
+
+    const postedBodies: Array<Record<string, unknown>> = []
+    let postCount = 0
+    let failNextPost = false
+
+    await page.route('**/api/v1/search/media?*', (route) =>
+      route.fulfill({
+        json: {
+          data: {
+            items: [SAMPLE_MEDIA],
+            cached: false,
+            cacheSeconds: 0,
+            mediaType: 'movie',
+            query: '沙丘2',
+            originalQuery: '沙丘2',
+            recognitionHint: {},
+          },
+        },
+      }),
+    )
+
+    await page.route('**/api/v1/search', (route) => {
+      if (route.request().method() === 'POST') {
+        postedBodies.push(route.request().postDataJSON() as Record<string, unknown>)
+        if (failNextPost) {
+          failNextPost = false
+          return route.fulfill({
+            status: 500,
+            json: { error: { code: 'internal_error', message: 'simulated 500' } },
+          })
+        }
+        postCount += 1
+        return route.fulfill({
+          status: 202,
+          json: { data: { id: `run-e2e-${postCount}`, cached: false } },
+        })
+      }
+      return route.fulfill({
+        json: { data: [SAMPLE_RUN('run-e2e-1')] },
+      })
+    })
+
+    await page.route('**/api/v1/search/run-e2e-*', (route) => {
+      const url = new URL(route.request().url())
+      const id = url.pathname.split('/').pop() || 'run-e2e-1'
+      return route.fulfill({ json: { data: SAMPLE_RUN(id) } })
+    })
+
+    await page.goto('/search?tab=query')
+    await expect(page.getByRole('heading', { level: 1, name: '搜索' })).toBeVisible()
+
+    // TMDB 媒体搜索 -> 点击「搜索资源」立即跳转结果页
+    await page.getByLabel('媒体名称').fill('沙丘2')
+    await page.getByRole('button', { name: '搜索媒体' }).click()
+    await expect(page.getByText('TMDB 693134')).toBeVisible()
+    await page.getByRole('button', { name: '搜索资源' }).first().click()
+    await expect(page).toHaveURL(/\/search\/results\/run-e2e-1/)
+
+    // 结果页：检查资源卡片、下载确认弹窗完整展示 TMDB 693134（S1-16）
+    await expect(page.getByText('Dune.Part.Two.2024.2160p.WEB-DL.H265-TEST')).toBeVisible()
+    await page.locator('main').getByRole('button', { name: '下载', exact: true }).first().click()
+    const dlDialog = page.getByRole('dialog')
+    await expect(dlDialog).toContainText('确认媒体身份与下载')
+    await expect(dlDialog).toContainText('TMDB 693134')
+    await dlDialog.getByRole('button', { name: '取消' }).click()
+
+    // 重新搜索：传 accountIds: []，跳转新结果页；返回旧页时按钮依然可用（S1-15）
+    await page.getByRole('button', { name: '重新搜索' }).click()
+    await expect(page).toHaveURL(/\/search\/results\/run-e2e-2/)
+    expect(postedBodies[1]?.accountIds).toEqual([])
+    expect(postedBodies[1]?.refresh).toBe(true)
+
+    await page.goBack()
+    await expect(page).toHaveURL(/\/search\/results\/run-e2e-1/)
+    await expect(page.getByRole('button', { name: '重新搜索' })).toBeEnabled()
+
+    // 模拟 5xx：显示「请求结果未知」+「核对搜索历史」，按钮不锁页且再次点击一次即生效（S1-05）
+    await page.goto('/search?tab=query')
+    await page.getByRole('button', { name: '站点直搜' }).click()
+    await page.getByLabel('资源关键词').fill('沙丘2')
+    failNextPost = true
+    await page.getByRole('button', { name: '开始搜索' }).click()
+    await expect(page.getByText('请求结果未知')).toBeVisible()
+    await expect(page.getByRole('button', { name: '核对搜索历史' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '开始搜索' })).toBeEnabled()
+
+    // 按钮未锁定：再次点击立即成功跳转
+    await page.getByRole('button', { name: '开始搜索' }).click()
+    await expect(page).toHaveURL(/\/search\/results\/run-e2e-3/)
+
+    // 375px 无横向滚动
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.goto('/search?tab=query')
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+  })
+
+  test('2. 订阅页增改删、启停、立即执行、Cron 校验与计划已结束（i5/i6/t9/i15-subscriptions）', async ({ page }) => {
+    await ensureLoggedIn(page)
+
+    let subs: Array<Record<string, unknown>> = [
+      {
+        id: 'sub-ended',
+        title: '已结束计划示例',
+        enabled: true,
+        intervalMinutes: 30,
+        lastState: 'succeeded',
+        lastMessage: '',
+        nextRunAt: null,
+        revision: 1,
+        source: 'search',
+        updatedAt: '2026-12-02T04:00:00Z',
+        media: SAMPLE_MEDIA,
+        rules: {
+          accountIds: [],
+          keyword: '沙丘2',
+          resolution: '2160p',
+          freeOnly: true,
+          include: [],
+          exclude: [],
+          includeHistory: false,
+          minSize: 0,
+          maxSize: 0,
+          minSeeders: 1,
+          season: 0,
+          episodes: [],
+        },
+      },
+    ]
+
+    await page.route('**/api/v1/subscriptions?*', (route) =>
+      route.fulfill({
+        json: { data: { items: subs, total: subs.length, page: 1, pageSize: 25 } },
+      }),
+    )
+    await page.route('**/api/v1/subscriptions', (route) => {
+      if (route.request().method() === 'POST') {
+        const body = route.request().postDataJSON() as Record<string, unknown>
+        const created = {
+          id: 'sub-new-1',
+          title: '新订阅电影',
+          enabled: Boolean(body.enabled),
+          intervalMinutes: Number(body.intervalMinutes ?? 30),
+          lastState: '',
+          lastMessage: '',
+          nextRunAt: '2026-12-02T05:00:00Z',
+          revision: 1,
+          source: 'search',
+          updatedAt: '2026-12-02T04:00:00Z',
+          media: { ...SAMPLE_MEDIA, id: Number(body.tmdbId ?? 693134), title: '新订阅电影' },
+          rules: body.rules,
+        }
+        subs = [created, ...subs]
+        return route.fulfill({ status: 201, json: { data: created } })
+      }
+      return route.fulfill({
+        json: { data: { items: subs, total: subs.length, page: 1, pageSize: 25 } },
+      })
+    })
+    await page.route('**/api/v1/subscriptions/*', (route) => {
+      const url = new URL(route.request().url())
+      const parts = url.pathname.split('/')
+      const method = route.request().method()
+      if (url.pathname.endsWith('/evaluate')) {
+        return route.fulfill({ status: 202, json: { data: { id: 'sub-run-1' } } })
+      }
+      const id = parts[parts.length - 1]
+      if (method === 'PUT') {
+        const body = route.request().postDataJSON() as Record<string, unknown>
+        subs = subs.map((s) => (s.id === id ? { ...s, ...body, revision: Number(s.revision) + 1 } : s))
+        return route.fulfill({ json: { data: subs.find((s) => s.id === id) } })
+      }
+      if (method === 'DELETE') {
+        subs = subs.filter((s) => s.id !== id)
+        return route.fulfill({ json: { data: { deleted: true } } })
+      }
+      return route.continue()
+    })
+    await page.route('**/api/v1/scheduling/cron/preview', (route) => {
+      const { expression } = route.request().postDataJSON() as { expression: string }
+      if (expression === '0 */1 * * * * *') {
+        return route.fulfill({
+          status: 400,
+          json: { error: { code: 'invalid_cron', message: 'Cron 执行间隔小于允许的最小间隔' } },
+        })
+      }
+      if (expression === '0 0 0 1 1 * 2020') {
+        return route.fulfill({
+          json: {
+            data: {
+              timezone: 'Asia/Shanghai',
+              fieldCount: 7,
+              serverNow: '2026-12-02T04:00:00Z',
+              minimumIntervalSeconds: 300,
+              exhausted: true,
+              next: [],
+            },
+          },
+        })
+      }
+      return route.fulfill({
+        json: {
+          data: {
+            timezone: 'Asia/Shanghai',
+            fieldCount: 5,
+            serverNow: '2026-12-02T04:00:00Z',
+            minimumIntervalSeconds: 300,
+            exhausted: false,
+            next: ['2026-12-02T10:35:00+08:00'],
+          },
+        },
+      })
+    })
+
+    await page.goto('/subscriptions?tab=list')
+    await expect(page.getByRole('heading', { level: 1, name: '订阅' })).toBeVisible()
+    // T9: nextRunAt === null 显式显示「计划已结束」
+    await expect(page.getByText(/计划已结束/)).toBeVisible()
+
+    // 新建订阅 + Cron 校验（最小间隔拒绝 & 每天 HH:mm 合法通过）
+    await page.getByRole('button', { name: '新建订阅' }).click()
+    await page.getByLabel('或直接填写 TMDB ID').fill('693134')
+    await page.getByLabel('资源匹配关键词').fill('沙丘2')
+    await page.getByRole('button', { name: '展开 Cron 调度时间预设与校验' }).click()
+
+    await page.getByRole('combobox', { name: '订阅调度时间预设' }).click()
+    await page.getByRole('option', { name: '自定义' }).click()
+    await page.getByLabel('订阅调度时间自定义 Cron').fill('0 */1 * * * * *')
+    await expect(page.getByText(/最小间隔/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '保存订阅' })).toBeDisabled()
+
+    await page.getByRole('combobox', { name: '订阅调度时间预设' }).click()
+    await page.getByRole('option', { name: '每天某个时刻' }).click()
+    await page.getByLabel('订阅调度时间执行时刻').fill('10:35')
+    await expect(page.getByText(/下次执行时间/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '保存订阅' })).toBeEnabled()
+
+    await page.getByRole('button', { name: '保存订阅' }).click()
+    await expect(page.getByText('新订阅电影')).toBeVisible()
+
+    // 切换启停 & 删除走 ConfirmDialog
+    await page.getByRole('switch', { name: '切换 新订阅电影 启停' }).click()
+    await page.getByRole('button', { name: '删除' }).first().click()
+    await expect(page.getByText('确认删除订阅？')).toBeVisible()
+    await page.getByRole('button', { name: '确认删除' }).click()
+    await expect(page.getByText('新订阅电影')).toHaveCount(0)
+  })
+
+  test('3. 下载页后端真实总数（>25 条）、上传入库与 375px 无横向滚动（S1-16 / i15-downloads / u3-downloads）', async ({
+    page,
+  }) => {
+    await ensureLoggedIn(page)
+
+    const page1Tasks = Array.from({ length: 25 }, (_, i) => ({
+      id: `dl-${i + 1}`,
+      resourceId: `res-${i + 1}`,
+      siteName: '测试站点 A',
+      resourceSize: 4 * 1024 ** 3,
+      downloadSpeed: 12 * 1024 ** 2,
+      seeds: 30,
+      peers: 5,
+      progress: 0.65,
+      state: 'downloading',
+      cleanupState: '',
+      cleanupMessage: '',
+      category: 'movie',
+      createdAt: '2026-12-02T04:00:00Z',
+      downloadPath: '/downloads',
+      endpoint: 'http://127.0.0.1:18086',
+      infoHash: `hash-${i + 1}`,
+      localPath: '/tmp',
+      message: '',
+      qbState: 'downloading',
+      seedingState: '',
+      sourceControlRevision: 1,
+      sourceRecoveryRequired: false,
+      flow: { phase: 'download', retryable: false, nextAction: '', reason: '' },
+      media: { ...SAMPLE_MEDIA, title: `测试电影 #${i + 1}` },
+    }))
+
+    await page.route('**/api/v1/downloads?*', (route) => {
+      const url = new URL(route.request().url())
+      const p = Number(url.searchParams.get('page') || '1')
+      const items = p === 1 ? page1Tasks : page1Tasks.slice(0, 7)
+      return route.fulfill({
+        json: { data: { items, total: 32, page: p, pageSize: 25 } },
+      })
+    })
+    await page.route('**/api/v1/transfers?*', (route) =>
+      route.fulfill({
+        json: {
+          data: {
+            items: [
+              {
+                id: 'tr-1',
+                assetId: 'a-1',
+                taskId: 'dl-1',
+                destination: '/115/Movies/Dune.Part.Two.2024.mkv',
+                bytes: 5 * 1024 ** 3,
+                total: 10 * 1024 ** 3,
+                hashBytes: 0,
+                controlRevision: 1,
+                phase: 'upload',
+                processingProgress: 50,
+                processingStage: '上传中',
+                state: 'uploading',
+                message: '',
+                flow: { phase: 'upload', retryable: true, nextAction: '', reason: '' },
+              },
+            ],
+            total: 28,
+            page: 1,
+            pageSize: 25,
+          },
+        },
+      }),
+    )
+
+    await page.goto('/downloads?tab=tasks')
+    await expect(page.getByRole('heading', { level: 1, name: '下载' })).toBeVisible()
+    // S1-16: 当前页 25 条，但页头必须显示后端真实总数「共 32 项」
+    await expect(page.getByText(/共 32 项/).first()).toBeVisible()
+    await page.getByRole('button', { name: '下一页' }).click()
+    await expect(page).toHaveURL(/page=2/)
+
+    // 切换到上传入库：页头显示后端真实总数「共 28 项」
+    await page.getByRole('tab', { name: /上传入库/ }).click()
+    await expect(page.getByText(/共 28 项/).first()).toBeVisible()
+
+    // 375px 无横向滚动
+    await page.setViewportSize({ width: 375, height: 812 })
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+  })
+})
