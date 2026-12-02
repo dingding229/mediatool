@@ -169,7 +169,7 @@ export function SettingsPage() {
     mutationFn: () =>
       createExternalApiKey({
         name: newKeyName.trim(),
-        scopes: ['read'],
+        scopes: ['status.read', 'library.read'],
       } as Parameters<typeof createExternalApiKey>[0]),
     onSuccess: (created) => {
       toast.success('外部 API 凭据已创建')
