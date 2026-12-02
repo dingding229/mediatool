@@ -6,7 +6,7 @@ import { ensureLoggedIn } from './helpers/typed-route'
  * Every workspace hits the live isolated Go backend (`media_tool_test` + Redis DB15)
  * and asserts real responses render without schema drift or console/page errors.
  */
-test.describe.serial('A1 真后端零拦截冒烟（前 9 个工作区）', () => {
+test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375px + 深色模式）', () => {
   test('1. 首页 / 连接 / 搜索 / 订阅 / 下载：真后端数据与增删闭环', async ({ page }) => {
     const pageErrors: string[] = []
     page.on('pageerror', (e) => pageErrors.push(e.message))
@@ -104,6 +104,106 @@ test.describe.serial('A1 真后端零拦截冒烟（前 9 个工作区）', () =
     await page.getByRole('button', { name: '移除' }).first().click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认移除' }).click()
     await expect(page.getByText('203.0.113.0/24')).toHaveCount(0)
+
+    expect(pageErrors).toEqual([])
+  })
+
+  test('3. 站点 / 插件（含 hello-go React 门面安装-渲染-卸载）/ 运维 / 设置：真后端冒烟 + 13 页 375px 零溢出 + 深色模式', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (e) => pageErrors.push(e.message))
+
+    await ensureLoggedIn(page)
+
+    // 10) 站点（/sites）— 真后端模板目录与空模板引导（S1-18）
+    await page.goto('/sites?tab=accounts')
+    await expect(page.getByRole('heading', { level: 1, name: '站点' })).toBeVisible()
+    await page.getByRole('tab', { name: /站点模板/ }).click()
+    await expect(page.getByText('内置站点模板目录')).toBeVisible()
+
+    // 11) 插件（/plugins）— 真后端安装 hello-go -> 跳转详情页（S1-22）-> 渲染 React 共享运行时 UI -> 卸载跳回列表不 404（S1-08）
+    await page.goto('/plugins?tab=catalog')
+    await expect(page.getByRole('heading', { level: 1, name: '插件' })).toBeVisible()
+    await page.getByLabel('搜索插件目录').fill('Hello Go')
+    await expect(page.getByText('Hello Go')).toBeVisible()
+    await page.getByRole('button', { name: '安装' }).first().click()
+    await page.getByRole('dialog').getByRole('button', { name: '确认安装' }).click()
+    await expect(page).toHaveURL(/\/plugins\/[^?]+/)
+    // 验证 hello-go React ESM 门面真实渲染与交互计数
+    await expect(page.getByText(/内置 Go 插件 · 共享 React 运行时/)).toBeVisible()
+    const counterBtn = page.getByRole('button', { name: '交互 0' })
+    await expect(counterBtn).toBeVisible()
+    await counterBtn.click()
+    await expect(page.getByRole('button', { name: '交互 1' })).toBeVisible()
+    // S1-08: 卸载后自动跳回 /plugins?tab=installed，不进入 404
+    await page.getByRole('button', { name: '卸载插件' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '确认卸载' }).click()
+    await expect(page).toHaveURL(/\/plugins\?tab=installed/)
+
+    // 12) 运维（/ops）— 6 标签真后端直连 + A3 日志设置不含播放统计保留天数输入 + S1-24 子分区 URL 持久
+    await page.goto('/ops?tab=maintenance')
+    await expect(page.getByRole('heading', { level: 1, name: '运维' })).toBeVisible()
+    await page.getByRole('button', { name: '恢复与回滚' }).click()
+    await expect(page).toHaveURL(/sub=restore/)
+    await page.reload()
+    await expect(page).toHaveURL(/sub=restore/)
+    await expect(page.getByText('网页备份恢复状态')).toBeVisible()
+
+    await page.getByRole('tab', { name: '日志' }).click()
+    await page.getByRole('button', { name: '日志设置' }).click()
+    const logDlg = page.getByRole('dialog')
+    await expect(logDlg.getByLabel('播放统计保留天数')).toHaveCount(0)
+    await expect(logDlg.getByRole('button', { name: /前往播放服务设置/ })).toBeVisible()
+    await logDlg.getByRole('button', { name: '取消' }).click()
+
+    // 13) 设置（/settings）— 外部 API 创建/撤销/删除不锁页（S1-09）+ 未挂 docker.sock 禁用闲时自动更新（S1-23）
+    await page.goto('/settings?tab=api')
+    await expect(page.getByRole('heading', { level: 1, name: '设置' })).toBeVisible()
+    await page.getByRole('button', { name: '新建 API 凭据' }).first().click()
+    await page.getByLabel('凭据名称').fill('smoke-key')
+    await page.getByRole('dialog').getByRole('button', { name: '创建凭据' }).click()
+    await expect(page.getByText('smoke-key')).toBeVisible()
+    await page.getByRole('button', { name: '撤销' }).first().click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '确认撤销' }).click()
+    await expect(page.getByText('已撤销')).toBeVisible()
+    await page.getByRole('button', { name: '删除' }).first().click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click()
+    await expect(page.getByText('smoke-key')).toHaveCount(0)
+
+    await page.getByRole('tab', { name: '关于与更新' }).click()
+    await expect(page.getByRole('switch', { name: '闲时自动更新' })).toBeDisabled()
+
+    // 全部 13 页 375px 零横向溢出巡检
+    await page.setViewportSize({ width: 375, height: 812 })
+    const all13Paths = [
+      '/dashboard',
+      '/search',
+      '/subscriptions',
+      '/downloads',
+      '/library',
+      '/organize',
+      '/files',
+      '/playback',
+      '/connections',
+      '/sites',
+      '/plugins',
+      '/ops',
+      '/settings',
+    ]
+    for (const p of all13Paths) {
+      await page.goto(p)
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+      expect(overflow, p).toBeLessThanOrEqual(1)
+    }
+
+    // 深色模式抽查（首页 1440px）
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/dashboard')
+    await page.getByRole('button', { name: '切换深色模式' }).click()
+    await expect(page.locator('html')).toHaveClass(/dark/)
+    await page.getByRole('button', { name: '切换浅色模式' }).click()
+    await expect(page.locator('html')).not.toHaveClass(/dark/)
 
     expect(pageErrors).toEqual([])
   })

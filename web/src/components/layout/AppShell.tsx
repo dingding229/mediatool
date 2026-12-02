@@ -10,11 +10,14 @@ import {
   LogOut,
   Menu,
   Moon,
+  Puzzle,
   Search,
   Sparkles,
   Sun,
 } from 'lucide-react'
 import { logoutAdministrator } from '@/api/auth'
+import { uiSurfaces } from '@/api/plugins'
+import pluginInventory from '../../../../internal/modules/plugins/v2/library.json'
 import { queryKeys } from '@/api/query-client'
 import { getBuildInfo, getDashboardSummary, getUpdateState } from '@/api/system'
 import { Badge } from '@/components/ui/badge'
@@ -57,6 +60,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     queryFn: getDashboardSummary,
     staleTime: 30_000,
   })
+
+  const pluginSurfacesQuery = useQuery({
+    queryKey: queryKeys.plugins.uiSurfaces,
+    queryFn: uiSurfaces,
+    staleTime: 60_000,
+    retry: false,
+  })
+
+  const pluginNavEntries = useMemo(() => {
+    const items = pluginSurfacesQuery.data ?? []
+    const manifests = (pluginInventory as unknown as {
+      manifests: Array<{
+        id: string
+        name?: string
+        ui?: { sidebar?: Array<{ page: string; title?: string }> }
+      }>
+    }).manifests
+    return items.flatMap((surface) => {
+      const m = manifests.find((x) => x.id === surface.pluginId)
+      const sidebar = m?.ui?.sidebar ?? []
+      return sidebar.map((entry) => ({
+        id: `${surface.instanceId}:${entry.page}`,
+        label: entry.title || m?.name || surface.pluginId,
+        path: `/plugins/${surface.instanceId}/pages/${entry.page}`,
+        description: `${m?.name || surface.pluginId} 插件应用页面`,
+      }))
+    })
+  }, [pluginSurfacesQuery.data])
 
   const logoutMutation = useMutation({
     mutationFn: logoutAdministrator,
@@ -112,7 +143,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="space-y-0.5">
             {group.items.map((item) => {
               const Icon = item.icon
-              const active = pathname === item.path || pathname.startsWith(`${item.path}/`)
+              const isPluginPage = pathname.includes('/pages/') && pathname.startsWith('/plugins/')
+              const active =
+                item.id === 'plugins'
+                  ? !isPluginPage && (pathname === item.path || pathname.startsWith(`${item.path}/`))
+                  : pathname === item.path || pathname.startsWith(`${item.path}/`)
               return (
                 <button
                   key={item.id}
@@ -139,6 +174,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       ))}
+      {pluginNavEntries.length > 0 && (
+        <div className="mb-2">
+          {!isCollapsed && (
+            <div className="px-2.5 pb-1 pt-2 text-[11px] font-medium tracking-wide text-muted-foreground">
+              插件应用
+            </div>
+          )}
+          <div className="space-y-0.5">
+            {pluginNavEntries.map((entry) => {
+              const active = pathname === entry.path
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => {
+                    go(entry.path)
+                    onSelectExtra?.()
+                  }}
+                  title={isCollapsed ? entry.label : undefined}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'flex h-[34px] w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition-colors cursor-pointer',
+                    active
+                      ? 'bg-accent text-accent-foreground font-semibold'
+                      : 'text-muted-foreground hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]',
+                    isCollapsed && 'justify-center px-0',
+                  )}
+                >
+                  <Puzzle className="h-[17px] w-[17px] shrink-0" />
+                  {!isCollapsed && <span className="truncate">{entry.label}</span>}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </nav>
   )
 
@@ -422,6 +493,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </CommandItem>
                 ))}
               </CommandGroup>
+              {pluginNavEntries.length > 0 && (
+                <CommandGroup heading="插件应用">
+                  {pluginNavEntries.map((entry) => (
+                    <CommandItem
+                      key={entry.id}
+                      value={`${entry.label} ${entry.description}`}
+                      onSelect={() => {
+                        go(entry.path)
+                        setCommandOpen(false)
+                      }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium">{entry.label}</div>
+                        <div className="truncate text-xs text-muted-foreground">{entry.description}</div>
+                      </div>
+                      <Badge variant="secondary">插件</Badge>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              )}
             </CommandList>
           </Command>
         </DialogContent>

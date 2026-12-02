@@ -628,7 +628,10 @@ export function PlaybackPage() {
             <CardHeader>
               <CardTitle>播放 IP 地理分布</CardTitle>
               <CardDescription>
-                独立 IP {ipsQuery.data?.summary?.uniqueIPs ?? 0} 个 · 归属地 {ipsQuery.data?.summary?.regions ?? 0} 处
+                独立 IP{' '}
+                {(ipsQuery.data && 'summary' in ipsQuery.data ? ipsQuery.data.summary?.uniqueIPs : undefined) ?? 0}{' '}
+                个 · 归属地{' '}
+                {(ipsQuery.data && 'summary' in ipsQuery.data ? ipsQuery.data.summary?.regions : undefined) ?? 0} 处
               </CardDescription>
             </CardHeader>
             <CardContent>

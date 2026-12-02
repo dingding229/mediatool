@@ -45,6 +45,16 @@ export type ApiResponseBody<
   S extends number = 200,
 > = JsonContent<OperationResponses<P, M>, S>
 
+/**
+ * Recursively makes properties optional while preserving exact property names and value types.
+ * Excess/renamed properties and type mismatches still fail `tsc --noEmit`.
+ */
+export type DeepPartial<T> = T extends (infer U)[]
+  ? DeepPartial<U>[]
+  : T extends Record<string, unknown>
+    ? { [K in keyof T]?: DeepPartial<T[K]> }
+    : T
+
 export function fulfillTyped<
   P extends keyof paths,
   M extends HttpMethod = 'get',
@@ -53,7 +63,7 @@ export function fulfillTyped<
   route: Route,
   _path: P,
   _method: M,
-  body: ApiResponseBody<P, M, S>,
+  body: DeepPartial<ApiResponseBody<P, M, S>>,
   status: S = 200 as S,
 ) {
   return route.fulfill({

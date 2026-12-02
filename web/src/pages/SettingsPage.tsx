@@ -1,0 +1,715 @@
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import {
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Lock,
+  Plus,
+  RefreshCw,
+  Shield,
+  Smartphone,
+  Trash2,
+} from 'lucide-react'
+import {
+  changeAdminPassword,
+  createExternalApiKey,
+  deleteExternalApiKey,
+  getAccessSettings,
+  getClassificationConfig,
+  getIdleUpdateStatus,
+  getOnlineUpdateStatus,
+  getSystemVersion,
+  getUpdateStatus,
+  listExternalApiKeys,
+  revokeExternalApiKey,
+  saveAccessSettings,
+  saveIdleUpdateSettings,
+  triggerUpdateCheck,
+  type ExternalApiKeyItem,
+} from '@/api/settings'
+import { getApplicationSettings } from '@/api/playback'
+import { queryKeys } from '@/api/query-client'
+import { AsyncActionButton } from '@/components/common/AsyncActionButton'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { PageHeader } from '@/components/common/PageHeader'
+import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/sonner'
+import { useTabSearch } from '@/router/use-tab-search'
+
+type SettingsTab = 'general' | 'naming' | 'automation' | 'api' | 'mobile' | 'security' | 'about'
+
+const SETTINGS_TABS: readonly SettingsTab[] = [
+  'general',
+  'naming',
+  'automation',
+  'api',
+  'mobile',
+  'security',
+  'about',
+]
+
+export function SettingsPage() {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { activeTab: tab, setTab } = useTabSearch('general', SETTINGS_TABS)
+
+  // General & Access state
+  const [managementUrl, setManagementUrl] = useState('')
+  const [memberUrl, setMemberUrl] = useState('')
+  const [playbackUrl, setPlaybackUrl] = useState('')
+
+  // External API keys state (S1-09: 纯 mutation，永不锁页)
+  const [createKeyOpen, setCreateKeyOpen] = useState(false)
+  const [newKeyName, setNewKeyName] = useState('')
+  const [createdToken, setCreatedToken] = useState<string | null>(null)
+  const [revokeTarget, setRevokeTarget] = useState<ExternalApiKeyItem | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<ExternalApiKeyItem | null>(null)
+
+  // Security password change state (S1-30)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+
+  // Queries
+  const accessQuery = useQuery({
+    queryKey: queryKeys.settings.access,
+    queryFn: getAccessSettings,
+    enabled: tab === 'general',
+  })
+
+  useEffect(() => {
+    const val = (accessQuery.data as { value?: { managementUrl?: string; memberUrl?: string; playbackUrl?: string } } | undefined)
+      ?.value
+    if (val) {
+      setManagementUrl(val.managementUrl || '')
+      setMemberUrl(val.memberUrl || '')
+      setPlaybackUrl(val.playbackUrl || '')
+    }
+  }, [accessQuery.data])
+
+  const appSettingsQuery = useQuery({
+    queryKey: queryKeys.playback.appSettings,
+    queryFn: getApplicationSettings,
+    enabled: tab === 'naming' || tab === 'automation',
+  })
+
+  const classificationQuery = useQuery({
+    queryKey: queryKeys.settings.classification,
+    queryFn: getClassificationConfig,
+    enabled: tab === 'naming',
+  })
+
+  const apiKeysQuery = useQuery({
+    queryKey: queryKeys.settings.apiKeys,
+    queryFn: listExternalApiKeys,
+    enabled: tab === 'api',
+  })
+
+  const versionQuery = useQuery({
+    queryKey: queryKeys.system.version,
+    queryFn: getSystemVersion,
+    enabled: tab === 'about',
+  })
+
+  const updatesQuery = useQuery({
+    queryKey: queryKeys.system.updates,
+    queryFn: getUpdateStatus,
+    enabled: tab === 'about',
+  })
+
+  const onlineUpdateQuery = useQuery({
+    queryKey: queryKeys.settings.onlineUpdate,
+    queryFn: getOnlineUpdateStatus,
+    enabled: tab === 'about',
+  })
+
+  const idleUpdateQuery = useQuery({
+    queryKey: queryKeys.settings.idleUpdate,
+    queryFn: getIdleUpdateStatus,
+    enabled: tab === 'about',
+  })
+
+  // Mutations
+  const saveAccessMutation = useMutation({
+    mutationFn: () =>
+      saveAccessSettings({
+        revision: (accessQuery.data as { revision?: number } | undefined)?.revision ?? 1,
+        value: {
+          managementUrl: managementUrl.trim(),
+          memberUrl: memberUrl.trim(),
+          playbackUrl: playbackUrl.trim(),
+        },
+      }),
+    onSuccess: () => {
+      toast.success('访问地址设置已保存并立即生效')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings.access })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playback.settings })
+    },
+  })
+
+  const createKeyMutation = useMutation({
+    mutationFn: () =>
+      createExternalApiKey({
+        name: newKeyName.trim(),
+        scopes: ['read'],
+      } as Parameters<typeof createExternalApiKey>[0]),
+    onSuccess: (created) => {
+      toast.success('外部 API 凭据已创建')
+      setCreatedToken(created.token || null)
+      setNewKeyName('')
+      setCreateKeyOpen(false)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings.apiKeys })
+    },
+  })
+
+  // S1-09: 撤销与删除收到 200 后立即刷新列表并关闭弹窗，绝不卡死按钮
+  const revokeKeyMutation = useMutation({
+    mutationFn: (key: ExternalApiKeyItem) => revokeExternalApiKey(key.id),
+    onSuccess: () => {
+      toast.success('API 凭据已撤销')
+      setRevokeTarget(null)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings.apiKeys })
+    },
+  })
+
+  const deleteKeyMutation = useMutation({
+    mutationFn: (key: ExternalApiKeyItem) => deleteExternalApiKey(key.id),
+    onSuccess: () => {
+      toast.success('API 凭据已删除')
+      setDeleteTarget(null)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings.apiKeys })
+    },
+  })
+
+  // S1-30: 改密成功后清会话并带 passwordChanged=1 跳转登录页
+  const changePasswordMutation = useMutation({
+    mutationFn: () => {
+      if (newPassword !== confirmPassword) {
+        return Promise.reject(new Error('两次输入的新密码不一致'))
+      }
+      return changeAdminPassword({ currentPassword, newPassword })
+    },
+    onSuccess: () => {
+      queryClient.clear()
+      void navigate({ to: '/login', search: { passwordChanged: '1' } as never, replace: true })
+    },
+  })
+
+  const checkUpdateMutation = useMutation({
+    mutationFn: triggerUpdateCheck,
+    onSuccess: () => {
+      toast.success('已检查最新版本')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.system.updates })
+    },
+  })
+
+  const toggleIdleUpdateMutation = useMutation({
+    mutationFn: (nextEnabled: boolean) =>
+      saveIdleUpdateSettings({
+        enabled: nextEnabled,
+        revision: (idleUpdateQuery.data as { revision?: number } | undefined)?.revision ?? 1,
+      } as Parameters<typeof saveIdleUpdateSettings>[0]),
+    onSuccess: (_data, nextEnabled) => {
+      toast.success(nextEnabled ? '已开启闲时自动更新' : '已关闭闲时自动更新')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings.idleUpdate })
+    },
+  })
+
+  const onlineAvailable = Boolean(
+    (onlineUpdateQuery.data as { available?: boolean } | undefined)?.available,
+  )
+  const idleEnabled = Boolean(
+    (idleUpdateQuery.data as { enabled?: boolean } | undefined)?.enabled,
+  )
+  const apiKeys = apiKeysQuery.data ?? []
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="设置"
+        description="系统访问地址、命名分类、搜索订阅策略、外部 API 凭据、账号安全与版本更新"
+      />
+
+      <Tabs value={tab} onValueChange={(v) => setTab(v as SettingsTab)}>
+        <TabsList className="flex-wrap">
+          <TabsTrigger value="general">通用与访问</TabsTrigger>
+          <TabsTrigger value="naming">命名与分类</TabsTrigger>
+          <TabsTrigger value="automation">搜索订阅</TabsTrigger>
+          <TabsTrigger value="api">外部 API</TabsTrigger>
+          <TabsTrigger value="mobile">移动端</TabsTrigger>
+          <TabsTrigger value="security">账号安全</TabsTrigger>
+          <TabsTrigger value="about">关于与更新</TabsTrigger>
+        </TabsList>
+
+        {/* 1. 通用与访问（S1-11 / S1-17 跳转目标） */}
+        <TabsContent value="general" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>访问地址与 STRM 播放入口</CardTitle>
+              <CardDescription>
+                配置对外管理地址、播放器接入地址（公网地址）与 STRM 固定解析入口，保存后即时生效。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {accessQuery.isLoading ? (
+                <LoadingSkeleton rows={3} cards={0} />
+              ) : accessQuery.isError ? (
+                <ErrorState title="读取访问设置失败" error={accessQuery.error} />
+              ) : (
+                <form
+                  className="space-y-3.5"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    saveAccessMutation.mutate()
+                  }}
+                >
+                  {saveAccessMutation.error && (
+                    <ErrorState title="保存访问设置失败" error={saveAccessMutation.error} />
+                  )}
+                  <div className="space-y-1">
+                    <label htmlFor="settings-management-url" className="text-xs font-medium text-muted-foreground">
+                      管理后台访问地址
+                    </label>
+                    <Input
+                      id="settings-management-url"
+                      value={managementUrl}
+                      onChange={(e) => setManagementUrl(e.target.value)}
+                      placeholder="https://admin.example.com"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="settings-member-url" className="text-xs font-medium text-muted-foreground">
+                      播放服务公网地址（Emby 兼容端口）
+                    </label>
+                    <Input
+                      id="settings-member-url"
+                      value={memberUrl}
+                      onChange={(e) => setMemberUrl(e.target.value)}
+                      placeholder="https://emby.example.com"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="settings-playback-url" className="text-xs font-medium text-muted-foreground">
+                      STRM 固定解析地址
+                    </label>
+                    <Input
+                      id="settings-playback-url"
+                      value={playbackUrl}
+                      onChange={(e) => setPlaybackUrl(e.target.value)}
+                      placeholder="https://strm.example.com"
+                    />
+                  </div>
+                  <AsyncActionButton type="submit" size="sm" pending={saveAccessMutation.isPending}>
+                    保存访问设置
+                  </AsyncActionButton>
+                </form>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 2. 命名与分类 */}
+        <TabsContent value="naming" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>命名模板与目录分类</CardTitle>
+              <CardDescription>控制入库整理的电影/剧集命名格式与媒体库分类目录。</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              {appSettingsQuery.isLoading || classificationQuery.isLoading ? (
+                <LoadingSkeleton rows={3} cards={0} />
+              ) : (
+                <>
+                  <div className="rounded-xl border border-border bg-secondary/40 p-3">
+                    <div className="text-muted-foreground">电影命名模板</div>
+                    <div className="mt-1 font-mono text-foreground">
+                      {appSettingsQuery.data?.value?.movieTemplate || '默认模板'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-border bg-secondary/40 p-3">
+                    <div className="text-muted-foreground">剧集命名模板</div>
+                    <div className="mt-1 font-mono text-foreground">
+                      {appSettingsQuery.data?.value?.seriesTemplate || '默认模板'}
+                    </div>
+                  </div>
+                </>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 3. 搜索订阅 */}
+        <TabsContent value="automation" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>搜索缓存与订阅调度默认值</CardTitle>
+              <CardDescription>查看当前全局搜索缓存时长、TMDB 缓存时长与订阅默认 Cron。</CardDescription>
+            </CardHeader>
+            <CardContent className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+              <div className="rounded-xl border border-border bg-secondary/40 p-3">
+                <div className="text-muted-foreground">搜索缓存</div>
+                <div className="mt-1 text-base font-semibold tabular-nums">
+                  {appSettingsQuery.data?.value?.searchCacheSeconds ?? 600} 秒
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-secondary/40 p-3">
+                <div className="text-muted-foreground">TMDB 缓存</div>
+                <div className="mt-1 text-base font-semibold tabular-nums">
+                  {appSettingsQuery.data?.value?.tmdbCacheSeconds ?? 86400} 秒
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-secondary/40 p-3">
+                <div className="text-muted-foreground">订阅默认 Cron</div>
+                <div className="mt-1 font-mono text-sm font-semibold">
+                  {appSettingsQuery.data?.value?.subscriptionCron || '*/30 * * * *'}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 4. 外部 API（S1-09: 撤销/删除后立即刷新，绝不锁死整页按钮） */}
+        <TabsContent value="api" className="space-y-4">
+          {createdToken && (
+            <Card className="border-emerald-500/30 bg-emerald-500/5">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+                <div className="space-y-1">
+                  <div className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    请立即保存新创建的 API 令牌（仅此一次完整展示）：
+                  </div>
+                  <div className="font-mono break-all text-foreground">{createdToken}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(createdToken)
+                      toast.success('已复制 API 令牌')
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    复制
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setCreatedToken(null)}>
+                    我已保存
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card>
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle>外部 API 凭据</CardTitle>
+                <CardDescription>为外部脚本或自动化服务签发受控范围令牌。</CardDescription>
+              </div>
+              <Button size="sm" onClick={() => setCreateKeyOpen(true)}>
+                <Plus className="h-3.5 w-3.5" />
+                新建 API 凭据
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {apiKeysQuery.isLoading ? (
+                <LoadingSkeleton rows={3} cards={0} />
+              ) : apiKeysQuery.isError ? (
+                <ErrorState title="外部 API 凭据加载失败" error={apiKeysQuery.error} />
+              ) : apiKeys.length === 0 ? (
+                <EmptyState
+                  icon={KeyRound}
+                  title="尚未创建外部 API 凭据"
+                  description="创建后可使用独立令牌调用受控开放接口。"
+                  actionLabel="新建 API 凭据"
+                  onAction={() => setCreateKeyOpen(true)}
+                />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {apiKeys.map((k) => (
+                    <div key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-foreground">{k.name}</span>
+                          <Badge variant={k.revokedAt ? 'secondary' : 'success'}>
+                            {k.revokedAt ? '已撤销' : '有效'}
+                          </Badge>
+                        </div>
+                        <div className="text-muted-foreground">创建于 {k.createdAt}</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {!k.revokedAt && (
+                          <Button size="sm" variant="outline" onClick={() => setRevokeTarget(k)}>
+                            撤销
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-rose-600 dark:text-rose-400"
+                          onClick={() => setDeleteTarget(k)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          删除
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 5. 移动端 */}
+        <TabsContent value="mobile" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Smartphone className="h-4 w-4 text-primary" />
+                移动端与 PWA 安装
+              </CardTitle>
+              <CardDescription>
+                工作台已针对 375px 手机视口与 HTTPS PWA 优化，可直接通过浏览器「添加到主屏幕」使用。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              iOS Safari：点击底部分享图标 →「添加到主屏幕」；Android Chrome：点击右上角菜单 →「安装应用」。
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 6. 账号安全（S1-01 首页配置引导文案对齐；S1-30 改密后重新登录） */}
+        <TabsContent value="security" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Lock className="h-4 w-4 text-primary" />
+                修改管理员密码
+              </CardTitle>
+              <CardDescription>
+                修改密码后将立即注销当前登录会话，并跳转至登录页提示使用新密码重新登录。
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form
+                className="max-w-md space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  changePasswordMutation.mutate()
+                }}
+              >
+                {changePasswordMutation.error && (
+                  <ErrorState title="修改密码失败" error={changePasswordMutation.error} />
+                )}
+                <div className="space-y-1">
+                  <label htmlFor="sec-current-pw" className="text-xs font-medium text-muted-foreground">
+                    当前密码
+                  </label>
+                  <Input
+                    id="sec-current-pw"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="sec-new-pw" className="text-xs font-medium text-muted-foreground">
+                    新密码
+                  </label>
+                  <Input
+                    id="sec-new-pw"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="sec-confirm-pw" className="text-xs font-medium text-muted-foreground">
+                    确认新密码
+                  </label>
+                  <Input
+                    id="sec-confirm-pw"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                </div>
+                <AsyncActionButton
+                  type="submit"
+                  size="sm"
+                  pending={changePasswordMutation.isPending}
+                  disabled={!currentPassword || !newPassword || !confirmPassword}
+                >
+                  更新密码并重新登录
+                </AsyncActionButton>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>首页配置引导</CardTitle>
+              <CardDescription>5 步初始化配置引导位于「首页」顶部，可随时前往核对完成进度。</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button size="sm" variant="outline" onClick={() => void navigate({ to: '/dashboard' })}>
+                <ExternalLink className="h-3.5 w-3.5" />
+                前往首页查看配置引导
+              </Button>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 7. 关于与更新（S1-23: 未挂载 docker.sock 时禁用闲时自动更新开关） */}
+        <TabsContent value="about" className="space-y-4">
+          <Card>
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle>当前版本与更新检查</CardTitle>
+                <CardDescription>
+                  版本：{(versionQuery.data as { version?: string } | undefined)?.version || 'dev'}
+                </CardDescription>
+              </div>
+              <AsyncActionButton
+                size="sm"
+                variant="outline"
+                pending={checkUpdateMutation.isPending}
+                onClick={() => checkUpdateMutation.mutate()}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                检查更新
+              </AsyncActionButton>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              {(updatesQuery.data as { hasUpdate?: boolean; latestVersion?: string } | undefined)?.hasUpdate ? (
+                <Badge variant="warning">
+                  发现新版本：{(updatesQuery.data as { latestVersion?: string }).latestVersion}
+                </Badge>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  当前已是最新版本
+                </span>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Shield className="h-4 w-4 text-primary" />
+                在线更新与闲时自动更新
+              </CardTitle>
+              <CardDescription>
+                {onlineAvailable
+                  ? '在线更新器已就绪，可通过受控临时更新容器执行不可变镜像升级。'
+                  : '未挂载 docker.sock，一键在线更新不可用；仍可正常检查更新并通过宿主机 Compose 升级。'}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {/* S1-23: 在线更新不可用时明确禁用「闲时自动更新」开关 */}
+              <div className="flex items-center justify-between rounded-xl border border-border bg-secondary/40 px-4 py-3">
+                <div className="space-y-0.5 text-xs">
+                  <div className="font-medium text-foreground">闲时自动更新</div>
+                  <div className="text-muted-foreground">
+                    {onlineAvailable
+                      ? '开启后将在系统空闲窗口自动拉取并切换至最新官方镜像'
+                      : '需先挂载 docker.sock 并启用一键在线更新后方可开启'}
+                  </div>
+                </div>
+                <Switch
+                  aria-label="闲时自动更新"
+                  checked={idleEnabled}
+                  disabled={!onlineAvailable || toggleIdleUpdateMutation.isPending}
+                  onCheckedChange={(checked) => toggleIdleUpdateMutation.mutate(checked)}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* 新建 API 凭据弹窗 */}
+      <Dialog open={createKeyOpen} onOpenChange={setCreateKeyOpen}>
+        <DialogContent className="max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>新建外部 API 凭据</DialogTitle>
+            <DialogDescription>创建完成后令牌仅展示一次，请妥善保管。</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3">
+            {createKeyMutation.error && <ErrorState title="创建凭据失败" error={createKeyMutation.error} />}
+            <div className="space-y-1">
+              <label htmlFor="api-key-name" className="text-xs font-medium text-muted-foreground">
+                凭据名称
+              </label>
+              <Input
+                id="api-key-name"
+                value={newKeyName}
+                onChange={(e) => setNewKeyName(e.target.value)}
+                placeholder="如 自动化脚本"
+              />
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setCreateKeyOpen(false)}>取消</Button>
+            <AsyncActionButton
+              size="sm"
+              pending={createKeyMutation.isPending}
+              disabled={!newKeyName.trim()}
+              onClick={() => createKeyMutation.mutate()}
+            >
+              创建凭据
+            </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(revokeTarget)}
+        onOpenChange={(o) => !o && setRevokeTarget(null)}
+        title="确认撤销 API 凭据？"
+        description={`撤销「${revokeTarget?.name ?? ''}」后，使用该令牌的外部请求将立即失效。`}
+        confirmLabel="确认撤销"
+        destructive
+        pending={revokeKeyMutation.isPending}
+        onConfirm={() => {
+          if (revokeTarget) revokeKeyMutation.mutate(revokeTarget)
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+        title="确认删除 API 凭据？"
+        description={`删除「${deleteTarget?.name ?? ''}」后无法恢复。`}
+        confirmLabel="确认删除"
+        destructive
+        pending={deleteKeyMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteKeyMutation.mutate(deleteTarget)
+        }}
+      />
+    </div>
+  )
+}

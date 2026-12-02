@@ -49,15 +49,36 @@ export async function reviewPlan(id: string): Promise<ReviewPlan> {
   return unwrap(res)
 }
 
-export async function instances(page = 1, pageSize = 50): Promise<PluginInstance[]> {
+export async function instances(
+  page = 1,
+  pageSize = 50,
+  q = '',
+): Promise<{ items: PluginInstance[]; total: number }> {
   const res = await openapiClient.GET('/api/v1/plugins', {
     params: {
-      query: { page, pageSize },
+      query: { page, pageSize, q: q || undefined },
     },
   })
   const data = unwrap(res)
-  if (Array.isArray(data)) return data
-  return data?.items ?? []
+  if (Array.isArray(data)) return { items: data, total: data.length }
+  return {
+    items: data?.items ?? [],
+    total: data?.total ?? 0,
+  }
+}
+
+/**
+ * Formats plugin instance display name without exposing internal code unless needed,
+ * distinguishing multi-instance / cloned plugins cleanly (S1-21).
+ */
+export function formatPluginInstanceLabel(
+  inst: Pick<PluginInstance, 'id' | 'displayName' | 'pluginId' | 'metadata'>,
+): string {
+  const custom = (inst.displayName || '').trim()
+  if (custom) return custom
+  const base = (inst.metadata?.name || inst.pluginId || '').trim()
+  const shortId = inst.id ? inst.id.slice(0, 6) : ''
+  return shortId ? `${base} · #${shortId}` : base
 }
 
 export async function inspect(id: string): Promise<Inspection> {

@@ -19,7 +19,7 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
             pageSize: 24,
             total: 2,
             workTotal: 2,
-            categories: [{ id: 'cat-1', name: '欧美剧集' }],
+            categories: [{ id: 'cat-1', name: '欧美剧集', group: 'series' }],
             items: [
               {
                 id: 'series-1',
@@ -174,7 +174,6 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
             revision: 2,
             targetKey: 'ep-1',
             effective: { title: patchedTitle },
-            locks: {},
             overrides: { title: patchedTitle },
           },
         })
@@ -184,7 +183,6 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
           revision: 1,
           targetKey: 'ep-1',
           effective: { title: '第 1 集 · 凛冬将至' },
-          locks: {},
           overrides: {},
         },
       })
@@ -315,7 +313,7 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
             path: '/',
             connectionState: 'ready',
             revision: 1,
-            capabilities: { list: true, move: true, delete: true, rename: true, mkdir: true, copy: false },
+            capabilities: { read: true, write: true, move: true, recycle: true, readOnly: false, role: 'primary' },
           },
         ],
       }),
@@ -415,8 +413,21 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     let bulkRetryBody: Record<string, unknown> | null = null
     const statsDaysSeen: string[] = []
     const ipDaysSeen: string[] = []
-    let users: components['schemas']['modules_mediausers_User'][] = []
-    let ipBlocks: components['schemas']['modules_playeraccess_IPBlockRule'][] = []
+    let users: Array<{
+      id: string
+      username: string
+      displayName: string
+      enabled: boolean
+      revision: number
+      createdAt: string
+      updatedAt: string
+    }> = []
+    let ipBlocks: Array<{
+      id: string
+      network: string
+      note: string
+      createdAt: string
+    }> = []
 
     await page.route('**/api/v1/media-server/native/settings', (route) =>
       fulfillTyped(route, '/api/v1/media-server/native/settings', 'get', {
@@ -437,8 +448,8 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
         data: {
           items: [{ id: 'm1', name: '4K 电影', collectionType: 'movies', assetCount: 12, groupName: '默认' }],
           total: 1,
-          page: 1,
-          pageSize: 25,
+          limit: 25,
+          startIndex: 0,
         },
       }),
     )
@@ -450,12 +461,11 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     await page.route('**/api/v1/media-server/users', (route) => {
       if (route.request().method() === 'POST') {
         const body = route.request().postDataJSON() as { username: string; displayName?: string }
-        const created: components['schemas']['modules_mediausers_User'] = {
+        const created = {
           id: 'mu-1',
           username: body.username,
           displayName: body.displayName || body.username,
           enabled: true,
-          isAdmin: false,
           revision: 1,
           createdAt: '2026-12-02T04:00:00Z',
           updatedAt: '2026-12-02T04:00:00Z',
@@ -537,7 +547,7 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     })
     await page.route('**/api/v1/player-access/ip-blocklist?*', (route) =>
       fulfillTyped(route, '/api/v1/player-access/ip-blocklist', 'get', {
-        data: { items: ipBlocks, total: ipBlocks.length, page: 1, pageSize: 25, revision: 1 },
+        data: { items: ipBlocks, total: ipBlocks.length, revision: 1, currentIp: '127.0.0.1' },
       }),
     )
     await page.route('**/api/v1/player-access/ip-blocklist', (route) => {
@@ -551,10 +561,10 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
             createdAt: '2026-12-02T04:00:00Z',
           },
         ]
-        return fulfillTyped(route, '/api/v1/player-access/ip-blocklist', 'post', { data: { revision: 2 } }, 201)
+        return fulfillTyped(route, '/api/v1/player-access/ip-blocklist', 'post', { data: { revision: 2 } })
       }
       return fulfillTyped(route, '/api/v1/player-access/ip-blocklist', 'get', {
-        data: { items: ipBlocks, total: ipBlocks.length, page: 1, pageSize: 25, revision: 1 },
+        data: { items: ipBlocks, total: ipBlocks.length, revision: 1, currentIp: '127.0.0.1' },
       })
     })
     await page.route('**/api/v1/player-access/ip-blocklist/*', (route) => {
@@ -615,7 +625,7 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     await page.route('**/api/v1/media-server/native/processing', (route) =>
       fulfillTyped(route, '/api/v1/media-server/native/processing', 'get', {
         data: {
-          capacity: { queued: 0, running: 0 },
+          capacity: { limitBytes: 1024 ** 3, reservedBytes: 0, unknownSizes: 0, usedBytes: 0 },
           probe: [],
           still: [],
           settings: { enabled: true, probeEnabled: true, stillsEnabled: true, revision: 1 },

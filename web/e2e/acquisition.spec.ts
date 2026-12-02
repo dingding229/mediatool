@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { ensureLoggedIn, fulfillApiError, fulfillTyped, type components } from './helpers/typed-route'
+import { ensureLoggedIn, fulfillApiError, fulfillTyped } from './helpers/typed-route'
 
-const SAMPLE_MEDIA: components['schemas']['modules_search_Media'] = {
+const SAMPLE_MEDIA = {
   id: 693134,
   title: '沙丘2',
   originalTitle: 'Dune: Part Two',
@@ -11,7 +11,7 @@ const SAMPLE_MEDIA: components['schemas']['modules_search_Media'] = {
   posterPath: '',
 }
 
-const ALT_MEDIA: components['schemas']['modules_search_Media'] = {
+const ALT_MEDIA = {
   id: 438631,
   title: '沙丘',
   originalTitle: 'Dune',
@@ -23,17 +23,17 @@ const ALT_MEDIA: components['schemas']['modules_search_Media'] = {
 
 const SAMPLE_RUN = (
   id: string,
-  media: components['schemas']['modules_search_Media'] = SAMPLE_MEDIA,
+  media = SAMPLE_MEDIA,
   excluded = 3,
-): components['schemas']['modules_search_Run'] => ({
+) => ({
   id,
   keyword: '沙丘2',
-  state: 'succeeded',
+  state: 'succeeded' as const,
   total: 2,
   excluded,
   createdAt: '2026-12-02T04:00:00Z',
   media,
-  sites: [{ accountId: 'site-1', name: '测试站点 A', state: 'succeeded', count: 2, message: '' }],
+  sites: [{ accountId: 'site-1', name: '测试站点 A', state: 'succeeded' as const, count: 2, message: '' }],
   resources: [
     {
       id: 'res-1',
@@ -45,7 +45,7 @@ const SAMPLE_RUN = (
       seeders: 120,
       leechers: 14,
       downloadFactor: 0,
-      metadata: undefined,
+      metadata: null,
     },
     {
       id: 'res-2',
@@ -57,7 +57,7 @@ const SAMPLE_RUN = (
       seeders: 45,
       leechers: 5,
       downloadFactor: 1,
-      metadata: undefined,
+      metadata: null,
     },
   ],
 })
@@ -220,7 +220,20 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
 
     const listQueries: string[] = []
     let evaluateCalled = false
-    let subs: components['schemas']['modules_subscriptions_Subscription'][] = [
+    let subs: Array<{
+      id: string
+      title: string
+      enabled: boolean
+      intervalMinutes: number
+      lastState: string
+      lastMessage: string
+      nextRunAt: string | null
+      revision: number
+      source: string
+      updatedAt: string
+      media: typeof SAMPLE_MEDIA
+      rules: Record<string, unknown>
+    }> = [
       {
         id: 'sub-ended',
         title: '已结束计划示例',
@@ -262,9 +275,9 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
           enabled?: boolean
           intervalMinutes?: number
           tmdbId?: number
-          rules: components['schemas']['modules_subscriptions_Rules']
+          rules: Record<string, unknown>
         }
-        const created: components['schemas']['modules_subscriptions_Subscription'] = {
+        const created = {
           id: 'sub-new-1',
           title: '新订阅电影',
           enabled: Boolean(body.enabled),
@@ -310,8 +323,6 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
         data: {
           id: 'sub-run-1',
           subscriptionId: 'sub-ended',
-          createdAt: '2026-12-02T04:10:00Z',
-          finishedAt: '2026-12-02T04:10:05Z',
           preview: false,
           state: 'succeeded',
           decisions: [
@@ -343,16 +354,14 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
       const method = route.request().method()
       const id = parts[parts.length - 1]
       if (method === 'PUT') {
-        const body = route.request().postDataJSON() as Partial<
-          components['schemas']['modules_subscriptions_Subscription']
-        >
+        const body = route.request().postDataJSON() as Record<string, unknown>
         subs = subs.map((s) => (s.id === id ? { ...s, ...body, revision: s.revision + 1 } : s))
         const updated = subs.find((s) => s.id === id)!
         return fulfillTyped(route, '/api/v1/subscriptions/{id}', 'put', { data: updated })
       }
       if (method === 'DELETE') {
         subs = subs.filter((s) => s.id !== id)
-        return fulfillTyped(route, '/api/v1/subscriptions/{id}', 'delete', { data: { deleted: true } })
+        return fulfillTyped(route, '/api/v1/subscriptions/{id}', 'delete', { data: { archived: false } })
       }
       return route.continue()
     })
@@ -454,7 +463,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     let transferControlPayload: Record<string, unknown> | null = null
     let manualPayload: Record<string, unknown> | null = null
 
-    const all32Tasks: components['schemas']['modules_downloads_Task'][] = Array.from({ length: 32 }, (_, i) => ({
+    const all32Tasks = Array.from({ length: 32 }, (_, i) => ({
       id: `dl-${i + 1}`,
       resourceId: `res-${i + 1}`,
       siteName: '测试站点 A',
@@ -477,7 +486,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
       seedingState: '',
       sourceControlRevision: 1,
       sourceRecoveryRequired: false,
-      flow: { phase: 'download', retryable: false, nextAction: '', reason: '' },
+      flow: { phase: 'download' as const, retryable: false, nextAction: '', reason: '' },
       media: { ...SAMPLE_MEDIA, title: `测试电影 #${i + 1}` },
     }))
 
@@ -492,7 +501,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     })
     await page.route('**/api/v1/downloads/sync', (route) => {
       syncCalled = true
-      return fulfillTyped(route, '/api/v1/downloads/sync', 'post', { data: { synced: 32 } })
+      return fulfillTyped(route, '/api/v1/downloads/sync', 'post', { data: { message: '已同步 32 条下载任务' } })
     })
     await page.route('**/api/v1/downloads/*/cleanup', (route) => {
       cleanupPayload = route.request().postDataJSON() as Record<string, unknown>
@@ -500,7 +509,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
         route,
         '/api/v1/downloads/{id}/cleanup',
         'post',
-        { data: { id: 'dl-1', state: 'queued' } },
+        { data: { queued: true } },
         202,
       )
     })
@@ -522,7 +531,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
               processingStage: '上传中',
               state: 'uploading',
               message: '',
-              flow: { phase: 'upload', retryable: true, nextAction: '', reason: '' },
+              flow: { phase: 'execute', retryable: true, nextAction: '', reason: '' },
             },
           ],
           total: 28,
@@ -548,7 +557,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
           processingStage: '已暂停',
           state: 'paused',
           message: '',
-          flow: { phase: 'upload', retryable: true, nextAction: '', reason: '' },
+          flow: { phase: 'execute', retryable: true, nextAction: '', reason: '' },
         },
       })
     })

@@ -68,9 +68,38 @@ export const queryKeys = {
     processingTasks: (kind: string, state: string) => ['playback', 'processing-tasks', kind, state] as const,
     appSettings: ['settings', 'application'] as const,
   },
+  sites: {
+    accounts: ['sites', 'accounts'] as const,
+    definitions: ['sites', 'definitions'] as const,
+    templates: ['sites', 'templates'] as const,
+    metrics: ['sites', 'metrics'] as const,
+    schedule: ['sites', 'schedule'] as const,
+  },
+  plugins: {
+    installed: (q: string, page: number) => ['plugins', 'installed', q, page] as const,
+    catalog: (q: string, page: number) => ['plugins', 'catalog', q, page] as const,
+    detail: (id: string) => ['plugins', 'detail', id] as const,
+    review: (id: string) => ['plugins', 'review', id] as const,
+    uiSurfaces: ['plugins', 'ui-surfaces'] as const,
+  },
   ops: {
     overview: ['ops', 'overview'] as const,
+    restores: ['ops', 'restores'] as const,
+    trends: (hours: number) => ['ops', 'trends', hours] as const,
     jobs: (params?: Record<string, unknown>) => ['ops', 'jobs', params ?? {}] as const,
+    jobDetail: (id: string) => ['ops', 'job', id] as const,
+    logs: (params?: Record<string, unknown>) => ['ops', 'logs', params ?? {}] as const,
+    logsSummary: ['ops', 'logs-summary'] as const,
+    cache: (kind: string, page: number, q: string) => ['ops', 'cache', kind, page, q] as const,
+    cacheDetail: (kind: string, id: string) => ['ops', 'cache-detail', kind, id] as const,
+  },
+  settings: {
+    access: ['settings', 'access'] as const,
+    classification: ['settings', 'classification'] as const,
+    apiKeys: ['settings', 'api-keys'] as const,
+    apiCalls: ['settings', 'api-calls'] as const,
+    onlineUpdate: ['settings', 'online-update'] as const,
+    idleUpdate: ['settings', 'idle-update'] as const,
   },
 } as const
 

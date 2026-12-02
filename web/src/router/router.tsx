@@ -21,13 +21,16 @@ import { DownloadsPage } from '@/pages/DownloadsPage'
 import { FilesPage } from '@/pages/FilesPage'
 import { LibraryPage } from '@/pages/LibraryPage'
 import { LoginPage } from '@/pages/LoginPage'
-import { MigratingWorkspacePage } from '@/pages/MigratingWorkspacePage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
+import { OpsPage } from '@/pages/OpsPage'
 import { OrganizePage } from '@/pages/OrganizePage'
 import { PlaybackPage } from '@/pages/PlaybackPage'
+import { PluginDetailPage, PluginsPage } from '@/pages/PluginsPage'
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
 import { SearchPage } from '@/pages/SearchPage'
 import { SearchResultsPage } from '@/pages/SearchResultsPage'
+import { SettingsPage } from '@/pages/SettingsPage'
+import { SitesPage } from '@/pages/SitesPage'
 import { SubscriptionsPage } from '@/pages/SubscriptionsPage'
 import { resolveRedirect } from '@/router/redirects'
 
@@ -159,7 +162,10 @@ const workspaceRoutes = WORKSPACES.map((ws) =>
       if (ws.id === 'organize') return <OrganizePage />
       if (ws.id === 'files') return <FilesPage />
       if (ws.id === 'playback') return <PlaybackPage />
-      return <MigratingWorkspacePage workspace={ws} />
+      if (ws.id === 'sites') return <SitesPage />
+      if (ws.id === 'plugins') return <PluginsPage />
+      if (ws.id === 'ops') return <OpsPage />
+      return <SettingsPage />
     },
   }),
 )
@@ -173,13 +179,19 @@ const searchResultsRoute = createRoute({
 const pluginDetailRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
   path: '/plugins/$id',
-  component: () => <MigratingWorkspacePage workspace={WORKSPACES.find((w) => w.id === 'plugins')!} />,
+  component: function PluginDetailRouteComponent() {
+    const { id } = pluginDetailRoute.useParams()
+    return <PluginDetailPage id={id} />
+  },
 })
 
 const pluginSurfaceRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
   path: '/plugins/$id/pages/$key',
-  component: () => <MigratingWorkspacePage workspace={WORKSPACES.find((w) => w.id === 'plugins')!} />,
+  component: function PluginSurfaceRouteComponent() {
+    const { id, key } = pluginSurfaceRoute.useParams()
+    return <PluginDetailPage id={id} pageKey={key} />
+  },
 })
 
 const routeTree = rootRoute.addChildren([

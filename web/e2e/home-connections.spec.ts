@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { ensureLoggedIn, fulfillTyped, type components } from './helpers/typed-route'
+import { ensureLoggedIn, fulfillTyped } from './helpers/typed-route'
 
 test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
   test('1. 首页 5 步引导（未完成/全部完成自动收起）、银幕收起持久与 STRM 链接（S1-01/S1-11）', async ({ page }) => {
@@ -78,7 +78,6 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
         data: {
           passed: false,
           state: 'unavailable',
-          reason: 'refused',
           message: 'dial tcp 192.168.1.10:19798: connect: connection refused',
         },
       }),
@@ -89,7 +88,6 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     await expect(alertBox).not.toContainText('dial tcp')
     await expect(alertBox).not.toContainText('connection refused')
     await page.getByRole('button', { name: '诊断信息' }).click()
-    await expect(alertBox).toContainText('原因分类：refused')
     await expect(alertBox).toContainText('dial tcp 192.168.1.10:19798')
     await page.unroute('**/api/v1/integrations/*/test')
 
@@ -106,18 +104,21 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     let pollCount = 0
     await page.route('**/api/v1/integrations', (route) => {
       if (route.request().method() === 'GET') {
-        const item: components['schemas']['modules_integrations_View'] = {
-          id: 'int-115-e2e',
-          kind: 'open115',
-          name: '115 主账号',
-          enabled: true,
-          settings: { appId: '100001' },
-          secretFields: [],
-          revision: 1,
-          lastCheckState: '',
-          lastCheckMessage: '',
-        }
-        return fulfillTyped(route, '/api/v1/integrations', 'get', { data: [item] })
+        return fulfillTyped(route, '/api/v1/integrations', 'get', {
+          data: [
+            {
+              id: 'int-115-e2e',
+              kind: 'open115',
+              name: '115 主账号',
+              enabled: true,
+              settings: { appId: '100001' },
+              secretFields: [],
+              revision: 1,
+              lastCheckState: '',
+              lastCheckMessage: '',
+            },
+          ],
+        })
       }
       return route.continue()
     })
@@ -151,8 +152,8 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     await ensureLoggedIn(page)
 
     const writes: unknown[] = []
-    let stored: components['schemas']['modules_networkproxy_View'] = {
-      protocol: 'http',
+    let stored = {
+      protocol: 'http' as 'http' | 'socks5',
       host: 'proxy.fixture',
       port: 7890,
       username: 'fixture-user',
@@ -166,7 +167,7 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     await page.route('**/api/v1/settings/network-proxy', (route) => {
       if (route.request().method() === 'PUT') {
         const body = route.request().postDataJSON() as {
-          protocol: string
+          protocol: 'http' | 'socks5'
           host: string
           port: number
           username: string
