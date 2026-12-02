@@ -1,7 +1,13 @@
-import createClient from 'openapi-fetch'
-import type { paths } from './generated/schema'
+import createClient, { type Middleware } from 'openapi-fetch'
+import type { components, paths } from './generated/schema'
+
+export type { components, paths }
 
 export const SESSION_EXPIRED_EVENT = 'media-tool:session-expired'
+
+export const CSRF_HEADER = {
+  'X-Requested-With': 'media-tool',
+} as const
 
 const responseStatuses = new WeakMap<object, number>()
 
@@ -76,58 +82,116 @@ export function formatApiError(err: unknown): {
   return { message: '请求失败，请稍后重试' }
 }
 
+export function createApiMiddleware(): Middleware {
+  return {
+    onRequest({ request }) {
+      const method = request.method.toUpperCase()
+      if (method !== 'GET' && method !== 'HEAD') {
+        request.headers.set('X-Requested-With', 'media-tool')
+      }
+      return request
+    },
+    onResponse({ request, response }) {
+      const url = new URL(
+        request.url,
+        typeof window !== 'undefined' ? window.location.origin : 'http://localhost',
+      )
+      if (
+        response.status === 401 &&
+        !url.pathname.startsWith('/api/v1/auth/') &&
+        typeof window !== 'undefined'
+      ) {
+        window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+      }
+      return response
+    },
+  }
+}
+
+const defaultBaseUrl =
+  typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+    ? window.location.origin
+    : 'http://localhost'
+
 /**
  * Typed openapi-fetch client backed by web/src/api/generated/schema.d.ts.
- * Automatically injects same-origin credentials and X-Requested-With on mutations.
+ * All REST API calls in web/src/api/ must use this client so request/response
+ * types are derived directly from OpenAPI `paths` and `components`.
  */
 export const openapiClient = createClient<paths>({
-  baseUrl: '',
+  baseUrl: defaultBaseUrl,
   credentials: 'same-origin',
+  fetch: (request: Request) => globalThis.fetch(request),
 })
 
-openapiClient.use({
-  onRequest({ request }) {
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      request.headers.set('X-Requested-With', 'media-tool')
+openapiClient.use(createApiMiddleware())
+
+function extractErrorEnvelope(raw: unknown): ErrorEnvelope | null {
+  if (!raw || typeof raw !== 'object') return null
+  const record = raw as Record<string, unknown>
+  const candidate =
+    record.error && typeof record.error === 'object'
+      ? (record.error as Record<string, unknown>)
+      : record
+  if (
+    typeof candidate.code === 'string' ||
+    typeof candidate.message === 'string' ||
+    typeof candidate.reason === 'string'
+  ) {
+    const flowRaw = candidate.flow
+    const flow =
+      flowRaw && typeof flowRaw === 'object'
+        ? {
+            phase: String((flowRaw as Record<string, unknown>).phase ?? ''),
+            retryable: Boolean((flowRaw as Record<string, unknown>).retryable),
+            nextAction: String((flowRaw as Record<string, unknown>).nextAction ?? ''),
+            reason: String((flowRaw as Record<string, unknown>).reason ?? ''),
+          }
+        : undefined
+    return {
+      code: typeof candidate.code === 'string' ? candidate.code : undefined,
+      message: typeof candidate.message === 'string' ? candidate.message : undefined,
+      reason: typeof candidate.reason === 'string' ? candidate.reason : undefined,
+      flow,
     }
-    return request
-  },
-  onResponse({ request, response }) {
-    const url = new URL(request.url, typeof window !== 'undefined' ? window.location.origin : 'http://localhost')
-    if (response.status === 401 && !url.pathname.startsWith('/api/v1/auth/') && typeof window !== 'undefined') {
-      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
-    }
-    return response
-  },
-})
-
-export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const headers = new Headers(options.headers)
-  if (options.body && !(options.body instanceof FormData)) {
-    headers.set('Content-Type', 'application/json')
   }
-  const method = (options.method || 'GET').toUpperCase()
-  if (method !== 'GET' && method !== 'HEAD') {
-    headers.set('X-Requested-With', 'media-tool')
-  }
+  return null
+}
 
-  const normalizedPath = path.startsWith('/api/') ? path : `/api/v1${path}`
-  const response = await fetch(normalizedPath, {
-    ...options,
-    method,
-    headers,
-    credentials: 'same-origin',
-  })
+/**
+ * Unwraps a typed openapi-fetch `{ data, error, response }` envelope (`{ data: T }`),
+ * normalizing HTTP errors, `X-Request-ID`, `Retry-After`, `reason`, and `flow` into `APIError`.
+ */
+export function unwrap<TData>(result: {
+  data?: { data: TData } | null
+  error?: unknown
+  response: Response
+}): TData {
+  const requestId = result.response.headers?.get('X-Request-ID') ?? ''
+  const retryAfterSeconds = parseRetryAfter(result.response.headers?.get('Retry-After'))
 
-  const requestId = response.headers?.get('X-Request-ID') ?? ''
-  const retryAfterSeconds = parseRetryAfter(response.headers?.get('Retry-After'))
-
-  let body: { data?: T; error?: ErrorEnvelope }
-  try {
-    body = (await response.json()) as { data?: T; error?: ErrorEnvelope }
-  } catch {
+  const errEnvelope = extractErrorEnvelope(result.error)
+  if (!result.response.ok || errEnvelope) {
+    const errMsg =
+      errEnvelope?.message ||
+      errEnvelope?.reason ||
+      (result.response.ok
+        ? '请求失败，请稍后重试'
+        : '后端未返回有效数据，请检查服务与反向代理配置')
     throw new APIError(
-      response.status,
+      result.response.status,
+      errEnvelope?.code ?? (result.error ? 'request_failed' : 'invalid_response'),
+      errMsg,
+      requestId,
+      errEnvelope?.flow,
+      retryAfterSeconds,
+      errEnvelope?.reason,
+    )
+  }
+
+  if (!result.data || typeof result.data !== 'object' || !('data' in result.data)) {
+    throw new APIError(
+      result.response.status,
       'invalid_response',
       '后端未返回有效数据，请检查服务与反向代理配置',
       requestId,
@@ -136,46 +200,12 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     )
   }
 
-  if (response.status === 401 && !path.startsWith('/auth/') && typeof window !== 'undefined') {
-    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+  const payload = result.data.data
+  if (payload !== null && typeof payload === 'object') {
+    responseStatuses.set(payload as object, result.response.status)
   }
-
-  if (!response.ok || body.error) {
-    const errMsg = body.error?.message || body.error?.reason || '请求失败，请稍后重试'
-    throw new APIError(
-      response.status,
-      body.error?.code ?? 'request_failed',
-      errMsg,
-      requestId,
-      body.error?.flow,
-      retryAfterSeconds,
-      body.error?.reason,
-    )
-  }
-
-  if (body.data !== null && typeof body.data === 'object') {
-    responseStatuses.set(body.data as object, response.status)
-  }
-  return body.data as T
+  return payload
 }
-
-export const post = <T>(path: string, body?: unknown) =>
-  request<T>(path, {
-    method: 'POST',
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-
-export const put = <T>(path: string, body?: unknown) =>
-  request<T>(path, {
-    method: 'PUT',
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-
-export const del = <T>(path: string, body?: unknown) =>
-  request<T>(path, {
-    method: 'DELETE',
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
 
 export interface ListPage<T> {
   items: T[]

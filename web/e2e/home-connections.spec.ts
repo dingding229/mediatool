@@ -65,6 +65,14 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     await expect(page.getByText('1 个后台任务执行失败')).toBeVisible()
     await page.unroute('**/api/v1/dashboard/summary')
 
+    // A1: 服务器状态卡片必须展示真实主机内存与运行时长（非占位「—」）
+    const runtimeCard = page.locator('.mt-card', { hasText: '服务器状态' })
+    await expect(runtimeCard).toBeVisible()
+    const memoryBox = runtimeCard.locator('div', { hasText: /^已用内存/ }).first()
+    const uptimeBox = runtimeCard.locator('div', { hasText: /^连续运行/ }).first()
+    await expect(memoryBox).toContainText(/\d+(\.\d+)?\s*(MB|GB|TB)/)
+    await expect(uptimeBox).toContainText(/\d+\s*(天|小时|分钟)/)
+
     // S1-11: STRM 播放入口卡片直达「设置 › 通用与访问」
     await page.locator('.mt-card', { hasText: 'STRM 播放入口' }).getByRole('button', { name: /前往管理/ }).click()
     await expect(page).toHaveURL(/\/settings\?tab=general/)
@@ -87,23 +95,27 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     await page.getByRole('button', { name: '保存连接' }).click()
     await expect(page.getByText('E2E 下载节点')).toBeVisible()
 
-    // 拦截测试连接返回结构化 refused reason -> 展示中文原因与可展开诊断信息
+    // 拦截测试连接返回结构化 refused reason + 原始英文报错 -> 主文案仅显示中文原因与建议，原始英文仅在诊断信息（S1-02 / A2）
     await page.route('**/api/v1/integrations/*/test', (route) =>
       route.fulfill({
         json: {
           data: {
             passed: false,
-            state: 'failed',
+            state: 'unavailable',
             reason: 'refused',
-            message: '目标端口 18086 拒绝连接',
+            message: 'dial tcp 192.168.1.10:19798: connect: connection refused',
           },
         },
       }),
     )
     await page.getByRole('button', { name: '测试连接' }).first().click()
-    await expect(page.getByText('目标端口拒绝连接')).toBeVisible()
+    const alertBox = page.getByRole('alert').first()
+    await expect(alertBox).toContainText('目标端口拒绝连接')
+    await expect(alertBox).not.toContainText('dial tcp')
+    await expect(alertBox).not.toContainText('connection refused')
     await page.getByRole('button', { name: '诊断信息' }).click()
-    await expect(page.getByText('原因分类：refused')).toBeVisible()
+    await expect(alertBox).toContainText('原因分类：refused')
+    await expect(alertBox).toContainText('dial tcp 192.168.1.10:19798')
     await page.unroute('**/api/v1/integrations/*/test')
 
     // 删除连接走 ConfirmDialog

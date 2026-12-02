@@ -25,7 +25,7 @@ describe('Official115AuthDialog polling state machine (S1-13)', () => {
               expiresAt: '2026-12-02T12:00:00Z',
             },
           }),
-          { status: 200 },
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
       )
       .mockResolvedValueOnce(
@@ -33,7 +33,7 @@ describe('Official115AuthDialog polling state machine (S1-13)', () => {
           JSON.stringify({
             data: { sessionId: 'sess-1', state: 'scanned', expiresAt: '2026-12-02T12:00:00Z' },
           }),
-          { status: 200 },
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
       )
       .mockResolvedValueOnce(
@@ -41,7 +41,7 @@ describe('Official115AuthDialog polling state machine (S1-13)', () => {
           JSON.stringify({
             data: { sessionId: 'sess-1', state: 'authorized', expiresAt: '2026-12-02T12:00:00Z' },
           }),
-          { status: 200 },
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
       )
 
@@ -87,7 +87,7 @@ describe('Official115AuthDialog polling state machine (S1-13)', () => {
               expiresAt: '2026-12-02T12:00:00Z',
             },
           }),
-          { status: 200 },
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
       )
       .mockResolvedValueOnce(
@@ -95,7 +95,7 @@ describe('Official115AuthDialog polling state machine (S1-13)', () => {
           JSON.stringify({
             data: { sessionId: 'sess-2', state: 'expired', expiresAt: '2026-12-02T12:00:00Z' },
           }),
-          { status: 200 },
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
       )
 

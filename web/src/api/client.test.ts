@@ -1,85 +1,104 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { APIError, checkedPage, formatApiError, parseRetryAfter, post, request, responseStatus, SESSION_EXPIRED_EVENT } from './client'
-import { testExternalToken } from './external-test'
+import {
+  APIError,
+  createApiMiddleware,
+  parseRetryAfter,
+  responseStatus,
+  SESSION_EXPIRED_EVENT,
+  unwrap,
+} from './client'
 
-describe('API client contract', () => {
+describe('Typed API client middleware & unwrap (A1)', () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('sends same-origin credentials and X-Requested-With on mutations', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ data: { ok: true } }), {
-        status: 201,
-        headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'req-1' },
-      }),
-    )
+  it('injects X-Requested-With on mutations and omits it on GET', async () => {
+    const mw = createApiMiddleware()
+    const getReq = new Request('http://localhost/api/v1/system/runtime', { method: 'GET' })
+    const postReq = new Request('http://localhost/api/v1/integrations', { method: 'POST' })
 
-    const result = await post<{ ok: boolean }>('/auth/login', { username: 'admin' })
-    expect(result).toEqual({ ok: true })
-    expect(responseStatus(result)).toBe(201)
+    const outGet = (await mw.onRequest?.({
+      request: getReq,
+      schemaPath: '/api/v1/system/runtime',
+      params: {},
+      id: '1',
+      options: {} as never,
+    })) as Request
+    const outPost = (await mw.onRequest?.({
+      request: postReq,
+      schemaPath: '/api/v1/integrations',
+      params: {},
+      id: '2',
+      options: {} as never,
+    })) as Request
 
-    const [url, init] = fetchSpy.mock.calls[0]!
-    expect(url).toBe('/api/v1/auth/login')
-    expect(init?.credentials).toBe('same-origin')
-    const headers = new Headers(init?.headers)
-    expect(headers.get('X-Requested-With')).toBe('media-tool')
-    expect(headers.get('Content-Type')).toBe('application/json')
+    expect(outGet.headers.get('X-Requested-With')).toBeNull()
+    expect(outPost.headers.get('X-Requested-With')).toBe('media-tool')
   })
 
-  it('parses error envelope reason, code, requestId, and Retry-After', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          error: { code: 'rate_limited', message: '请求过于频繁', reason: '请 30 秒后重试' },
-        }),
-        {
-          status: 429,
-          headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'req-429', 'Retry-After': '30' },
-        },
-      ),
-    )
+  it('dispatches SESSION_EXPIRED_EVENT on 401 for non-auth routes only', async () => {
+    const mw = createApiMiddleware()
+    const listener = vi.fn()
+    window.addEventListener(SESSION_EXPIRED_EVENT, listener)
 
-    await expect(request('/system/status')).rejects.toMatchObject({
-      status: 429,
-      code: 'rate_limited',
-      message: '请求过于频繁',
-      reason: '请 30 秒后重试',
-      requestId: 'req-429',
-      retryAfterSeconds: 30,
+    await mw.onResponse?.({
+      request: new Request('http://localhost/api/v1/auth/session'),
+      response: new Response('{}', { status: 401 }),
+      schemaPath: '/api/v1/auth/session',
+      params: {},
+      id: '1',
+      options: {} as never,
     })
+    expect(listener).not.toHaveBeenCalled()
 
-    const formatted = formatApiError(new APIError(429, 'rate_limited', '请求过于频繁', 'req-429', undefined, 30, '请 30 秒后重试'))
-    expect(formatted.code).toBe('rate_limited')
-    expect(formatted.retryAfterSeconds).toBe(30)
+    await mw.onResponse?.({
+      request: new Request('http://localhost/api/v1/dashboard/summary'),
+      response: new Response('{}', { status: 401 }),
+      schemaPath: '/api/v1/dashboard/summary',
+      params: {},
+      id: '2',
+      options: {} as never,
+    })
+    expect(listener).toHaveBeenCalledTimes(1)
+    window.removeEventListener(SESSION_EXPIRED_EVENT, listener)
   })
 
-  it('dispatches session-expired event on 401 outside /auth/', async () => {
-    const onExpired = vi.fn()
-    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired)
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ error: { code: 'unauthorized', message: '未登录' } }), { status: 401 }),
-    )
+  it('unwraps success payload with responseStatus and converts error envelope with reason/Retry-After/X-Request-ID', () => {
+    const okRes = new Response('{}', { status: 202 })
+    const data = unwrap({ data: { data: { id: 'run-1' } }, response: okRes })
+    expect(data).toEqual({ id: 'run-1' })
+    expect(responseStatus(data)).toBe(202)
 
-    await expect(request('/system/status')).rejects.toBeInstanceOf(APIError)
-    expect(onExpired).toHaveBeenCalledTimes(1)
-    window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired)
+    const errRes = new Response('{}', {
+      status: 429,
+      headers: { 'X-Request-ID': 'req-42', 'Retry-After': '15' },
+    })
+    try {
+      unwrap({
+        error: {
+          error: {
+            code: 'rate_limited',
+            message: '请求过于频繁',
+            reason: 'timeout',
+          },
+        },
+        response: errRes,
+      })
+      expect.unreachable('should have thrown APIError')
+    } catch (e) {
+      expect(e).toBeInstanceOf(APIError)
+      const apiErr = e as APIError
+      expect(apiErr.status).toBe(429)
+      expect(apiErr.code).toBe('rate_limited')
+      expect(apiErr.reason).toBe('timeout')
+      expect(apiErr.requestId).toBe('req-42')
+      expect(apiErr.retryAfterSeconds).toBe(15)
+    }
   })
 
-  it('tests external tokens strictly with credentials: omit', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"data":{}}', { status: 200 }))
-    const res = await testExternalToken('tok_abc', '/system/status')
-    expect(res.ok).toBe(true)
-    const [url, init] = fetchSpy.mock.calls[0]!
-    expect(url).toBe('/api/v1/system/status')
-    expect(init?.credentials).toBe('omit')
-    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok_abc')
-  })
-
-  it('validates checkedPage and parseRetryAfter', () => {
-    expect(checkedPage({ items: [1], total: 1 })).toEqual({ items: [1], total: 1 })
-    expect(() => checkedPage({ items: [], total: -1 })).toThrow()
-    expect(parseRetryAfter('45')).toBe(45)
+  it('parses numeric Retry-After headers', () => {
+    expect(parseRetryAfter('30')).toBe(30)
     expect(parseRetryAfter(null)).toBeUndefined()
   })
 })

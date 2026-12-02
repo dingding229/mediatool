@@ -12042,13 +12042,24 @@ export interface components {
                             [key: string]: number;
                         } | null;
                         server: {
+                            /** Format: int64 */
+                            diskAvailable?: number;
+                            diskScope?: string;
+                            /** Format: int64 */
+                            diskTotal?: number;
+                            loadAverage?: number[];
+                            /** Format: int64 */
+                            memoryAvailable?: number;
+                            /** Format: int64 */
+                            memoryTotal?: number;
+                            /** Format: int64 */
+                            memoryUsed?: number;
                             procAvailable: boolean;
                             /** Format: date-time */
                             sampledAt: string;
                             scope: string;
                             timezone: string;
-                        } & {
-                            [key: string]: unknown;
+                            uptimeSeconds?: number;
                         };
                         unavailableCounts: string[];
                     } & {
@@ -33101,11 +33112,15 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": {
-                    [key: string]: unknown;
-                } | unknown[] | string | number | boolean | null;
+                    host?: string;
+                    /** Format: int64 */
+                    port?: number;
+                    /** @enum {string} */
+                    protocol?: "" | "http" | "socks5";
+                };
             };
         };
         responses: {

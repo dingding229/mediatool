@@ -1,29 +1,38 @@
-import { APIError, post, request } from './client'
+import { APIError, CSRF_HEADER, openapiClient, unwrap, type components, type paths } from './client'
 
-export interface Administrator {
-  id: string
-  username: string
-  mustChangePassword?: boolean
-}
+export type Administrator = components['schemas']['modules_accounts_Account']
 
-export interface AuthSessionResponse {
-  authenticated: boolean
-  account: Administrator
-}
+export type AuthSessionResponse =
+  paths['/api/v1/auth/session']['get']['responses'][200]['content']['application/json']['data']
+
+export type AuthSetupPayload =
+  paths['/api/v1/auth/setup']['get']['responses'][200]['content']['application/json']['data']
 
 export interface AuthSetupResponse {
-  initialized: boolean
   registrationOpen: boolean
-  requiresInitializationToken?: boolean
+  passwordMinLength: number
+  passwordMaxLength: number
+  initialized: boolean
+}
+
+export function mapAuthSetup(payload: AuthSetupPayload): AuthSetupResponse {
+  return {
+    registrationOpen: payload.registrationOpen,
+    passwordMinLength: payload.passwordMinLength,
+    passwordMaxLength: payload.passwordMaxLength,
+    initialized: !payload.registrationOpen,
+  }
 }
 
 export async function getAuthSetup(): Promise<AuthSetupResponse> {
-  return request<AuthSetupResponse>('/auth/setup')
+  const res = await openapiClient.GET('/api/v1/auth/setup')
+  return mapAuthSetup(unwrap(res))
 }
 
 export async function getAuthSession(): Promise<AuthSessionResponse | null> {
   try {
-    return await request<AuthSessionResponse>('/auth/session')
+    const res = await openapiClient.GET('/api/v1/auth/session')
+    return unwrap(res)
   } catch (error) {
     if (error instanceof APIError && error.status === 401) {
       return null
@@ -32,8 +41,15 @@ export async function getAuthSession(): Promise<AuthSessionResponse | null> {
   }
 }
 
-export async function loginAdministrator(username: string, password: string): Promise<AuthSessionResponse> {
-  return post<AuthSessionResponse>('/auth/login', { username, password })
+export async function loginAdministrator(
+  username: string,
+  password: string,
+): Promise<AuthSessionResponse> {
+  const res = await openapiClient.POST('/api/v1/auth/login', {
+    params: { header: CSRF_HEADER },
+    body: { username, password },
+  })
+  return unwrap(res)
 }
 
 export async function registerAdministrator(
@@ -42,16 +58,23 @@ export async function registerAdministrator(
   confirmPassword: string,
   initializationToken?: string,
 ): Promise<AuthSessionResponse> {
-  return post<AuthSessionResponse>('/auth/register', {
-    username,
-    password,
-    confirmPassword,
-    initializationToken: initializationToken?.trim() || undefined,
+  const res = await openapiClient.POST('/api/v1/auth/register', {
+    params: { header: CSRF_HEADER },
+    body: {
+      username,
+      password,
+      confirmPassword,
+      initializationToken: initializationToken?.trim() ?? '',
+    },
   })
+  return unwrap(res)
 }
 
 export async function logoutAdministrator(): Promise<void> {
-  await post('/auth/logout', {})
+  const res = await openapiClient.POST('/api/v1/auth/logout', {
+    params: { header: CSRF_HEADER },
+  })
+  unwrap(res)
 }
 
 export async function changeAdministratorPassword(
@@ -59,5 +82,9 @@ export async function changeAdministratorPassword(
   newPassword: string,
   confirmPassword: string,
 ): Promise<void> {
-  await post('/auth/password', { currentPassword, newPassword, confirmPassword })
+  const res = await openapiClient.POST('/api/v1/auth/password', {
+    params: { header: CSRF_HEADER },
+    body: { currentPassword, newPassword, confirmPassword },
+  })
+  unwrap(res)
 }

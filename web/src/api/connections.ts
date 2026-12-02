@@ -1,71 +1,36 @@
-import { del, post, put, request } from './client'
+import { CSRF_HEADER, openapiClient, unwrap, type components, type paths } from './client'
 
 export type ConnectionKind = 'open115' | 'clouddrive2' | 'qbittorrent' | 'tmdb' | 'telegram'
 
-export interface ConnectionRecord {
-  id: string
-  kind: string
-  name: string
-  enabled: boolean
-  settings: Record<string, unknown>
-  secretFields: string[]
-  revision: number
-  lastCheckState: string
-  lastCheckMessage: string
-  lastCheckedAt?: string
-  readiness?: {
-    state: string
-    nextAction: string
-    reason: string
-  }
-}
-
-export interface ConnectionCheckResult {
-  passed: boolean
-  state: string
-  message: string
+export type ConnectionRecord = components['schemas']['modules_integrations_Record']
+export type ConnectionCheckResult = components['schemas']['modules_integrations_CheckResult'] & {
   reason?: string
-  reused?: boolean
 }
+export type Open115AuthSession = components['schemas']['modules_integrations_OfficialAuthorization']
+export type ProxySettings = components['schemas']['modules_networkproxy_Record']
+export type CloudAccountInfoPayload =
+  paths['/api/v1/cloud/accounts/info']['get']['responses'][200]['content']['application/json']['data']
+export type ProxyTestPayload =
+  paths['/api/v1/settings/network-proxy/test']['post']['responses'][200]['content']['application/json']['data']
 
 export interface ConnectionUpsertInput {
   kind: string
   name: string
   enabled: boolean
-  settings: Record<string, unknown>
+  settings: Record<string, string | number | boolean | null>
   secrets?: Record<string, string>
   revision?: number
 }
 
 export interface CloudAccountInfo {
-  provider?: string
-  accountName?: string
-  usedBytes?: number
-  totalBytes?: number
-  vipExpireAt?: string
-  authorized?: boolean
-  state?: string
-  message?: string
-}
-
-export interface Open115AuthSession {
-  sessionId: string
-  state: 'waiting' | 'scanned' | 'exchanging' | 'authorized' | 'expired' | 'cancelled' | 'failed' | string
-  qrCodeImage?: string
-  expiresAt: string
-}
-
-export interface ProxySettings {
-  protocol: 'http' | 'socks5' | ''
-  host: string
-  port: number
-  username: string
-  tmdb: boolean
-  sites: boolean
-  revision: number
-  configured: boolean
-  hasPassword: boolean
-  needsInput: boolean
+  connectionId: string
+  accountName: string
+  userId: string
+  usedBytes: number
+  totalBytes: number
+  freeBytes: number
+  vipExpireAt?: string | null
+  note: string
 }
 
 export interface ProxyUpdateInput {
@@ -97,6 +62,19 @@ export interface ProxyTestResult {
 export interface ConnectReasonCopy {
   title: string
   suggestion: string
+}
+
+export interface ConnectErrorDisplay {
+  title: string
+  suggestion: string
+  /** Optional Chinese business hint safe to show in primary area (never raw English technical trace). */
+  primaryDetail?: string
+  /** Raw backend message shown only inside collapsible「诊断信息」. */
+  diagnosticMessage?: string
+  reason?: string
+  code?: string
+  state?: string
+  requestId?: string
 }
 
 const REASON_COPY: Record<string, ConnectReasonCopy> = {
@@ -134,6 +112,22 @@ const REASON_COPY: Record<string, ConnectReasonCopy> = {
   },
 }
 
+const RAW_TECHNICAL_PATTERN =
+  /\b(dial tcp|dial udp|connect:|connection refused|i\/o timeout|context deadline exceeded|no such host|x509:|tls:|unexpected eof|broken pipe|reset by peer|proxyconnect|lookup |errno|rpc error|grpc|http \d{3}|status \d{3}|get "|post "|put "|delete ")\b/i
+
+/**
+ * Returns true when a message looks like a raw technical / English transport error
+ * that must be tucked into collapsible「诊断信息」rather than shown as primary copy (A2).
+ */
+export function isRawTechnicalMessage(message?: string): boolean {
+  const trimmed = (message ?? '').trim()
+  if (!trimmed) return true
+  if (RAW_TECHNICAL_PATTERN.test(trimmed)) return true
+  // Pure non-CJK messages (e.g. raw English error strings) belong in diagnostics.
+  if (!/[\u4e00-\u9fff]/.test(trimmed)) return true
+  return false
+}
+
 /**
  * Maps structured backend connect error reasons (S1-02) to user-facing Chinese copy.
  * Internal reason codes are never shown as raw English labels in primary UI text.
@@ -143,38 +137,161 @@ export function describeConnectReason(reason?: string): ConnectReasonCopy {
   return REASON_COPY[key] ?? REASON_COPY.unreachable!
 }
 
-export const listConnections = () => request<ConnectionRecord[]>('/integrations')
+/**
+ * Splits a connection error into primary Chinese guidance (title + suggestion + optional Chinese
+ * business hint) vs collapsible diagnostic fields (raw technical message, reason, state, code, requestId).
+ */
+export function splitConnectErrorDisplay(input: {
+  reason?: string
+  message?: string
+  code?: string
+  state?: string
+  requestId?: string
+}): ConnectErrorDisplay {
+  const copy = describeConnectReason(input.reason)
+  const raw = (input.message ?? '').trim()
+  const showInPrimary = Boolean(raw) && !isRawTechnicalMessage(raw) && raw !== copy.title
+  return {
+    title: copy.title,
+    suggestion: copy.suggestion,
+    primaryDetail: showInPrimary ? raw : undefined,
+    diagnosticMessage: raw || undefined,
+    reason: input.reason || undefined,
+    code: input.code || undefined,
+    state: input.state || undefined,
+    requestId: input.requestId || undefined,
+  }
+}
 
-export const createConnection = (input: ConnectionUpsertInput) =>
-  post<ConnectionRecord>('/integrations', {
-    ...input,
-    enabled: input.enabled ?? true,
+export function mapCloudAccountInfo(payload: CloudAccountInfoPayload): CloudAccountInfo {
+  const info = payload.info
+  const space = info.space
+  const firstMembership = info.memberships && info.memberships.length > 0 ? info.memberships[0] : undefined
+  return {
+    connectionId: payload.connectionId,
+    accountName: info.userName,
+    userId: info.userId,
+    usedBytes: space?.used ?? 0,
+    totalBytes: space?.total ?? 0,
+    freeBytes: space?.free ?? 0,
+    vipExpireAt: firstMembership?.expiresAt ?? null,
+    note: payload.note,
+  }
+}
+
+export function mapProxyTestResult(payload: ProxyTestPayload): ProxyTestResult {
+  return {
+    passed: payload.passed,
+    latencyMs: payload.latencyMs,
+    message: payload.message,
+    reason: 'reason' in payload && typeof payload.reason === 'string' ? payload.reason : undefined,
+  }
+}
+
+export async function listConnections(): Promise<ConnectionRecord[]> {
+  const res = await openapiClient.GET('/api/v1/integrations')
+  return unwrap(res) ?? []
+}
+
+export async function createConnection(input: ConnectionUpsertInput): Promise<ConnectionRecord> {
+  const res = await openapiClient.POST('/api/v1/integrations', {
+    params: { header: CSRF_HEADER },
+    body: {
+      kind: input.kind,
+      name: input.name,
+      enabled: input.enabled ?? true,
+      settings: input.settings,
+      secrets: input.secrets,
+      revision: input.revision,
+    },
   })
+  return unwrap(res)
+}
 
-export const updateConnection = (id: string, input: ConnectionUpsertInput) =>
-  put<ConnectionRecord>(`/integrations/${encodeURIComponent(id)}`, input)
+export async function updateConnection(
+  id: string,
+  input: ConnectionUpsertInput,
+): Promise<ConnectionRecord> {
+  const res = await openapiClient.PUT('/api/v1/integrations/{id}', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: {
+      kind: input.kind,
+      name: input.name,
+      enabled: input.enabled,
+      settings: input.settings,
+      secrets: input.secrets,
+      revision: input.revision,
+    },
+  })
+  return unwrap(res)
+}
 
-export const deleteConnection = (id: string) =>
-  del<{ deleted?: boolean }>(`/integrations/${encodeURIComponent(id)}`)
+export async function deleteConnection(id: string): Promise<{ deleted: boolean }> {
+  const res = await openapiClient.DELETE('/api/v1/integrations/{id}', {
+    params: { path: { id }, header: CSRF_HEADER },
+  })
+  return unwrap(res)
+}
 
-export const testConnection = (id: string) =>
-  post<ConnectionCheckResult>(`/integrations/${encodeURIComponent(id)}/test`, {})
+export async function testConnection(id: string): Promise<ConnectionCheckResult> {
+  const res = await openapiClient.POST('/api/v1/integrations/{id}/test', {
+    params: { path: { id }, header: CSRF_HEADER },
+  })
+  return unwrap(res)
+}
 
-export const getCloudAccountInfo = () => request<CloudAccountInfo>('/cloud/accounts/info')
+export async function getCloudAccountInfo(): Promise<CloudAccountInfo> {
+  const res = await openapiClient.GET('/api/v1/cloud/accounts/info')
+  return mapCloudAccountInfo(unwrap(res))
+}
 
-export const start115Auth = (integrationId: string) =>
-  post<Open115AuthSession>(`/integrations/${encodeURIComponent(integrationId)}/115/auth/start`, {})
+export async function start115Auth(integrationId: string): Promise<Open115AuthSession> {
+  const res = await openapiClient.POST('/api/v1/integrations/{id}/115/auth/start', {
+    params: { path: { id: integrationId }, header: CSRF_HEADER },
+    body: {},
+  })
+  return unwrap(res)
+}
 
-export const poll115Auth = (integrationId: string, sessionId: string) =>
-  post<Open115AuthSession>(`/integrations/${encodeURIComponent(integrationId)}/115/auth/poll`, { sessionId })
+export async function poll115Auth(
+  integrationId: string,
+  sessionId: string,
+): Promise<Open115AuthSession> {
+  const res = await openapiClient.POST('/api/v1/integrations/{id}/115/auth/poll', {
+    params: { path: { id: integrationId }, header: CSRF_HEADER },
+    body: { sessionId },
+  })
+  return unwrap(res)
+}
 
-export const cancel115Auth = (integrationId: string, sessionId: string) =>
-  post<{ cancelled?: boolean }>(`/integrations/${encodeURIComponent(integrationId)}/115/auth/cancel`, { sessionId })
+export async function cancel115Auth(
+  integrationId: string,
+  sessionId: string,
+): Promise<Open115AuthSession> {
+  const res = await openapiClient.POST('/api/v1/integrations/{id}/115/auth/cancel', {
+    params: { path: { id: integrationId }, header: CSRF_HEADER },
+    body: { sessionId },
+  })
+  return unwrap(res)
+}
 
-export const getNetworkProxy = () => request<ProxySettings>('/settings/network-proxy')
+export async function getNetworkProxy(): Promise<ProxySettings> {
+  const res = await openapiClient.GET('/api/v1/settings/network-proxy')
+  return unwrap(res)
+}
 
-export const saveNetworkProxy = (input: ProxyUpdateInput) =>
-  put<ProxySettings>('/settings/network-proxy', input)
+export async function saveNetworkProxy(input: ProxyUpdateInput): Promise<ProxySettings> {
+  const res = await openapiClient.PUT('/api/v1/settings/network-proxy', {
+    params: { header: CSRF_HEADER },
+    body: input,
+  })
+  return unwrap(res)
+}
 
-export const testNetworkProxy = (input: ProxyTestInput = {}) =>
-  post<ProxyTestResult>('/settings/network-proxy/test', input)
+export async function testNetworkProxy(input: ProxyTestInput = {}): Promise<ProxyTestResult> {
+  const res = await openapiClient.POST('/api/v1/settings/network-proxy/test', {
+    params: { header: CSRF_HEADER },
+    body: input,
+  })
+  return mapProxyTestResult(unwrap(res))
+}

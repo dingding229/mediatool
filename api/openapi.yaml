@@ -3913,8 +3913,37 @@
                       ]
                     },
                     "server": {
-                      "additionalProperties": true,
+                      "additionalProperties": false,
                       "properties": {
+                        "diskAvailable": {
+                          "format": "int64",
+                          "type": "integer"
+                        },
+                        "diskScope": {
+                          "type": "string"
+                        },
+                        "diskTotal": {
+                          "format": "int64",
+                          "type": "integer"
+                        },
+                        "loadAverage": {
+                          "items": {
+                            "type": "number"
+                          },
+                          "type": "array"
+                        },
+                        "memoryAvailable": {
+                          "format": "int64",
+                          "type": "integer"
+                        },
+                        "memoryTotal": {
+                          "format": "int64",
+                          "type": "integer"
+                        },
+                        "memoryUsed": {
+                          "format": "int64",
+                          "type": "integer"
+                        },
                         "procAvailable": {
                           "type": "boolean"
                         },
@@ -3927,6 +3956,9 @@
                         },
                         "timezone": {
                           "type": "string"
+                        },
+                        "uptimeSeconds": {
+                          "type": "number"
                         }
                       },
                       "required": [
@@ -80893,33 +80925,29 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "字段级与条件必填校验由业务规则决定；确认字段只在明确批准时传true，不能自动补全。",
-                "oneOf": [
-                  {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  {
-                    "items": {},
-                    "type": "array"
-                  },
-                  {
+                "additionalProperties": false,
+                "properties": {
+                  "host": {
                     "type": "string"
                   },
-                  {
-                    "type": "number"
+                  "port": {
+                    "format": "int64",
+                    "type": "integer"
                   },
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
+                  "protocol": {
+                    "enum": [
+                      "",
+                      "http",
+                      "socks5"
+                    ],
+                    "type": "string"
                   }
-                ]
+                },
+                "type": "object"
               }
             }
           },
-          "required": true
+          "required": false
         },
         "responses": {
           "200": {

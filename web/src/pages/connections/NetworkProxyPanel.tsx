@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, Globe, Wifi } from 'lucide-react'
 import {
-  describeConnectReason,
   getNetworkProxy,
   saveNetworkProxy,
+  splitConnectErrorDisplay,
   testNetworkProxy,
   type ProxyTestResult,
 } from '@/api/connections'
@@ -105,7 +105,13 @@ export function NetworkProxyPanel() {
     return <ErrorState title="网络代理配置加载失败" error={proxyQuery.error} onRetry={() => void proxyQuery.refetch()} />
   }
 
-  const testReasonCopy = testResult && !testResult.passed ? describeConnectReason(testResult.reason) : null
+  const testErrorDisplay =
+    testResult && !testResult.passed
+      ? splitConnectErrorDisplay({
+          reason: testResult.reason,
+          message: testResult.message,
+        })
+      : null
 
   return (
     <section aria-label="网络代理">
@@ -272,12 +278,12 @@ export function NetworkProxyPanel() {
                   </span>
                   <span className="font-mono tabular-nums">{testResult.latencyMs} ms</span>
                 </div>
-              ) : (
+              ) : testErrorDisplay ? (
                 <>
-                  <div className="font-semibold">{testReasonCopy?.title}</div>
-                  <div>{testResult.message}</div>
-                  {testReasonCopy?.suggestion && <div className="text-muted-foreground">{testReasonCopy.suggestion}</div>}
-                  {testResult.reason && (
+                  <div className="font-semibold">{testErrorDisplay.title}</div>
+                  {testErrorDisplay.primaryDetail && <div>{testErrorDisplay.primaryDetail}</div>}
+                  <div className="text-muted-foreground">{testErrorDisplay.suggestion}</div>
+                  {(testErrorDisplay.reason || testErrorDisplay.diagnosticMessage) && (
                     <div>
                       <button
                         type="button"
@@ -287,15 +293,18 @@ export function NetworkProxyPanel() {
                         {showTestDiag ? '收起诊断信息' : '诊断信息'}
                       </button>
                       {showTestDiag && (
-                        <div className="mt-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
-                          <div>原因分类：{testResult.reason}</div>
+                        <div className="mt-1.5 space-y-0.5 rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground break-all">
+                          {testErrorDisplay.reason && <div>原因分类：{testErrorDisplay.reason}</div>}
                           <div>探测耗时：{testResult.latencyMs} ms</div>
+                          {testErrorDisplay.diagnosticMessage && (
+                            <div>原始信息：{testErrorDisplay.diagnosticMessage}</div>
+                          )}
                         </div>
                       )}
                     </div>
                   )}
                 </>
-              )}
+              ) : null}
             </div>
           )}
 

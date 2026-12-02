@@ -24,13 +24,16 @@ describe('LoginPage auth flows', () => {
   it('shows passwordChanged banner and submits login credentials', async () => {
     mockSearch = { passwordChanged: '1', redirect: '/sites?tab=templates' }
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = String(input)
+      const url = input instanceof Request ? input.url : String(input)
       if (url.includes('/auth/setup')) {
-        return new Response(JSON.stringify({ data: { initialized: true, registrationOpen: false } }), { status: 200 })
+        return new Response(
+          JSON.stringify({ data: { registrationOpen: false, passwordMinLength: 8, passwordMaxLength: 128 } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
       }
       return new Response(
         JSON.stringify({ data: { authenticated: true, account: { id: '1', username: 'admin', mustChangePassword: false } } }),
-        { status: 200 },
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
       )
     })
 

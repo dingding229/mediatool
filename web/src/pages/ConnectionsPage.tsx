@@ -17,15 +17,16 @@ import {
 import {
   createConnection,
   deleteConnection,
-  describeConnectReason,
   getCloudAccountInfo,
   listConnections,
+  splitConnectErrorDisplay,
   testConnection,
   updateConnection,
   type ConnectionCheckResult,
   type ConnectionKind,
   type ConnectionRecord,
 } from '@/api/connections'
+import { APIError } from '@/api/client'
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
@@ -154,7 +155,9 @@ export function ConnectionsPage() {
   const [qrIntegrationId, setQrIntegrationId] = useState<string | null>(null)
 
   // Per-card check results (keyed by connection id)
-  const [checkResults, setCheckResults] = useState<Record<string, ConnectionCheckResult>>({})
+  const [checkResults, setCheckResults] = useState<
+    Record<string, ConnectionCheckResult & { code?: string; requestId?: string }>
+  >({})
   const [openDiagIds, setOpenDiagIds] = useState<Record<string, boolean>>({})
 
   const openCreateDialog = (kind: ConnectionKind) => {
@@ -238,10 +241,12 @@ export function ConnectionsPage() {
     },
     onError: (err, id) => {
       const msg = err instanceof Error ? err.message : '连接测试失败'
-      const reason = (err as { reason?: string })?.reason || 'unreachable'
+      const reason = err instanceof APIError ? err.reason : 'unreachable'
+      const code = err instanceof APIError ? err.code : undefined
+      const requestId = err instanceof APIError ? err.requestId || undefined : undefined
       setCheckResults((prev) => ({
         ...prev,
-        [id]: { passed: false, state: 'failed', message: msg, reason },
+        [id]: { passed: false, state: 'unavailable', message: msg, reason, code, requestId },
       }))
     },
   })
@@ -254,7 +259,15 @@ export function ConnectionsPage() {
     const result = checkResults[conn.id]
     const testingThis = testMutation.isPending && testMutation.variables === conn.id
     const failedResult = result && !result.passed ? result : null
-    const reasonCopy = failedResult ? describeConnectReason(failedResult.reason) : null
+    const errorDisplay = failedResult
+      ? splitConnectErrorDisplay({
+          reason: failedResult.reason,
+          message: failedResult.message,
+          code: failedResult.code,
+          state: failedResult.state,
+          requestId: failedResult.requestId,
+        })
+      : null
     const diagOpen = Boolean(openDiagIds[conn.id])
 
     return (
@@ -295,15 +308,15 @@ export function ConnectionsPage() {
             </div>
           ) : null}
 
-          {failedResult && (
+          {failedResult && errorDisplay && (
             <div
               role="alert"
               className="space-y-1.5 rounded-xl border border-rose-500/30 bg-rose-500/[0.06] p-3 text-xs text-rose-700 dark:text-rose-300"
             >
-              <div className="font-semibold">{reasonCopy?.title}</div>
-              <div>{failedResult.message}</div>
-              {reasonCopy?.suggestion && <div className="text-muted-foreground">{reasonCopy.suggestion}</div>}
-              {failedResult.reason && (
+              <div className="font-semibold">{errorDisplay.title}</div>
+              {errorDisplay.primaryDetail && <div>{errorDisplay.primaryDetail}</div>}
+              <div className="text-muted-foreground">{errorDisplay.suggestion}</div>
+              {(errorDisplay.reason || errorDisplay.diagnosticMessage || errorDisplay.code || errorDisplay.requestId) && (
                 <div>
                   <button
                     type="button"
@@ -313,9 +326,12 @@ export function ConnectionsPage() {
                     {diagOpen ? '收起诊断信息' : '诊断信息'}
                   </button>
                   {diagOpen && (
-                    <div className="mt-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
-                      <div>原因分类：{failedResult.reason}</div>
-                      <div>状态：{failedResult.state}</div>
+                    <div className="mt-1.5 space-y-0.5 rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground break-all">
+                      {errorDisplay.reason && <div>原因分类：{errorDisplay.reason}</div>}
+                      {errorDisplay.state && <div>状态：{errorDisplay.state}</div>}
+                      {errorDisplay.code && <div>错误代码：{errorDisplay.code}</div>}
+                      {errorDisplay.requestId && <div>请求编号：{errorDisplay.requestId}</div>}
+                      {errorDisplay.diagnosticMessage && <div>原始信息：{errorDisplay.diagnosticMessage}</div>}
                     </div>
                   )}
                 </div>

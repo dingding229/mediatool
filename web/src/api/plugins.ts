@@ -1,67 +1,18 @@
-import { post, request } from './client'
+import { CSRF_HEADER, openapiClient, unwrap, type components, type paths } from './client'
 import inventory from '../../../internal/modules/plugins/v2/library.json'
 
 export const pluginPin = inventory.pin
 
-export interface Permission {
-  scope: string
-  resources?: Record<string, string[]>
-}
+export type PluginMetadata = components['schemas']['modules_plugins_v2_Metadata']
+export type Permission = NonNullable<PluginMetadata['permissions']>[number]
+export type PluginDefinition = components['schemas']['modules_plugins_v2_Definition']
+export type PluginInstance = components['schemas']['modules_plugins_v2_Instance']
+export type Inspection = components['schemas']['platform_httpapi_pluginConfiguration']
+export type ReviewPlan = components['schemas']['modules_plugins_v2_ReviewPlan']
+export type PluginUISurface = components['schemas']['modules_plugins_v2_UISurface']
 
-export interface PluginMetadata {
-  id: string
-  name: string
-  version: string
-  description: string
-  author?: string
-  icon?: string
-  level?: number
-  history?: Record<string, string>
-  permissions: Permission[]
-  extensions?: {
-    titles?: Record<string, string>
-    services?: string[]
-    commands?: string[]
-    actions?: string[]
-  }
-}
-
-export interface PluginDefinition {
-  manifest: PluginMetadata
-  fingerprint: string
-  installedCount?: number
-}
-
-export interface PluginInstance {
-  id: string
-  pluginId: string
-  displayName?: string
-  desiredState: 'enabled' | 'disabled' | 'absent'
-  state: string
-  revision: number
-  reason: string
-  metadata?: PluginMetadata
-  availability?: string
-}
-
-export interface PluginOperation {
-  operationKey: string
-  kind: 'install' | 'enable' | 'disable' | 'clone' | 'configure' | 'review' | 'remove'
-  instanceId?: string
-  pluginId?: string
-  displayName?: string
-  fingerprint: string
-  expectedRevision: number
-  confirm: boolean
-  scopes: string[]
-  config?: unknown
-}
-
-export interface Inspection {
-  instance: PluginInstance
-  config: { value: unknown; revision: number }
-  fingerprint: string
-}
+export type PluginOperation =
+  paths['/api/v1/plugins/operations']['post']['requestBody']['content']['application/json']
 
 export const dangerousScope = (scope: string) =>
   inventory.hostMethods.some((m) => m.scope === scope && m.level === 'D') ||
@@ -70,27 +21,61 @@ export const dangerousScope = (scope: string) =>
   ) ||
   /\.(write|delete|execute)$/.test(scope)
 
-export const catalog = (page = 1, pageSize = 200, q = '') =>
-  request<{ items: PluginDefinition[]; total: number }>(
-    `/plugins/catalog?page=${page}&pageSize=${pageSize}${q ? `&q=${encodeURIComponent(q)}` : ''}`,
-  )
-
-export interface ReviewPlan {
-  instance: PluginInstance
-  current: PluginMetadata
-  availability: string
-  fingerprint: string
-  approvedVersion: string
-  baselineKnown: boolean
-  approvedScopes: string[]
-  added: string[]
-  removed: string[]
-  changed: string[]
-  needsReview: boolean
+export async function catalog(
+  page = 1,
+  pageSize = 200,
+  q = '',
+): Promise<{ items: PluginDefinition[]; total: number }> {
+  const res = await openapiClient.GET('/api/v1/plugins/catalog', {
+    params: {
+      query: {
+        page,
+        pageSize,
+        q: q || undefined,
+      },
+    },
+  })
+  const data = unwrap(res)
+  return {
+    items: data.items ?? [],
+    total: data.total,
+  }
 }
 
-export const reviewPlan = (id: string) => request<ReviewPlan>(`/plugins/${encodeURIComponent(id)}/review`)
-export const instances = (page = 1, pageSize = 50) => request<PluginInstance[]>(`/plugins?page=${page}&pageSize=${pageSize}`)
-export const inspect = (id: string) => request<Inspection>(`/plugins/${encodeURIComponent(id)}`)
-export const operate = (input: PluginOperation) => post<PluginInstance>('/plugins/operations', input)
-export const uiSurfaces = () => request<Array<{ instanceId: string; pluginId: string }>>('/plugins/ui-surfaces')
+export async function reviewPlan(id: string): Promise<ReviewPlan> {
+  const res = await openapiClient.GET('/api/v1/plugins/{id}/review', {
+    params: { path: { id } },
+  })
+  return unwrap(res)
+}
+
+export async function instances(page = 1, pageSize = 50): Promise<PluginInstance[]> {
+  const res = await openapiClient.GET('/api/v1/plugins', {
+    params: {
+      query: { page, pageSize },
+    },
+  })
+  const data = unwrap(res)
+  if (Array.isArray(data)) return data
+  return data?.items ?? []
+}
+
+export async function inspect(id: string): Promise<Inspection> {
+  const res = await openapiClient.GET('/api/v1/plugins/{id}', {
+    params: { path: { id } },
+  })
+  return unwrap(res)
+}
+
+export async function operate(input: PluginOperation): Promise<PluginInstance> {
+  const res = await openapiClient.POST('/api/v1/plugins/operations', {
+    params: { header: CSRF_HEADER },
+    body: input,
+  })
+  return unwrap(res)
+}
+
+export async function uiSurfaces(): Promise<PluginUISurface[]> {
+  const res = await openapiClient.GET('/api/v1/plugins/ui-surfaces')
+  return unwrap(res) ?? []
+}

@@ -2,6 +2,7 @@ import type React from 'react'
 import { useState } from 'react'
 import { AlertCircle, ChevronDown, ChevronUp, Inbox, RefreshCw } from 'lucide-react'
 import { formatApiError } from '@/api/client'
+import { isRawTechnicalMessage, splitConnectErrorDisplay } from '@/api/connections'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -100,7 +101,17 @@ export function ErrorState({
 }) {
   const [showDiag, setShowDiag] = useState(false)
   const parsed = formatApiError(error)
-  const hasDiag = Boolean(parsed.code || parsed.reason || parsed.requestId)
+  const rawIsTechnical = isRawTechnicalMessage(parsed.message)
+  const split = rawIsTechnical
+    ? splitConnectErrorDisplay({
+        reason: parsed.reason,
+        message: parsed.message,
+        code: parsed.code,
+        requestId: parsed.requestId,
+      })
+    : null
+  const primaryMessage = split ? `${split.title}。${split.suggestion}` : parsed.message
+  const hasDiag = Boolean(parsed.code || parsed.reason || parsed.requestId || rawIsTechnical)
 
   return (
     <Card className="border-rose-500/30 bg-rose-500/[0.04]">
@@ -112,7 +123,7 @@ export function ErrorState({
             </div>
             <div className="space-y-1">
               <h3 className="text-[15px] font-semibold text-foreground">{title}</h3>
-              <p className="text-[13px] leading-relaxed text-rose-700 dark:text-rose-300">{parsed.message}</p>
+              <p className="text-[13px] leading-relaxed text-rose-700 dark:text-rose-300">{primaryMessage}</p>
               {hasDiag && (
                 <div>
                   <button
@@ -124,10 +135,11 @@ export function ErrorState({
                     {showDiag ? '收起诊断信息' : '诊断信息'}
                   </button>
                   {showDiag && (
-                    <div className="mt-2 space-y-0.5 rounded-lg border border-border bg-card px-3 py-2 font-mono text-xs text-muted-foreground">
+                    <div className="mt-2 space-y-0.5 rounded-lg border border-border bg-card px-3 py-2 font-mono text-xs text-muted-foreground break-all">
                       {parsed.code && <div>错误代码：{parsed.code}</div>}
                       {parsed.reason && <div>详细原因：{parsed.reason}</div>}
                       {parsed.requestId && <div>请求编号：{parsed.requestId}</div>}
+                      {rawIsTechnical && parsed.message && <div>原始信息：{parsed.message}</div>}
                       {parsed.retryAfterSeconds !== undefined && (
                         <div>建议等待：{parsed.retryAfterSeconds} 秒</div>
                       )}

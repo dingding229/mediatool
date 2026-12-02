@@ -13,6 +13,8 @@ function collectSourceFiles(dir: string): string[] {
   })
 }
 
+const UNTYPED_GENERIC_CALL = /\b(?:request|post|put|del|patch)\s*<[^>]+>\s*\(/
+
 describe('API Layer & Build Boundary Guards', () => {
   it('forbids direct browser transports (fetch/EventSource/WebSocket/XMLHttpRequest) outside src/api/', () => {
     const apiDir = resolve(srcRoot, 'api') + '/'
@@ -23,6 +25,39 @@ describe('API Layer & Build Boundary Guards', () => {
       const content = readFileSync(file, 'utf8')
       if (/\bfetch\s*\(|new\s+(?:EventSource|WebSocket)\b|\bXMLHttpRequest\b/.test(content)) {
         violations.push(file.slice(srcRoot.length + 1))
+      }
+    }
+
+    expect(violations).toEqual([])
+  })
+
+  it('forbids untyped generic request/post/put/del/patch calls anywhere in src/ (A1.3)', () => {
+    const generatedDir = resolve(srcRoot, 'api/generated') + '/'
+    const violations: string[] = []
+
+    for (const file of collectSourceFiles(srcRoot)) {
+      if (file.startsWith(generatedDir) || /\.(test|spec)\./.test(file)) continue
+      const content = readFileSync(file, 'utf8')
+      if (UNTYPED_GENERIC_CALL.test(content)) {
+        violations.push(file.slice(srcRoot.length + 1))
+      }
+    }
+
+    expect(violations).toEqual([])
+  })
+
+  it('requires REST API modules under src/api/ to use typed openapiClient backed by generated schema (A1.3)', () => {
+    const apiDir = resolve(srcRoot, 'api')
+    const exempt = new Set(['client.ts', 'query-client.ts', 'sse.ts', 'external-test.ts'])
+    const violations: string[] = []
+
+    for (const name of readdirSync(apiDir)) {
+      const full = resolve(apiDir, name)
+      if (statSync(full).isDirectory()) continue
+      if (!name.endsWith('.ts') || /\.(test|spec)\./.test(name) || exempt.has(name)) continue
+      const content = readFileSync(full, 'utf8')
+      if (!/\bopenapiClient\.(GET|POST|PUT|DELETE|PATCH)\(/.test(content)) {
+        violations.push(`api/${name}`)
       }
     }
 

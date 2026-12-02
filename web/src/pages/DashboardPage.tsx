@@ -15,7 +15,6 @@ import {
   Search,
   Server,
   Sparkles,
-  Star,
 } from 'lucide-react'
 import { listConnections } from '@/api/connections'
 import { queryKeys } from '@/api/query-client'
@@ -148,7 +147,7 @@ export function DashboardPage() {
     conns.some((c) => kinds.includes(c.kind) && c.enabled && c.lastCheckState === 'failed')
 
   const strmReadyItem = (readinessQuery.data ?? []).find((r) =>
-    `${r.key ?? ''} ${r.id ?? ''} ${r.name ?? ''}`.toLowerCase().includes('strm'),
+    r.key.toLowerCase().includes('strm'),
   )
 
   const dependencyCards = [
@@ -219,10 +218,18 @@ export function DashboardPage() {
   const pendingTotal = pending.failedJobs + pending.candidates + pending.alerts
 
   const runtime = runtimeQuery.data
+  const memoryText =
+    runtime?.memoryUsedBytes !== undefined && runtime?.memoryTotalBytes !== undefined
+      ? `${formatBytes(runtime.memoryUsedBytes)} / ${formatBytes(runtime.memoryTotalBytes)}`
+      : formatBytes(runtime?.memoryUsedBytes)
+  const diskText =
+    runtime?.diskAvailableBytes !== undefined && runtime?.diskTotalBytes !== undefined
+      ? `${formatBytes(runtime.diskAvailableBytes)} / ${formatBytes(runtime.diskTotalBytes)}`
+      : formatBytes(runtime?.diskAvailableBytes)
   const serverMetrics = [
     { label: '系统负载', value: runtime?.load1 !== undefined ? runtime.load1.toFixed(2) : '—', icon: Cpu },
-    { label: '已用内存', value: formatBytes(runtime?.memoryUsedBytes), icon: Server },
-    { label: '剩余磁盘', value: formatBytes(runtime?.diskFreeBytes), icon: HardDrive },
+    { label: '已用内存', value: memoryText, icon: Server },
+    { label: '可用磁盘', value: diskText, icon: HardDrive },
     { label: '连续运行', value: formatUptime(runtime?.uptimeSeconds), icon: Sparkles },
   ]
 
@@ -281,14 +288,8 @@ export function DashboardPage() {
                   <Film className="h-3 w-3" />
                   最近入库
                 </span>
-                {heroWork.categoryName && (
-                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-white/85">{heroWork.categoryName}</span>
-                )}
-                {heroWork.rating !== undefined && heroWork.rating > 0 && (
-                  <span className="inline-flex items-center gap-1 font-semibold text-[#fbbf24] tabular-nums">
-                    <Star className="h-3.5 w-3.5 fill-current" />
-                    {heroWork.rating.toFixed(1)}
-                  </span>
+                {heroWork.category && (
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-white/85">{heroWork.category}</span>
                 )}
                 <span className="text-white/65">
                   {[heroWork.year, heroWork.resolution].filter(Boolean).join(' · ') || '已入库媒体'}
@@ -297,7 +298,6 @@ export function DashboardPage() {
 
               <div>
                 <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">{heroWork.title}</h2>
-                {heroWork.originalTitle && <div className="text-xs text-white/60">{heroWork.originalTitle}</div>}
               </div>
 
               {heroWork.overview && (
@@ -556,18 +556,26 @@ export function DashboardPage() {
               媒体文件 {summary?.counts?.mediaFiles ?? 0} 条 · 今日搜索 {summary?.counts?.todaySearches ?? 0} 次
             </CardDescription>
           </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-3">
-            {serverMetrics.map((m) => {
-              const Icon = m.icon
-              return (
-                <div key={m.label} className="rounded-xl bg-secondary/70 p-3">
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Icon className="h-3.5 w-3.5" /> {m.label}
-                  </div>
-                  <div className="mt-1 text-base font-semibold tabular-nums">{m.value}</div>
-                </div>
-              )
-            })}
+          <CardContent>
+            {runtime && !runtime.procAvailable ? (
+              <div className="rounded-xl border border-border bg-secondary/50 px-4 py-5 text-center text-xs text-muted-foreground">
+                当前环境无法读取主机指标
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                {serverMetrics.map((m) => {
+                  const Icon = m.icon
+                  return (
+                    <div key={m.label} className="rounded-xl bg-secondary/70 p-3">
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Icon className="h-3.5 w-3.5" /> {m.label}
+                      </div>
+                      <div className="mt-1 text-base font-semibold tabular-nums">{m.value}</div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -600,9 +608,9 @@ export function DashboardPage() {
                   <div className="flex min-w-0 items-center gap-2.5">
                     <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-medium">{item.query}</div>
+                      <div className="truncate text-sm font-medium">{item.keyword}</div>
                       <div className="text-xs text-muted-foreground">
-                        {item.totalResults !== undefined ? `命中 ${item.totalResults} 条资源` : '查看搜索结果'}
+                        {`命中 ${item.total} 条资源`}
                       </div>
                     </div>
                   </div>
