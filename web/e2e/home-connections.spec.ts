@@ -217,7 +217,7 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     // I17 契约：修改主机后需重填或勾选清除密码方可保存
     await panel.getByLabel('代理主机').fill('new.proxy.fixture')
     await expect(panel.getByRole('button', { name: '保存代理设置' })).toBeDisabled()
-    await panel.getByText('清除已保存的代理密码').click()
+    await panel.getByText('清除已保存的代理密码', { exact: true }).click()
     await expect(panel.getByRole('button', { name: '保存代理设置' })).toBeEnabled()
     await panel.getByRole('button', { name: '保存代理设置' }).click()
     await expect.poll(() => writes.length).toBe(1)
