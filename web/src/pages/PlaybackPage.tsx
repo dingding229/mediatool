@@ -626,6 +626,36 @@ export function PlaybackPage() {
 
           <Card>
             <CardHeader>
+              <CardTitle>播放 IP 地理分布</CardTitle>
+              <CardDescription>
+                独立 IP {ipsQuery.data?.summary?.uniqueIPs ?? 0} 个 · 归属地 {ipsQuery.data?.summary?.regions ?? 0} 处
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {(ipsQuery.data?.items?.length ?? 0) === 0 ? (
+                <EmptyState icon={Globe} title="暂无 IP 地理统计" description="播放记录产生后，将基于离线地理库汇总来源 IP 与地区。" />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(ipsQuery.data?.items ?? []).map((row) => {
+                    const region = row.location || [row.country, row.province, row.city].filter(Boolean).join(' ')
+                    return (
+                      <div key={row.ip} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-medium text-foreground">{row.ip}</span>
+                          {region && <Badge variant="secondary">{region}</Badge>}
+                          {row.isp && <span className="text-muted-foreground">{row.isp}</span>}
+                        </div>
+                        <span className="text-muted-foreground tabular-nums">播放 {row.count} 次</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
               <CardTitle>近期播放记录</CardTitle>
               <CardDescription>共 {eventsQuery.data?.total ?? 0} 条记录</CardDescription>
             </CardHeader>

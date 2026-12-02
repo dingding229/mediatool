@@ -5,6 +5,7 @@ export type CatalogItem = components['schemas']['modules_catalog_Item']
 export type CatalogCategory = components['schemas']['modules_catalog_Category']
 export type ManagedMediaDetail = components['schemas']['modules_catalog_ManagedDetail']
 export type MetadataEditRecord = components['schemas']['modules_metadataedit_Record']
+export type ManagedSubtitlesPage = components['schemas']['modules_subtitles_CatalogPage']
 
 export type MetadataPatchInput =
   paths['/api/v1/media/library/managed/{id}/metadata']['patch']['requestBody']['content']['application/json']
@@ -53,6 +54,13 @@ export async function listLibraryItems(params?: {
 
 export async function getManagedMediaDetail(id: string): Promise<ManagedMediaDetail> {
   const res = await openapiClient.GET('/api/v1/media/library/managed/{id}', {
+    params: { path: { id } },
+  })
+  return unwrap(res)
+}
+
+export async function getManagedSubtitles(id: string): Promise<ManagedSubtitlesPage> {
+  const res = await openapiClient.GET('/api/v1/media/library/managed/{id}/subtitles', {
     params: { path: { id } },
   })
   return unwrap(res)

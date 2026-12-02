@@ -1,28 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { ensureLoggedIn, fulfillApiError, fulfillTyped, type components } from './helpers/typed-route'
 
-const ADMIN_USER = process.env.E2E_ADMIN_USERNAME || 'e2e_admin'
-const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD || 'e2e_password_1234'
-const INIT_TOKEN = process.env.E2E_ADMIN_INITIALIZATION_TOKEN || ''
-
-async function ensureLoggedIn(page: Page) {
-  await page.goto('/login')
-  const setupRes = await page.request.get('/api/v1/auth/setup')
-  const setupBody = await setupRes.json()
-  if (setupBody?.data?.registrationOpen) {
-    await page.getByLabel('初始化令牌').fill(INIT_TOKEN)
-    await page.getByLabel('管理员用户名').fill(ADMIN_USER)
-    await page.getByLabel('设置密码').fill(ADMIN_PASS)
-    await page.getByLabel('确认密码').fill(ADMIN_PASS)
-    await page.getByRole('button', { name: '完成初始化并进入' }).click()
-  } else {
-    await page.getByLabel('用户名').fill(ADMIN_USER)
-    await page.getByLabel('密码').fill(ADMIN_PASS)
-    await page.getByRole('button', { name: '登录工作台' }).click()
-  }
-  await expect(page).toHaveURL(/\/dashboard/)
-}
-
-const SAMPLE_MEDIA = {
+const SAMPLE_MEDIA: components['schemas']['modules_search_Media'] = {
   id: 693134,
   title: '沙丘2',
   originalTitle: 'Dune: Part Two',
@@ -32,7 +11,7 @@ const SAMPLE_MEDIA = {
   posterPath: '',
 }
 
-const ALT_MEDIA = {
+const ALT_MEDIA: components['schemas']['modules_search_Media'] = {
   id: 438631,
   title: '沙丘',
   originalTitle: 'Dune',
@@ -42,7 +21,11 @@ const ALT_MEDIA = {
   posterPath: '',
 }
 
-const SAMPLE_RUN = (id: string, media = SAMPLE_MEDIA, excluded = 3) => ({
+const SAMPLE_RUN = (
+  id: string,
+  media: components['schemas']['modules_search_Media'] = SAMPLE_MEDIA,
+  excluded = 3,
+): components['schemas']['modules_search_Run'] => ({
   id,
   keyword: '沙丘2',
   state: 'succeeded',
@@ -50,9 +33,7 @@ const SAMPLE_RUN = (id: string, media = SAMPLE_MEDIA, excluded = 3) => ({
   excluded,
   createdAt: '2026-12-02T04:00:00Z',
   media,
-  sites: [
-    { accountId: 'site-1', name: '测试站点 A', state: 'succeeded', count: 2, message: '' },
-  ],
+  sites: [{ accountId: 'site-1', name: '测试站点 A', state: 'succeeded', count: 2, message: '' }],
   resources: [
     {
       id: 'res-1',
@@ -64,7 +45,7 @@ const SAMPLE_RUN = (id: string, media = SAMPLE_MEDIA, excluded = 3) => ({
       seeders: 120,
       leechers: 14,
       downloadFactor: 0,
-      metadata: null,
+      metadata: undefined,
     },
     {
       id: 'res-2',
@@ -76,7 +57,7 @@ const SAMPLE_RUN = (id: string, media = SAMPLE_MEDIA, excluded = 3) => ({
       seeders: 45,
       leechers: 5,
       downloadFactor: 1,
-      metadata: null,
+      metadata: undefined,
     },
   ],
 })
@@ -96,17 +77,15 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     let failNextPost = false
 
     await page.route('**/api/v1/search/media?*', (route) =>
-      route.fulfill({
-        json: {
-          data: {
-            items: [SAMPLE_MEDIA, ALT_MEDIA],
-            cached: false,
-            cacheSeconds: 0,
-            mediaType: 'movie',
-            query: '沙丘2',
-            originalQuery: '沙丘2',
-            recognitionHint: {},
-          },
+      fulfillTyped(route, '/api/v1/search/media', 'get', {
+        data: {
+          items: [SAMPLE_MEDIA, ALT_MEDIA],
+          cached: false,
+          cacheSeconds: 0,
+          mediaType: 'movie',
+          query: '沙丘2',
+          originalQuery: '沙丘2',
+          recognitionHint: {},
         },
       }),
     )
@@ -116,26 +95,26 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
         postedBodies.push(route.request().postDataJSON() as Record<string, unknown>)
         if (failNextPost) {
           failNextPost = false
-          return route.fulfill({
-            status: 500,
-            json: { error: { code: 'internal_error', message: 'simulated 500' } },
-          })
+          return fulfillApiError(route, 500, 'internal_error', 'simulated 500')
         }
         postCount += 1
-        return route.fulfill({
-          status: 202,
-          json: { data: { id: `run-e2e-${postCount}`, cached: false } },
-        })
+        return fulfillTyped(
+          route,
+          '/api/v1/search',
+          'post',
+          { data: { id: `run-e2e-${postCount}`, cached: false } },
+          202,
+        )
       }
-      return route.fulfill({
-        json: { data: [SAMPLE_RUN('run-e2e-1', activeMedia)] },
+      return fulfillTyped(route, '/api/v1/search', 'get', {
+        data: [SAMPLE_RUN('run-e2e-1', activeMedia)],
       })
     })
 
     await page.route('**/api/v1/search/run-e2e-*/media', (route) => {
       mediaUpdatePayload = route.request().postDataJSON() as Record<string, unknown>
       activeMedia = ALT_MEDIA
-      return route.fulfill({ json: { data: ALT_MEDIA } })
+      return fulfillTyped(route, '/api/v1/search/{id}/media', 'post', { data: ALT_MEDIA })
     })
 
     await page.route('**/api/v1/search/run-e2e-*', (route) => {
@@ -143,13 +122,19 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
       if (url.pathname.endsWith('/media')) return route.fallback()
       resultQueries.push(url.search)
       const id = url.pathname.split('/').pop() || 'run-e2e-1'
-      return route.fulfill({ json: { data: SAMPLE_RUN(id, activeMedia) } })
+      return fulfillTyped(route, '/api/v1/search/{id}', 'get', { data: SAMPLE_RUN(id, activeMedia) })
     })
 
     await page.route('**/api/v1/downloads', (route) => {
       if (route.request().method() === 'POST') {
         downloadPayload = route.request().postDataJSON() as Record<string, unknown>
-        return route.fulfill({ status: 202, json: { data: { id: 'dl-created-1' } } })
+        return fulfillTyped(
+          route,
+          '/api/v1/downloads',
+          'post',
+          { data: { id: 'dl-created-1', state: 'queued', media: activeMedia } },
+          202,
+        )
       }
       return route.continue()
     })
@@ -235,7 +220,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
 
     const listQueries: string[] = []
     let evaluateCalled = false
-    let subs: Array<Record<string, unknown>> = [
+    let subs: components['schemas']['modules_subscriptions_Subscription'][] = [
       {
         id: 'sub-ended',
         title: '已结束计划示例',
@@ -267,14 +252,19 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
 
     await page.route('**/api/v1/subscriptions?*', (route) => {
       listQueries.push(new URL(route.request().url()).search)
-      return route.fulfill({
-        json: { data: { items: subs, total: subs.length, page: 1, pageSize: 25 } },
+      return fulfillTyped(route, '/api/v1/subscriptions', 'get', {
+        data: { items: subs, total: subs.length, page: 1, pageSize: 25 },
       })
     })
     await page.route('**/api/v1/subscriptions', (route) => {
       if (route.request().method() === 'POST') {
-        const body = route.request().postDataJSON() as Record<string, unknown>
-        const created = {
+        const body = route.request().postDataJSON() as {
+          enabled?: boolean
+          intervalMinutes?: number
+          tmdbId?: number
+          rules: components['schemas']['modules_subscriptions_Rules']
+        }
+        const created: components['schemas']['modules_subscriptions_Subscription'] = {
           id: 'sub-new-1',
           title: '新订阅电影',
           enabled: Boolean(body.enabled),
@@ -289,57 +279,63 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
           rules: body.rules,
         }
         subs = [created, ...subs]
-        return route.fulfill({ status: 201, json: { data: created } })
+        return fulfillTyped(route, '/api/v1/subscriptions', 'post', { data: created }, 201)
       }
-      return route.fulfill({
-        json: { data: { items: subs, total: subs.length, page: 1, pageSize: 25 } },
+      return fulfillTyped(route, '/api/v1/subscriptions', 'get', {
+        data: { items: subs, total: subs.length, page: 1, pageSize: 25 },
       })
     })
     await page.route('**/api/v1/subscriptions/*/history?*', (route) =>
-      route.fulfill({
-        json: {
-          data: {
-            items: [
-              {
-                id: 'sub-run-1',
-                createdAt: '2026-12-02T04:10:00Z',
-                finishedAt: '2026-12-02T04:10:05Z',
-                preview: false,
-                state: 'succeeded',
-              },
-            ],
-            total: 1,
-            page: 1,
-            pageSize: 25,
-          },
+      fulfillTyped(route, '/api/v1/subscriptions/{id}/history', 'get', {
+        data: {
+          items: [
+            {
+              id: 'sub-run-1',
+              subscriptionId: 'sub-ended',
+              createdAt: '2026-12-02T04:10:00Z',
+              finishedAt: '2026-12-02T04:10:05Z',
+              preview: false,
+              state: 'succeeded',
+              decisions: [],
+            },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 25,
         },
       }),
     )
     await page.route('**/api/v1/subscription-runs/sub-run-1', (route) =>
-      route.fulfill({
-        json: {
-          data: {
-            id: 'sub-run-1',
-            subscriptionId: 'sub-ended',
-            preview: false,
-            state: 'succeeded',
-            decisions: [
-              {
-                id: 'dec-1',
-                title: 'Dune.Part.Two.2024.2160p.WEB-DL-TEST',
-                action: 'download',
-                reasons: ['分辨率匹配 2160p', '免费促销满足条件'],
-                episodes: [],
-                checks: [],
-              },
-            ],
-          },
+      fulfillTyped(route, '/api/v1/subscription-runs/{id}', 'get', {
+        data: {
+          id: 'sub-run-1',
+          subscriptionId: 'sub-ended',
+          createdAt: '2026-12-02T04:10:00Z',
+          finishedAt: '2026-12-02T04:10:05Z',
+          preview: false,
+          state: 'succeeded',
+          decisions: [
+            {
+              id: 'dec-1',
+              title: 'Dune.Part.Two.2024.2160p.WEB-DL-TEST',
+              action: 'download',
+              reasons: ['分辨率匹配 2160p', '免费促销满足条件'],
+              episodes: [],
+              checks: [],
+            },
+          ],
         },
       }),
     )
     await page.route('**/api/v1/subscriptions/*/evaluate', (route) => {
       evaluateCalled = true
-      return route.fulfill({ status: 202, json: { data: { id: 'sub-run-1' } } })
+      return fulfillTyped(
+        route,
+        '/api/v1/subscriptions/{id}/evaluate',
+        'post',
+        { data: { id: 'sub-run-1' } },
+        202,
+      )
     })
     await page.route('**/api/v1/subscriptions/*', (route) => {
       const url = new URL(route.request().url())
@@ -347,48 +343,44 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
       const method = route.request().method()
       const id = parts[parts.length - 1]
       if (method === 'PUT') {
-        const body = route.request().postDataJSON() as Record<string, unknown>
-        subs = subs.map((s) => (s.id === id ? { ...s, ...body, revision: Number(s.revision) + 1 } : s))
-        return route.fulfill({ json: { data: subs.find((s) => s.id === id) } })
+        const body = route.request().postDataJSON() as Partial<
+          components['schemas']['modules_subscriptions_Subscription']
+        >
+        subs = subs.map((s) => (s.id === id ? { ...s, ...body, revision: s.revision + 1 } : s))
+        const updated = subs.find((s) => s.id === id)!
+        return fulfillTyped(route, '/api/v1/subscriptions/{id}', 'put', { data: updated })
       }
       if (method === 'DELETE') {
         subs = subs.filter((s) => s.id !== id)
-        return route.fulfill({ json: { data: { deleted: true } } })
+        return fulfillTyped(route, '/api/v1/subscriptions/{id}', 'delete', { data: { deleted: true } })
       }
       return route.continue()
     })
     await page.route('**/api/v1/scheduling/cron/preview', (route) => {
       const { expression } = route.request().postDataJSON() as { expression: string }
       if (expression === '0 */1 * * * * *') {
-        return route.fulfill({
-          status: 400,
-          json: { error: { code: 'invalid_cron', message: 'Cron 执行间隔小于允许的最小间隔' } },
-        })
+        return fulfillApiError(route, 400, 'invalid_cron', 'Cron 执行间隔小于允许的最小间隔')
       }
       if (expression === '0 0 0 1 1 * 2020') {
-        return route.fulfill({
-          json: {
-            data: {
-              timezone: 'Asia/Shanghai',
-              fieldCount: 7,
-              serverNow: '2026-12-02T04:00:00Z',
-              minimumIntervalSeconds: 300,
-              exhausted: true,
-              next: [],
-            },
+        return fulfillTyped(route, '/api/v1/scheduling/cron/preview', 'post', {
+          data: {
+            timezone: 'Asia/Shanghai',
+            fieldCount: 7,
+            serverNow: '2026-12-02T04:00:00Z',
+            minimumIntervalSeconds: 300,
+            exhausted: true,
+            next: [],
           },
         })
       }
-      return route.fulfill({
-        json: {
-          data: {
-            timezone: 'Asia/Shanghai',
-            fieldCount: 5,
-            serverNow: '2026-12-02T04:00:00Z',
-            minimumIntervalSeconds: 300,
-            exhausted: false,
-            next: ['2026-12-02T10:35:00+08:00'],
-          },
+      return fulfillTyped(route, '/api/v1/scheduling/cron/preview', 'post', {
+        data: {
+          timezone: 'Asia/Shanghai',
+          fieldCount: 5,
+          serverNow: '2026-12-02T04:00:00Z',
+          minimumIntervalSeconds: 300,
+          exhausted: false,
+          next: ['2026-12-02T10:35:00+08:00'],
         },
       })
     })
@@ -462,7 +454,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     let transferControlPayload: Record<string, unknown> | null = null
     let manualPayload: Record<string, unknown> | null = null
 
-    const all32Tasks = Array.from({ length: 32 }, (_, i) => ({
+    const all32Tasks: components['schemas']['modules_downloads_Task'][] = Array.from({ length: 32 }, (_, i) => ({
       id: `dl-${i + 1}`,
       resourceId: `res-${i + 1}`,
       siteName: '测试站点 A',
@@ -494,58 +486,87 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
       const p = Number(url.searchParams.get('page') || '1')
       const ps = Number(url.searchParams.get('pageSize') || '25')
       const start = (p - 1) * ps
-      return route.fulfill({
-        json: { data: { items: all32Tasks.slice(start, start + ps), total: all32Tasks.length, page: p, pageSize: ps } },
+      return fulfillTyped(route, '/api/v1/downloads', 'get', {
+        data: { items: all32Tasks.slice(start, start + ps), total: all32Tasks.length, page: p, pageSize: ps },
       })
     })
     await page.route('**/api/v1/downloads/sync', (route) => {
       syncCalled = true
-      return route.fulfill({ json: { data: { message: '已同步 32 条下载任务' } } })
+      return fulfillTyped(route, '/api/v1/downloads/sync', 'post', { data: { synced: 32 } })
     })
     await page.route('**/api/v1/downloads/*/cleanup', (route) => {
       cleanupPayload = route.request().postDataJSON() as Record<string, unknown>
-      return route.fulfill({ status: 202, json: { data: { queued: true } } })
+      return fulfillTyped(
+        route,
+        '/api/v1/downloads/{id}/cleanup',
+        'post',
+        { data: { id: 'dl-1', state: 'queued' } },
+        202,
+      )
     })
     await page.route('**/api/v1/transfers?*', (route) =>
-      route.fulfill({
-        json: {
-          data: {
-            items: [
-              {
-                id: 'tr-1',
-                assetId: 'a-1',
-                taskId: 'dl-1',
-                destination: '/115/Movies/Dune.Part.Two.2024.mkv',
-                bytes: 5 * 1024 ** 3,
-                total: 10 * 1024 ** 3,
-                hashBytes: 0,
-                controlRevision: 1,
-                phase: 'upload',
-                processingProgress: 50,
-                processingStage: '上传中',
-                state: 'uploading',
-                message: '',
-                flow: { phase: 'upload', retryable: true, nextAction: '', reason: '' },
-              },
-            ],
-            total: 28,
-            page: 1,
-            pageSize: 25,
-          },
+      fulfillTyped(route, '/api/v1/transfers', 'get', {
+        data: {
+          items: [
+            {
+              id: 'tr-1',
+              assetId: 'a-1',
+              taskId: 'dl-1',
+              destination: '/115/Movies/Dune.Part.Two.2024.mkv',
+              bytes: 5 * 1024 ** 3,
+              total: 10 * 1024 ** 3,
+              hashBytes: 0,
+              controlRevision: 1,
+              phase: 'upload',
+              processingProgress: 50,
+              processingStage: '上传中',
+              state: 'uploading',
+              message: '',
+              flow: { phase: 'upload', retryable: true, nextAction: '', reason: '' },
+            },
+          ],
+          total: 28,
+          page: 1,
+          pageSize: 25,
         },
       }),
     )
     await page.route('**/api/v1/transfers/*/control', (route) => {
       transferControlPayload = route.request().postDataJSON() as Record<string, unknown>
-      return route.fulfill({ json: { data: { accepted: true } } })
+      return fulfillTyped(route, '/api/v1/transfers/{id}/control', 'post', {
+        data: {
+          id: 'tr-1',
+          assetId: 'a-1',
+          taskId: 'dl-1',
+          destination: '/115/Movies/Dune.Part.Two.2024.mkv',
+          bytes: 5 * 1024 ** 3,
+          total: 10 * 1024 ** 3,
+          hashBytes: 0,
+          controlRevision: 2,
+          phase: 'upload',
+          processingProgress: 50,
+          processingStage: '已暂停',
+          state: 'paused',
+          message: '',
+          flow: { phase: 'upload', retryable: true, nextAction: '', reason: '' },
+        },
+      })
     })
     await page.route('**/api/v1/downloads/manual?*', (route) =>
-      route.fulfill({ json: { data: { items: [], total: 0, page: 1, pageSize: 25 } } }),
+      fulfillTyped(route, '/api/v1/downloads/manual', 'get', {
+        data: { items: [], total: 0, page: 1, pageSize: 25 },
+      }),
     )
     await page.route('**/api/v1/downloads/manual', (route) => {
       if (route.request().method() === 'POST') {
         manualPayload = route.request().postDataJSON() as Record<string, unknown>
-        return route.fulfill({ status: 202, json: { data: { id: 'manual-1' } } })
+        return fulfillTyped(
+          route,
+          '/api/v1/downloads/manual',
+          'post',
+          { data: { id: 'manual-1', state: 'queued', media: SAMPLE_MEDIA } },
+          202,
+        )
       }
       return route.continue()
     })

@@ -1,26 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
-
-const ADMIN_USER = process.env.E2E_ADMIN_USERNAME || 'e2e_admin'
-const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD || 'e2e_password_1234'
-const INIT_TOKEN = process.env.E2E_ADMIN_INITIALIZATION_TOKEN || ''
-
-async function ensureLoggedIn(page: Page) {
-  await page.goto('/login')
-  const setupRes = await page.request.get('/api/v1/auth/setup')
-  const setupBody = await setupRes.json()
-  if (setupBody?.data?.registrationOpen) {
-    await page.getByLabel('初始化令牌').fill(INIT_TOKEN)
-    await page.getByLabel('管理员用户名').fill(ADMIN_USER)
-    await page.getByLabel('设置密码').fill(ADMIN_PASS)
-    await page.getByLabel('确认密码').fill(ADMIN_PASS)
-    await page.getByRole('button', { name: '完成初始化并进入' }).click()
-  } else {
-    await page.getByLabel('用户名').fill(ADMIN_USER)
-    await page.getByLabel('密码').fill(ADMIN_PASS)
-    await page.getByRole('button', { name: '登录工作台' }).click()
-  }
-  await expect(page).toHaveURL(/\/dashboard/)
-}
+import { expect, test } from '@playwright/test'
+import { ensureLoggedIn, fulfillTyped, type components } from './helpers/typed-route'
 
 test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
   test('1. 首页 5 步引导（未完成/全部完成自动收起）、银幕收起持久与 STRM 链接（S1-01/S1-11）', async ({ page }) => {
@@ -39,24 +18,22 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
 
     // 全部 5 步完成时自动收起为一行「配置已完成（5 / 5）」
     await page.route('**/api/v1/dashboard/summary', (route) =>
-      route.fulfill({
-        json: {
-          data: {
-            onboarding: {
-              steps: [
-                { key: 'storage', done: true },
-                { key: 'downloader', done: true },
-                { key: 'tmdb', done: true },
-                { key: 'sites', done: true },
-                { key: 'classification', done: true },
-              ],
-              completed: 5,
-              total: 5,
-              complete: true,
-            },
-            counts: { sites: 2, subscriptions: 1, downloads: 3, mediaFiles: 12, todaySearches: 4 },
-            pending: { failedJobs: 1, candidates: 2, alerts: 0, pendingTransfers: 0, manualDownloads: 0 },
+      fulfillTyped(route, '/api/v1/dashboard/summary', 'get', {
+        data: {
+          onboarding: {
+            steps: [
+              { key: 'storage', done: true },
+              { key: 'downloader', done: true },
+              { key: 'tmdb', done: true },
+              { key: 'sites', done: true },
+              { key: 'classification', done: true },
+            ],
+            completed: 5,
+            total: 5,
+            complete: true,
           },
+          counts: { sites: 2, subscriptions: 1, downloads: 3, mediaFiles: 12, todaySearches: 4 },
+          pending: { failedJobs: 1, candidates: 2, alerts: 0, pendingTransfers: 0, manualDownloads: 0 },
         },
       }),
     )
@@ -97,14 +74,12 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
 
     // 拦截测试连接返回结构化 refused reason + 原始英文报错 -> 主文案仅显示中文原因与建议，原始英文仅在诊断信息（S1-02 / A2）
     await page.route('**/api/v1/integrations/*/test', (route) =>
-      route.fulfill({
-        json: {
-          data: {
-            passed: false,
-            state: 'unavailable',
-            reason: 'refused',
-            message: 'dial tcp 192.168.1.10:19798: connect: connection refused',
-          },
+      fulfillTyped(route, '/api/v1/integrations/{id}/test', 'post', {
+        data: {
+          passed: false,
+          state: 'unavailable',
+          reason: 'refused',
+          message: 'dial tcp 192.168.1.10:19798: connect: connection refused',
         },
       }),
     )
@@ -131,43 +106,37 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     let pollCount = 0
     await page.route('**/api/v1/integrations', (route) => {
       if (route.request().method() === 'GET') {
-        return route.fulfill({
-          json: {
-            data: [
-              {
-                id: 'int-115-e2e',
-                kind: 'open115',
-                name: '115 主账号',
-                enabled: true,
-                settings: { appId: '100001' },
-                secretFields: [],
-                revision: 1,
-                lastCheckState: '',
-                lastCheckMessage: '',
-              },
-            ],
-          },
-        })
+        const item: components['schemas']['modules_integrations_View'] = {
+          id: 'int-115-e2e',
+          kind: 'open115',
+          name: '115 主账号',
+          enabled: true,
+          settings: { appId: '100001' },
+          secretFields: [],
+          revision: 1,
+          lastCheckState: '',
+          lastCheckMessage: '',
+        }
+        return fulfillTyped(route, '/api/v1/integrations', 'get', { data: [item] })
       }
       return route.continue()
     })
     await page.route('**/api/v1/integrations/int-115-e2e/115/auth/start', (route) =>
-      route.fulfill({
-        json: {
-          data: {
-            sessionId: 'qr-e2e-1',
-            state: 'waiting',
-            qrCodeImage: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDAiIGhlaWdodD0iMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iIzAwMCIvPjwvc3ZnPg==',
-            expiresAt: '2026-12-02T12:00:00Z',
-          },
+      fulfillTyped(route, '/api/v1/integrations/{id}/115/auth/start', 'post', {
+        data: {
+          sessionId: 'qr-e2e-1',
+          state: 'waiting',
+          qrCodeImage:
+            'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDAiIGhlaWdodD0iMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iIzAwMCIvPjwvc3ZnPg==',
+          expiresAt: '2026-12-02T12:00:00Z',
         },
       }),
     )
     await page.route('**/api/v1/integrations/int-115-e2e/115/auth/poll', (route) => {
       pollCount++
       const state = pollCount === 1 ? 'scanned' : 'authorized'
-      return route.fulfill({
-        json: { data: { sessionId: 'qr-e2e-1', state, expiresAt: '2026-12-02T12:00:00Z' } },
+      return fulfillTyped(route, '/api/v1/integrations/{id}/115/auth/poll', 'post', {
+        data: { sessionId: 'qr-e2e-1', state, expiresAt: '2026-12-02T12:00:00Z' },
       })
     })
 
@@ -182,7 +151,7 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     await ensureLoggedIn(page)
 
     const writes: unknown[] = []
-    let stored = {
+    let stored: components['schemas']['modules_networkproxy_View'] = {
       protocol: 'http',
       host: 'proxy.fixture',
       port: 7890,
@@ -196,7 +165,16 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     }
     await page.route('**/api/v1/settings/network-proxy', (route) => {
       if (route.request().method() === 'PUT') {
-        const body = route.request().postDataJSON()
+        const body = route.request().postDataJSON() as {
+          protocol: string
+          host: string
+          port: number
+          username: string
+          tmdb: boolean
+          sites: boolean
+          clearPassword?: boolean
+          password?: string
+        }
         writes.push(body)
         stored = {
           ...stored,
@@ -209,12 +187,13 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
           hasPassword: body.clearPassword ? false : Boolean(body.password) || stored.hasPassword,
           revision: stored.revision + 1,
         }
+        return fulfillTyped(route, '/api/v1/settings/network-proxy', 'put', { data: stored })
       }
-      return route.fulfill({ json: { data: stored } })
+      return fulfillTyped(route, '/api/v1/settings/network-proxy', 'get', { data: stored })
     })
     await page.route('**/api/v1/settings/network-proxy/test', (route) =>
-      route.fulfill({
-        json: { data: { passed: true, latencyMs: 18, message: '代理端口连通正常' } },
+      fulfillTyped(route, '/api/v1/settings/network-proxy/test', 'post', {
+        data: { passed: true, latencyMs: 18, message: '代理端口连通正常' },
       }),
     )
 

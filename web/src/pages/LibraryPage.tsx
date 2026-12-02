@@ -16,6 +16,7 @@ import {
 import {
   getManagedMediaDetail,
   getManagedMetadata,
+  getManagedSubtitles,
   listLibraryItems,
   patchManagedMetadata,
   POSTER_WALL_GRID_CLASS,
@@ -111,6 +112,13 @@ export function LibraryPage() {
     queryKey: queryKeys.library.detail(detailId ?? ''),
     queryFn: () => getManagedMediaDetail(detailId!),
     enabled: Boolean(detailId),
+  })
+
+  const subtitlesQuery = useQuery({
+    queryKey: ['library', 'subtitles', detailId ?? ''],
+    queryFn: () => getManagedSubtitles(detailId!),
+    enabled: Boolean(detailId),
+    retry: false,
   })
 
   const metadataQuery = useQuery({
@@ -491,6 +499,29 @@ export function LibraryPage() {
                     {detailQuery.data.versionCount ? <span>版本数：{detailQuery.data.versionCount}</span> : null}
                   </div>
                 </div>
+
+                {/* 外挂与内嵌字幕轨道（h3a-subtitles） */}
+                {(() => {
+                  const subItems = (subtitlesQuery.data?.groups ?? []).flatMap((g) => g.items ?? [])
+                  if (subItems.length === 0) return null
+                  return (
+                    <div className="space-y-2 rounded-xl border border-border bg-secondary/35 p-3.5 text-xs">
+                      <div className="font-medium text-foreground">字幕轨道（{subItems.length}）</div>
+                      <ul className="space-y-1.5">
+                        {subItems.map((sub) => (
+                          <li key={sub.id} className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] text-foreground break-all">{sub.filename}</span>
+                            <div className="flex items-center gap-1.5">
+                              {sub.language && <Badge variant="outline">{sub.language}</Badge>}
+                              {sub.default && <Badge variant="secondary">默认</Badge>}
+                              {sub.forced && <Badge variant="secondary">强制</Badge>}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )
+                })()}
 
                 {metaEditOpen && (
                   <div className="space-y-3 rounded-xl border border-amber-500/25 bg-[var(--accent-soft)] p-3.5">
