@@ -31,7 +31,7 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await page.getByLabel('本程序对应目录').fill(process.env.E2E_FILE_ROOT || '/tmp')
     await page.getByRole('button', { name: '保存连接' }).click()
     await expect(page.getByText('Smoke-Downloader')).toBeVisible()
-    await page.getByRole('button', { name: '删除' }).first().click()
+    await page.locator('.mt-card', { hasText: 'Smoke-Downloader' }).getByRole('button', { name: '删除' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click()
     await expect(page.getByText('Smoke-Downloader')).toHaveCount(0)
 
@@ -91,10 +91,10 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await userDlg.getByLabel('用户名').fill('smoke_media_user')
     await userDlg.getByLabel('初始密码').fill('SmokePass#2026')
     await userDlg.getByRole('button', { name: '创建用户' }).click()
-    await expect(page.getByText('smoke_media_user')).toBeVisible()
+    await expect(page.getByText('smoke_media_user', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '删除' }).first().click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click()
-    await expect(page.getByText('smoke_media_user')).toHaveCount(0)
+    await expect(page.getByText('smoke_media_user', { exact: true })).toHaveCount(0)
 
     await page.getByRole('tab', { name: /IP 黑名单/ }).click()
     await page.getByLabel('封禁 IP 或网段').fill('203.0.113.0/24')

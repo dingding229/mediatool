@@ -84,7 +84,7 @@ test.describe.serial('S4 Batch 2: 首页 + 连接 E2E', () => {
     )
     await page.getByRole('button', { name: '测试连接' }).first().click()
     const alertBox = page.getByRole('alert').first()
-    await expect(alertBox).toContainText('目标端口拒绝连接')
+    await expect(alertBox).toContainText('目标地址不可达')
     await expect(alertBox).not.toContainText('dial tcp')
     await expect(alertBox).not.toContainText('connection refused')
     await page.getByRole('button', { name: '诊断信息' }).click()

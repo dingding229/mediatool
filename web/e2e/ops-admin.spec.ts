@@ -164,6 +164,6 @@ test.describe('S4 Batch 5 System Admin E2E (Sites / Plugins / Ops / Settings)', 
     const jobDlg = page.getByRole('dialog')
     await expect(jobDlg).toContainText('job-err-1')
     await expect(jobDlg).toContainText('storage timeout on /115/Movies')
-    await jobDlg.getByRole('button', { name: '关闭' }).click()
+    await jobDlg.getByRole('button', { name: '关闭', exact: true }).click()
   })
 })

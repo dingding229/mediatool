@@ -699,10 +699,10 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     await userDlg.getByLabel('用户名').fill('family_guest')
     await userDlg.getByLabel('初始密码').fill('GuestPass#2026')
     await userDlg.getByRole('button', { name: '创建用户' }).click()
-    await expect(page.getByText('family_guest')).toBeVisible()
+    await expect(page.getByText('family_guest', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '删除' }).first().click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click()
-    await expect(page.getByText('family_guest')).toHaveCount(0)
+    await expect(page.getByText('family_guest', { exact: true })).toHaveCount(0)
 
     // f7 / h2a: 播放统计区间筛选（7 天 -> 30 天）与 IP 地理归属地展示
     await page.getByRole('tab', { name: /播放统计/ }).click()
