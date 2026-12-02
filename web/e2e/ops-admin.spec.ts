@@ -64,7 +64,7 @@ test.describe('S4 Batch 5 System Admin E2E (Sites / Plugins / Ops / Settings)', 
 
     // S1-07: 停用账号不卡死且 S1-19: 立即禁用「采集此站点」
     await page.getByRole('switch', { name: '切换 主力测试站 启停' }).click()
-    await expect(page.getByText('已停用')).toBeVisible()
+    await expect(page.getByText('已停用', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '采集此站点' })).toBeDisabled()
   })
 

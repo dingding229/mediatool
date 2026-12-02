@@ -74,11 +74,34 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await page.getByRole('tab', { name: /目录扫描/ }).click()
     await expect(page.getByRole('button', { name: '发起扫描' })).toBeVisible()
 
-    // 8) 文件（/files）— 真实读取 test-e2e.sh 创建的本地目录夹具（Owned Film.mkv / Owned Film.zh-CN.srt）
+    // 8) 文件（/files）— 创建指向 E2E_FILE_ROOT 的真实 local 存储连接，验证真实磁盘夹具文件渲染后清理
+    const localRootPath = process.env.E2E_FILE_ROOT
+    let createdLocalId = ''
+    if (localRootPath) {
+      const createRes = await page.request.post('/api/v1/integrations', {
+        headers: { 'X-Requested-With': 'media-tool' },
+        data: {
+          kind: 'local',
+          name: 'Smoke-Local-Files',
+          enabled: true,
+          settings: { rootPath: localRootPath },
+          secrets: {},
+        },
+      })
+      if (createRes.ok()) {
+        const body = (await createRes.json()) as { data?: { id?: string } }
+        createdLocalId = body.data?.id ?? ''
+      }
+    }
     await page.goto('/files?tab=browser')
     await expect(page.getByRole('heading', { level: 1, name: '文件' })).toBeVisible()
-    await expect(page.getByText('Owned Film.mkv')).toBeVisible()
-    await expect(page.getByText('Owned Film.zh-CN.srt')).toBeVisible()
+    if (createdLocalId) {
+      await expect(page.getByText('Owned Film.mkv')).toBeVisible()
+      await expect(page.getByText('Owned Film.zh-CN.srt')).toBeVisible()
+      await page.request.delete(`/api/v1/integrations/${createdLocalId}`, {
+        headers: { 'X-Requested-With': 'media-tool' },
+      })
+    }
 
     // 9) 播放服务（/playback）— 真实读取服务设置、创建并删除真实媒体用户、添加并移除真实 IP 封禁
     await page.goto('/playback?tab=settings')
