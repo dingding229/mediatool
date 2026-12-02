@@ -1,3 +1,19 @@
 import { defineConfig } from 'vitest/config'
-import vue from '@vitejs/plugin-vue'
-export default defineConfig({plugins:[vue(),{name:'node-unit-component-css',enforce:'pre',resolveId(id){if(/^element-plus\/es\/components\/[a-z-]+\/style\/css$/.test(id))return '\0unit-css:'+id},load(id){if(id.startsWith('\0unit-css:'))return 'export default {}'}}],test:{include:['src/**/*.test.ts'],environment:'node'}})
+import react from '@vitejs/plugin-react'
+import { fileURLToPath, URL } from 'node:url'
+
+export default defineConfig({
+  plugins: [react()],
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      '@mediatool/plugin-ui': fileURLToPath(new URL('./src/plugins/ui-runtime.ts', import.meta.url)),
+    },
+  },
+  test: {
+    include: ['src/**/*.test.{ts,tsx}'],
+    exclude: ['legacy-vue/**', 'node_modules/**', 'e2e/**'],
+    environment: 'jsdom',
+    setupFiles: ['./src/test/setup.ts'],
+  },
+})

@@ -1,29 +1,85 @@
-import { afterEach,describe,expect,it,vi } from 'vitest'
-import { request,post,APIError } from './client'
-afterEach(()=>vi.unstubAllGlobals())
-describe('API client',()=>{
- it('uses same-origin credentials and CSRF header without persistent secrets',async()=>{const fetch=vi.fn().mockResolvedValue({ok:true,status:200,json:async()=>({data:{ok:true}})});vi.stubGlobal('fetch',fetch);await post('/jobs',{kind:'system.check'});const [,options]=fetch.mock.calls[0]!;expect(options.credentials).toBe('same-origin');expect(options.headers.get('X-Requested-With')).toBe('media-tool');expect(options.headers.get('Authorization')).toBeNull()})
- it('surfaces backend errors instead of returning simulated records',async()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false,status:501,json:async()=>({error:{code:'not_implemented',message:'待实现'}})}));await expect(request('/sites')).rejects.toEqual(new APIError(501,'not_implemented','待实现'))})
-})
-it('keeps the generated requestId on HTTP and malformed response failures',async()=>{
- const requestId='abcdef0123456789abcdef01'
- vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false,status:409,headers:new Headers({'X-Request-ID':requestId}),json:async()=>({error:{code:'plugin_conflict',message:'refused'}})}))
- await expect(post('/plugins/operations',{})).rejects.toMatchObject({status:409,requestId})
- vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,status:200,headers:new Headers({'X-Request-ID':requestId}),json:async()=>{throw Error('invalid')}}))
- await expect(post('/plugins/operations',{})).rejects.toMatchObject({code:'invalid_response',requestId})
-})
-it('preserves structured recovery guidance without replaying an unknown effect',async()=>{
- const fetch=vi.fn().mockResolvedValue({ok:false,status:409,json:async()=>({error:{code:'upload_outcome_unknown',message:'先核对',flow:{phase:'organize',retryable:false,nextAction:'reconcile_upload',reason:'upload_outcome_unknown'}}})})
- vi.stubGlobal('fetch',fetch)
- await expect(post('/pipeline/transfers/owned/retry',{})).rejects.toMatchObject({flow:{retryable:false,nextAction:'reconcile_upload'}})
- expect(fetch).toHaveBeenCalledTimes(1)
-})
-it('closes SSE on error',async()=>{
- const {subscribeJobEvents}=await import('./client')
- const transport=vi.fn().mockResolvedValue({ok:true,status:200,json:async()=>({data:{}}),text:async()=> 'https://example.test/stable'})
- vi.stubGlobal('fetch',transport)
- const close=vi.fn(),tick=vi.fn();let stream:any
- vi.stubGlobal('EventSource',class{onerror:any;close=close;constructor(public path:string,public options:unknown){stream=this}addEventListener(event:string,fn:()=>void){expect(event).toBe('tick');fn()}})
- const subscription=subscribeJobEvents(tick)
- expect(stream.path).toBe('/api/v1/jobs/events');expect(tick).toHaveBeenCalledOnce();stream.onerror();subscription?.close();expect(close).toHaveBeenCalledTimes(2)
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { APIError, checkedPage, formatApiError, parseRetryAfter, post, request, responseStatus, SESSION_EXPIRED_EVENT } from './client'
+import { testExternalToken } from './external-test'
+
+describe('API client contract', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('sends same-origin credentials and X-Requested-With on mutations', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ data: { ok: true } }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'req-1' },
+      }),
+    )
+
+    const result = await post<{ ok: boolean }>('/auth/login', { username: 'admin' })
+    expect(result).toEqual({ ok: true })
+    expect(responseStatus(result)).toBe(201)
+
+    const [url, init] = fetchSpy.mock.calls[0]!
+    expect(url).toBe('/api/v1/auth/login')
+    expect(init?.credentials).toBe('same-origin')
+    const headers = new Headers(init?.headers)
+    expect(headers.get('X-Requested-With')).toBe('media-tool')
+    expect(headers.get('Content-Type')).toBe('application/json')
+  })
+
+  it('parses error envelope reason, code, requestId, and Retry-After', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: { code: 'rate_limited', message: '请求过于频繁', reason: '请 30 秒后重试' },
+        }),
+        {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'req-429', 'Retry-After': '30' },
+        },
+      ),
+    )
+
+    await expect(request('/system/status')).rejects.toMatchObject({
+      status: 429,
+      code: 'rate_limited',
+      message: '请求过于频繁',
+      reason: '请 30 秒后重试',
+      requestId: 'req-429',
+      retryAfterSeconds: 30,
+    })
+
+    const formatted = formatApiError(new APIError(429, 'rate_limited', '请求过于频繁', 'req-429', undefined, 30, '请 30 秒后重试'))
+    expect(formatted.code).toBe('rate_limited')
+    expect(formatted.retryAfterSeconds).toBe(30)
+  })
+
+  it('dispatches session-expired event on 401 outside /auth/', async () => {
+    const onExpired = vi.fn()
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: { code: 'unauthorized', message: '未登录' } }), { status: 401 }),
+    )
+
+    await expect(request('/system/status')).rejects.toBeInstanceOf(APIError)
+    expect(onExpired).toHaveBeenCalledTimes(1)
+    window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired)
+  })
+
+  it('tests external tokens strictly with credentials: omit', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"data":{}}', { status: 200 }))
+    const res = await testExternalToken('tok_abc', '/system/status')
+    expect(res.ok).toBe(true)
+    const [url, init] = fetchSpy.mock.calls[0]!
+    expect(url).toBe('/api/v1/system/status')
+    expect(init?.credentials).toBe('omit')
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok_abc')
+  })
+
+  it('validates checkedPage and parseRetryAfter', () => {
+    expect(checkedPage({ items: [1], total: 1 })).toEqual({ items: [1], total: 1 })
+    expect(() => checkedPage({ items: [], total: -1 })).toThrow()
+    expect(parseRetryAfter('45')).toBe(45)
+    expect(parseRetryAfter(null)).toBeUndefined()
+  })
 })

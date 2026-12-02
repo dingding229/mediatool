@@ -1,57 +1,195 @@
-import type { RouteLocationNormalized, RouteLocationRaw, Router } from 'vue-router'
-import { primaryPages } from '../navigation/pages'
-export const legacyDestinations: Record<string, { path: string; tab: string; query?: Record<string, string> }> = {
-  '/mediaLibrary': { path: '/library', tab: 'browse' },
-  '/media-server': { path: '/playback', tab: 'settings' },
-  '/media-users': { path: '/playback', tab: 'users' },
-  '/player-access': { path: '/playback', tab: 'players' },
-  '/cloudStorage': { path: '/organize', tab: 'candidates' },
-  '/organize-history': { path: '/organize', tab: 'history' },
-  '/classification': { path: '/settings', tab: 'naming' },
-  '/cloud-connections': { path: '/connections', tab: 'storage' },
-  '/strm': { path: '/files', tab: 'strm' },
-  '/strm-tools': { path: '/files', tab: 'tools' },
-  '/maintenance': { path: '/ops', tab: 'maintenance' },
-  '/jobs': { path: '/ops', tab: 'jobs' },
-  '/logs': { path: '/ops', tab: 'logs' },
-  '/data': { path: '/ops', tab: 'jobs' },
-  '/notifications': { path: '/connections', tab: 'notifications' },
-  '/integrations': { path: '/connections', tab: 'storage' },
-  '/external-api': { path: '/settings', tab: 'api' },
-  '/tmdb-cache': { path: '/ops', tab: 'cache' },
-  '/search-cache': { path: '/search', tab: 'history' },
-  '/site-templates': { path: '/sites', tab: 'templates' },
+import { WORKSPACES } from '@/navigation/pages'
+
+export interface RedirectTarget {
+  pathname: string
+  search?: Record<string, string>
+  hash?: string
 }
-// The old maintenance subsection was local state; also accept bookmarked selectors.
-export function trendLocation(to: Pick<RouteLocationNormalized,'path'|'query'|'hash'>): RouteLocationRaw | undefined {
- if (!['/ops','/maintenance'].includes(to.path) || !(to.query.tab==='trends'||to.query.section==='trends'||to.query.view==='trends'||['#trends','#runtime-trends'].includes(to.hash))) return;
- const query={...to.query};delete query.tab;
- if(query.section==='trends')delete query.section;
- if(query.view==='trends')delete query.view;
- return {path:'/trends',query,hash:to.hash,replace:true};
+
+export const LEGACY_DESTINATIONS: Record<string, { pathname: string; tab?: string; extraSearch?: Record<string, string> }> = {
+  '/mediaLibrary': { pathname: '/library' },
+  '/media-server': { pathname: '/playback', tab: 'settings' },
+  '/media-users': { pathname: '/playback', tab: 'users' },
+  '/player-access': { pathname: '/playback', tab: 'players' },
+  '/cloudStorage': { pathname: '/organize', tab: 'candidates' },
+  '/organize-history': { pathname: '/organize', tab: 'history' },
+  '/classification': { pathname: '/settings', tab: 'naming' },
+  '/cloud-connections': { pathname: '/connections', tab: 'storage' },
+  '/strm': { pathname: '/files', tab: 'strm' },
+  '/strm-tools': { pathname: '/files', tab: 'tools' },
+  '/maintenance': { pathname: '/ops', tab: 'maintenance' },
+  '/jobs': { pathname: '/ops', tab: 'jobs' },
+  '/logs': { pathname: '/ops', tab: 'logs' },
+  '/data': { pathname: '/ops', tab: 'jobs' },
+  '/notifications': { pathname: '/connections', tab: 'notifications' },
+  '/integrations': { pathname: '/connections', tab: 'storage' },
+  '/external-api': { pathname: '/settings', tab: 'api' },
+  '/tmdb-cache': { pathname: '/ops', tab: 'cache' },
+  '/search-cache': { pathname: '/search', tab: 'history' },
+  '/site-templates': { pathname: '/sites', tab: 'templates' },
+  '/trends': { pathname: '/ops', tab: 'trends' },
 }
-export function legacyLocation(path: string, to: Pick<RouteLocationNormalized, 'query' | 'hash'>): RouteLocationRaw {
-  const trends=trendLocation({...to,path});if(trends)return trends;
-  const target = legacyDestinations[path]!
-  return { path: target.path, query: { ...target.query, ...to.query, tab: path === '/cloudStorage' && to.query.assetId ? 'assets' : target.tab }, hash: to.hash }
+
+const SITE_INTEGRATION_KINDS = new Set(['pt', 'site', 'sites', 'pt-site'])
+
+function toStringRecord(search: URLSearchParams | Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (search instanceof URLSearchParams) {
+    for (const [k, v] of search.entries()) {
+      out[k] = v
+    }
+    return out
+  }
+  for (const [k, v] of Object.entries(search)) {
+    if (v !== undefined && v !== null && String(v) !== '') {
+      out[k] = String(v)
+    }
+  }
+  return out
 }
-export function normalizePageLocation(to: Pick<RouteLocationNormalized, 'path' | 'query' | 'hash'>): RouteLocationRaw | undefined {
-  const trends=trendLocation(to);if(trends)return trends;
-  if(to.path==='/library'&&to.query.source==='plugins')return {path:'/search',query:{...to.query,tab:'discover',kind:to.query.kind==='recommend.source'?'recommend.source':'discover.source',source:undefined},hash:to.hash,replace:true};
-  if ((to.path === '/settings' && (['tmdb','proxy'].includes(String(to.query.section)) || ['tmdb','proxy'].includes(String(to.query.tab))))) return { path: '/connections', query: { ...to.query, tab: 'aux' }, hash: to.hash }
-  if (to.path === '/organize' && (to.query.tab === 'library' || !to.query.tab && to.query.assetId)) return {path:'/organize',query:{...to.query,tab:to.query.assetId?'assets':'candidates'},hash:to.hash,replace:true}
-  const page = primaryPages.find(page => to.path === `/${page.id}`)
-  if (!page?.tabs[0]?.id) return
-  const query = { ...to.query }, tab = typeof query.tab === 'string' ? query.tab : ''
-  if (page.id === 'settings') {
-    const old: Record<string,string> = { access:'general', library:'naming', classification:'naming', automation:'automation', account:'security', security:'security', mobile:'mobile', api:'api', general:'general', naming:'naming', about:'about' };
-    const section = typeof query.section === 'string' ? query.section : '';
-    query.tab = old[(!tab || tab === 'general') && old[section] ? section : tab] || 'general';
-    if (old[section]) delete query.section;
-    if (tab === 'cache' || ((!tab || tab === 'general') && section === 'cache')) return { path:'/ops',query:{...query,tab:'cache'},hash:to.hash,replace:true };
-  } else if (!page.tabs.some(t => t.id === tab)) query.tab = page.tabs[0].id
-  if (page.id === 'settings' && query.connectionKind === 'tmdb') return { path: '/connections', query: { ...query, tab: 'aux' }, hash: to.hash }
-  if (JSON.stringify(query) !== JSON.stringify(to.query)) return { path: to.path, query, hash: to.hash, replace: true }
+
+function sameSearch(a: Record<string, string>, b: Record<string, string>): boolean {
+  const ka = Object.keys(a).sort()
+  const kb = Object.keys(b).sort()
+  if (ka.length !== kb.length) return false
+  return ka.every((k, i) => k === kb[i] && a[k] === b[k])
 }
-// Same-path settings query migrations must also run on query-only navigation, not only beforeEnter.
-export function installPageRedirects(router: Router) { router.beforeEach(to => normalizePageLocation(to)) }
+
+/**
+ * Resolves any legacy URL or obsolete query parameter combination to its canonical
+ * React route (100% preserving all legacy bookmarks and ia.md mappings).
+ * Returns null if the location is already canonical.
+ */
+export function resolveRedirect(
+  pathname: string,
+  rawSearch: URLSearchParams | Record<string, unknown> = {},
+  hash: string = '',
+): RedirectTarget | null {
+  const query = toStringRecord(rawSearch)
+
+  if (pathname === '/') {
+    return { pathname: '/dashboard' }
+  }
+
+  // Dynamic legacy path: /integrations/:kind
+  if (pathname.startsWith('/integrations/')) {
+    const kind = decodeURIComponent(pathname.slice('/integrations/'.length)).toLowerCase()
+    if (SITE_INTEGRATION_KINDS.has(kind)) {
+      return { pathname: '/sites', search: { ...query, tab: 'accounts' }, hash: hash || undefined }
+    }
+    const tab = kind === 'downloader' || kind === 'qbittorrent' ? 'downloader' : kind === 'tmdb' || kind === 'proxy' ? 'aux' : kind === 'notifications' ? 'notifications' : 'storage'
+    return { pathname: '/connections', search: { ...query, tab }, hash: hash || undefined }
+  }
+
+  // /ops or /maintenance with trends selector -> /ops?tab=trends
+  if (
+    (pathname === '/ops' || pathname === '/maintenance') &&
+    (query.tab === 'trends' || query.section === 'trends' || query.view === 'trends' || hash === '#trends' || hash === '#runtime-trends')
+  ) {
+    const next: Record<string, string> = { ...query, tab: 'trends' }
+    if (next.section === 'trends') delete next.section
+    if (next.view === 'trends') delete next.view
+    if (pathname === '/ops' && sameSearch(query, next)) return null
+    return { pathname: '/ops', search: next, hash: hash || undefined }
+  }
+
+  // /ops?tab=attention -> /ops?tab=health (ia.md)
+  if (pathname === '/ops' && query.tab === 'attention') {
+    return { pathname: '/ops', search: { ...query, tab: 'health' }, hash: hash || undefined }
+  }
+
+  // Direct legacy path table
+  if (Object.hasOwn(LEGACY_DESTINATIONS, pathname)) {
+    const dest = LEGACY_DESTINATIONS[pathname]!
+    const nextSearch: Record<string, string> = { ...dest.extraSearch, ...query }
+    if (pathname === '/cloudStorage' && query.assetId) {
+      nextSearch.tab = 'assets'
+    } else if (dest.tab) {
+      nextSearch.tab = dest.tab
+    }
+    return {
+      pathname: dest.pathname,
+      search: Object.keys(nextSearch).length ? nextSearch : undefined,
+      hash: hash || undefined,
+    }
+  }
+
+  // /library?source=plugins -> /search?tab=discover
+  if (pathname === '/library' && query.source === 'plugins') {
+    const next: Record<string, string> = { ...query, tab: 'discover', kind: query.kind === 'recommend.source' ? 'recommend.source' : 'discover.source' }
+    delete next.source
+    return { pathname: '/search', search: next, hash: hash || undefined }
+  }
+
+  // /settings with tmdb/proxy/cache -> /connections?tab=aux or /ops?tab=cache
+  if (pathname === '/settings') {
+    if (query.section === 'tmdb' || query.section === 'proxy' || query.tab === 'tmdb' || query.tab === 'proxy' || query.connectionKind === 'tmdb') {
+      const next: Record<string, string> = { ...query, tab: 'aux' }
+      delete next.section
+      return { pathname: '/connections', search: next, hash: hash || undefined }
+    }
+    if (query.tab === 'cache' || ((!query.tab || query.tab === 'general') && query.section === 'cache')) {
+      const next: Record<string, string> = { ...query, tab: 'cache' }
+      delete next.section
+      return { pathname: '/ops', search: next, hash: hash || undefined }
+    }
+    const oldMap: Record<string, string> = {
+      access: 'general',
+      library: 'naming',
+      classification: 'naming',
+      automation: 'automation',
+      account: 'security',
+      security: 'security',
+      mobile: 'mobile',
+      api: 'api',
+      general: 'general',
+      naming: 'naming',
+      about: 'about',
+    }
+    const tab = query.tab || ''
+    const section = query.section || ''
+    const resolvedTab = oldMap[(!tab || tab === 'general') && oldMap[section] ? section : tab] || 'general'
+    const next: Record<string, string> = { ...query, tab: resolvedTab }
+    if (oldMap[section]) delete next.section
+    if (!sameSearch(query, next)) {
+      return { pathname: '/settings', search: next, hash: hash || undefined }
+    }
+    return null
+  }
+
+  // /organize legacy tab=library or assetId without tab
+  if (pathname === '/organize' && (query.tab === 'library' || (!query.tab && query.assetId))) {
+    return {
+      pathname: '/organize',
+      search: { ...query, tab: query.assetId ? 'assets' : 'candidates' },
+      hash: hash || undefined,
+    }
+  }
+
+  // Default tab normalization for multi-tab workspaces
+  const ws = WORKSPACES.find((w) => w.path === pathname)
+  if (ws && ws.tabs.length > 0) {
+    const valid = ws.tabs.some((t) => t.id === query.tab)
+    if (!valid) {
+      return {
+        pathname: ws.path,
+        search: { ...query, tab: ws.tabs[0]!.id },
+        hash: hash || undefined,
+      }
+    }
+  }
+
+  return null
+}
+
+/**
+ * Validates that a redirect query parameter is strictly a safe in-app relative path.
+ */
+export function sanitizeRedirectPath(raw: string | null | undefined, fallback = '/dashboard'): string {
+  if (!raw) return fallback
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/login')) {
+    return fallback
+  }
+  return trimmed
+}

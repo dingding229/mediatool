@@ -1,0 +1,182 @@
+import { useEffect } from 'react'
+import {
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  Outlet,
+  redirect,
+  useNavigate,
+  useRouterState,
+} from '@tanstack/react-router'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { getAuthSession } from '@/api/auth'
+import { SESSION_EXPIRED_EVENT } from '@/api/client'
+import { queryKeys } from '@/api/query-client'
+import { LoadingSkeleton } from '@/components/common/StateViews'
+import { AppShell } from '@/components/layout/AppShell'
+import { WORKSPACES } from '@/navigation/pages'
+import { LoginPage } from '@/pages/LoginPage'
+import { MigratingWorkspacePage } from '@/pages/MigratingWorkspacePage'
+import { NotFoundPage } from '@/pages/NotFoundPage'
+import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
+import { resolveRedirect } from '@/router/redirects'
+
+export interface RouterContext {
+  queryClient: QueryClient
+}
+
+function RootLayout() {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const location = useRouterState({ select: (s) => s.location })
+
+  useEffect(() => {
+    const onExpired = () => {
+      queryClient.setQueryData(queryKeys.auth.session, null)
+      const current = `${location.pathname}${location.searchStr || ''}${location.hash || ''}`
+      if (!location.pathname.startsWith('/login')) {
+        void navigate({
+          to: '/login',
+          search: { expired: '1', redirect: current } as never,
+          replace: true,
+        })
+      }
+    }
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired)
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired)
+  }, [location.hash, location.pathname, location.searchStr, navigate, queryClient])
+
+  return <Outlet />
+}
+
+function ProtectedShell() {
+  const navigate = useNavigate()
+  const location = useRouterState({ select: (s) => s.location })
+  const sessionQuery = useQuery({
+    queryKey: queryKeys.auth.session,
+    queryFn: getAuthSession,
+    staleTime: 60_000,
+  })
+
+  useEffect(() => {
+    if (sessionQuery.isLoading) return
+    const session = sessionQuery.data
+    if (!session?.authenticated) {
+      const target = `${location.pathname}${location.searchStr || ''}${location.hash || ''}`
+      void navigate({
+        to: '/login',
+        search: { redirect: target } as never,
+        replace: true,
+      })
+      return
+    }
+    if (session.account.mustChangePassword && location.pathname !== '/reset-password') {
+      void navigate({ to: '/reset-password', replace: true })
+    }
+  }, [location.hash, location.pathname, location.searchStr, navigate, sessionQuery.data, sessionQuery.isLoading])
+
+  if (sessionQuery.isLoading) {
+    return (
+      <div className="min-h-screen bg-background p-6">
+        <div className="mx-auto max-w-[1440px]">
+          <LoadingSkeleton rows={5} cards={4} />
+        </div>
+      </div>
+    )
+  }
+
+  if (!sessionQuery.data?.authenticated) {
+    return null
+  }
+
+  return (
+    <AppShell>
+      <Outlet />
+    </AppShell>
+  )
+}
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
+  beforeLoad: ({ location }) => {
+    const redirected = resolveRedirect(location.pathname, location.search as Record<string, unknown>, location.hash)
+    if (redirected) {
+      throw redirect({
+        to: redirected.pathname as never,
+        search: (redirected.search ?? {}) as never,
+        hash: redirected.hash,
+        replace: true,
+      })
+    }
+  },
+  component: RootLayout,
+  notFoundComponent: () => (
+    <div className="min-h-screen bg-background px-4 py-12 text-foreground">
+      <NotFoundPage />
+    </div>
+  ),
+})
+
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/login',
+  component: LoginPage,
+})
+
+const resetPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/reset-password',
+  component: ResetPasswordPage,
+})
+
+const protectedLayoutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: 'protected',
+  component: ProtectedShell,
+})
+
+const workspaceRoutes = WORKSPACES.map((ws) =>
+  createRoute({
+    getParentRoute: () => protectedLayoutRoute,
+    path: ws.path,
+    component: () => <MigratingWorkspacePage workspace={ws} />,
+  }),
+)
+
+const searchResultsRoute = createRoute({
+  getParentRoute: () => protectedLayoutRoute,
+  path: '/search/results/$id',
+  component: () => <MigratingWorkspacePage workspace={WORKSPACES.find((w) => w.id === 'search')!} />,
+})
+
+const pluginDetailRoute = createRoute({
+  getParentRoute: () => protectedLayoutRoute,
+  path: '/plugins/$id',
+  component: () => <MigratingWorkspacePage workspace={WORKSPACES.find((w) => w.id === 'plugins')!} />,
+})
+
+const pluginSurfaceRoute = createRoute({
+  getParentRoute: () => protectedLayoutRoute,
+  path: '/plugins/$id/pages/$key',
+  component: () => <MigratingWorkspacePage workspace={WORKSPACES.find((w) => w.id === 'plugins')!} />,
+})
+
+const routeTree = rootRoute.addChildren([
+  loginRoute,
+  resetPasswordRoute,
+  protectedLayoutRoute.addChildren([...workspaceRoutes, searchResultsRoute, pluginDetailRoute, pluginSurfaceRoute]),
+])
+
+export function createAppRouter(queryClient: QueryClient) {
+  return createRouter({
+    routeTree,
+    context: { queryClient },
+    scrollRestoration: true,
+    defaultPreload: 'intent',
+  })
+}
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: ReturnType<typeof createAppRouter>
+  }
+}
