@@ -55,12 +55,14 @@ export async function listFiles(params: {
     },
   })
   const data = unwrap(res)
-  const record = (data ?? {}) as Record<string, unknown>
-  const rawItems = Array.isArray(record.items)
-    ? record.items
-    : Array.isArray(record.entries)
-      ? record.entries
-      : []
+  const record = (data && !Array.isArray(data) ? data : {}) as Record<string, unknown>
+  const rawItems = Array.isArray(data)
+    ? data
+    : Array.isArray(record.items)
+      ? record.items
+      : Array.isArray(record.entries)
+        ? record.entries
+        : []
   const items = rawItems
     .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
     .map(mapFileEntry)

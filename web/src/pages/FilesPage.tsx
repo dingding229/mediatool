@@ -101,7 +101,7 @@ export function FilesPage() {
   const filesQuery = useQuery({
     queryKey: queryKeys.files.list(activeConnId, effectivePath, page),
     queryFn: () => listFiles({ connectionId: activeConnId, path: effectivePath, page, pageSize: PAGE_SIZE }),
-    enabled: tab === 'browser' && Boolean(activeConnId),
+    enabled: tab === 'browser' && Boolean(activeRoot),
   })
 
   const preflightQuery = useQuery({
