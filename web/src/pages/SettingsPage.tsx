@@ -96,8 +96,7 @@ export function SettingsPage() {
   })
 
   useEffect(() => {
-    const val = (accessQuery.data as { value?: { managementUrl?: string; memberUrl?: string; playbackUrl?: string } } | undefined)
-      ?.value
+    const val = accessQuery.data?.value
     if (val) {
       setManagementUrl(val.managementUrl || '')
       setMemberUrl(val.memberUrl || '')
@@ -151,7 +150,7 @@ export function SettingsPage() {
   const saveAccessMutation = useMutation({
     mutationFn: () =>
       saveAccessSettings({
-        revision: (accessQuery.data as { revision?: number } | undefined)?.revision ?? 1,
+        revision: accessQuery.data?.revision ?? 1,
         value: {
           managementUrl: managementUrl.trim(),
           memberUrl: memberUrl.trim(),
@@ -226,20 +225,16 @@ export function SettingsPage() {
     mutationFn: (nextEnabled: boolean) =>
       saveIdleUpdateSettings({
         enabled: nextEnabled,
-        revision: (idleUpdateQuery.data as { revision?: number } | undefined)?.revision ?? 1,
-      } as Parameters<typeof saveIdleUpdateSettings>[0]),
+        revision: idleUpdateQuery.data?.revision ?? 1,
+      }),
     onSuccess: (_data, nextEnabled) => {
       toast.success(nextEnabled ? '已开启闲时自动更新' : '已关闭闲时自动更新')
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings.idleUpdate })
     },
   })
 
-  const onlineAvailable = Boolean(
-    (onlineUpdateQuery.data as { available?: boolean } | undefined)?.available,
-  )
-  const idleEnabled = Boolean(
-    (idleUpdateQuery.data as { enabled?: boolean } | undefined)?.enabled,
-  )
+  const onlineAvailable = Boolean(onlineUpdateQuery.data?.available)
+  const idleEnabled = Boolean(idleUpdateQuery.data?.enabled)
   const apiKeys = apiKeysQuery.data ?? []
 
   return (
@@ -589,7 +584,7 @@ export function SettingsPage() {
               <div>
                 <CardTitle>当前版本与更新检查</CardTitle>
                 <CardDescription>
-                  版本：{(versionQuery.data as { version?: string } | undefined)?.version || 'dev'}
+                  版本：{versionQuery.data?.version || 'dev'}
                 </CardDescription>
               </div>
               <AsyncActionButton
@@ -603,9 +598,9 @@ export function SettingsPage() {
               </AsyncActionButton>
             </CardHeader>
             <CardContent className="text-xs text-muted-foreground">
-              {(updatesQuery.data as { hasUpdate?: boolean; latestVersion?: string } | undefined)?.hasUpdate ? (
+              {updatesQuery.data?.hasUpdate ? (
                 <Badge variant="warning">
-                  发现新版本：{(updatesQuery.data as { latestVersion?: string }).latestVersion}
+                  发现新版本：{updatesQuery.data.noticeVersion || updatesQuery.data.result?.latest?.version || '新版本'}
                 </Badge>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">

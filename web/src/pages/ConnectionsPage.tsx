@@ -172,8 +172,13 @@ export function ConnectionsPage() {
     setEditorOpen(true)
   }
 
+  const resolveConnectionKind = (raw: string): ConnectionKind => {
+    const known: readonly ConnectionKind[] = ['open115', 'clouddrive2', 'qbittorrent', 'tmdb', 'telegram']
+    return known.find((k) => k === raw) ?? 'clouddrive2'
+  }
+
   const openEditDialog = (record: ConnectionRecord) => {
-    const kind = (Object.hasOwn(KIND_META, record.kind) ? record.kind : 'clouddrive2') as ConnectionKind
+    const kind = resolveConnectionKind(record.kind)
     setEditingRecord(record)
     setEditorKind(kind)
     setName(record.name)
@@ -255,7 +260,7 @@ export function ConnectionsPage() {
   const byKinds = (kinds: string[]) => allConnections.filter((c) => kinds.includes(c.kind))
 
   const renderConnectionCard = (conn: ConnectionRecord, options?: { allowTest?: boolean; is115?: boolean }) => {
-    const meta = KIND_META[conn.kind as ConnectionKind]
+    const meta = KIND_META[resolveConnectionKind(conn.kind)]
     const result = checkResults[conn.id]
     const testingThis = testMutation.isPending && testMutation.variables === conn.id
     const failedResult = result && !result.passed ? result : null

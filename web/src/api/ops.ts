@@ -1,8 +1,12 @@
 import { CSRF_HEADER, openapiClient, unwrap, type components, type paths } from './client'
 
 export type JobItem = components['schemas']['modules_jobs_Job']
+export type JobDetailItem = components['schemas']['modules_jobs_Detail']
+export type JobsPageResponse = components['schemas']['modules_jobs_Page']
 export type OpsBackup = components['schemas']['modules_maintenance_Backup']
 export type OpsAlert = components['schemas']['modules_maintenance_Alert']
+export type WebRestoreRecord = components['schemas']['modules_maintenance_WebRestore']
+export type CacheEntry = components['schemas']['modules_cacheview_Entry']
 
 export type OpsOverviewResponse = NonNullable<
   paths['/api/v1/ops']['get']['responses']['200']['content']['application/json']['data']
@@ -25,6 +29,108 @@ export type SystemStatusResponse = NonNullable<
 export type CachePageResponse = NonNullable<
   paths['/api/v1/cache/{kind}']['get']['responses']['200']['content']['application/json']['data']
 >
+
+export interface LogEntryView {
+  time: string
+  displayTime: string
+  level: string
+  module: string
+  message: string
+  isHttp: boolean
+  method?: string
+  url?: string
+  status?: number
+  durationMs?: number
+  location?: string
+  clientIp?: string
+  requestId?: string
+  summary: string
+  rawJson: string
+  hasExtra: boolean
+}
+
+function asNonEmptyString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+export function formatLogTimestamp(iso: string): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+/**
+ * Maps a raw Go slog JSON log record from /api/v1/logs/query into a structured view.
+ * Preserves raw administrator values (full URL, 302 Location, etc.) per 2026-10-12 rule.
+ */
+export function mapLogEntry(raw: Record<string, unknown> | null | undefined): LogEntryView {
+  const row = raw && typeof raw === 'object' ? raw : {}
+  const time = asNonEmptyString(row.time) || asNonEmptyString(row.timestamp)
+  const level = (asNonEmptyString(row.level) || 'INFO').toUpperCase()
+  const module =
+    asNonEmptyString(row.module) ||
+    asNonEmptyString(row.component) ||
+    asNonEmptyString(row.provider) ||
+    'app'
+  const message = asNonEmptyString(row.msg) || asNonEmptyString(row.message) || ''
+  const method = asNonEmptyString(row.method) || undefined
+  const url = asNonEmptyString(row.url) || asNonEmptyString(row.path) || undefined
+  const status = asFiniteNumber(row.status)
+  const durationMs = asFiniteNumber(row.durationMs)
+  const location = asNonEmptyString(row.location) || undefined
+  const clientIp = asNonEmptyString(row.clientIp) || undefined
+  const requestId = asNonEmptyString(row.requestId) || undefined
+
+  const isHttp = Boolean(method || url || status !== undefined)
+  let summary = message
+  if (isHttp) {
+    const parts: string[] = []
+    if (method) parts.push(method)
+    if (url) parts.push(url)
+    if (status !== undefined) parts.push(String(status))
+    if (durationMs !== undefined) parts.push(`${durationMs}ms`)
+    if (location) parts.push(`→ ${location}`)
+    summary = parts.join(' ') || message || 'HTTP request'
+  } else if (!summary) {
+    const errText = asNonEmptyString(row.error) || asNonEmptyString(row.err)
+    summary = errText || '(无消息正文)'
+  }
+
+  let rawJson = ''
+  try {
+    rawJson = JSON.stringify(row, null, 2)
+  } catch {
+    rawJson = String(row)
+  }
+
+  const coreKeys = new Set(['time', 'timestamp', 'level', 'module', 'msg', 'message'])
+  const extraKeys = Object.keys(row).filter((k) => !coreKeys.has(k) && row[k] !== '' && row[k] !== null && row[k] !== undefined)
+
+  return {
+    time,
+    displayTime: formatLogTimestamp(time),
+    level,
+    module,
+    message,
+    isHttp,
+    method,
+    url,
+    status,
+    durationMs,
+    location,
+    clientIp,
+    requestId,
+    summary,
+    rawJson,
+    hasExtra: extraKeys.length > 0 || summary.length > 140,
+  }
+}
 
 export interface RestoreStatusLabel {
   label: string
@@ -110,9 +216,9 @@ export async function acknowledgeOpsAlert(code: string) {
   return unwrap(res)
 }
 
-export async function listOpsRestores() {
+export async function listOpsRestores(): Promise<WebRestoreRecord[]> {
   const res = await openapiClient.GET('/api/v1/ops/restores')
-  return unwrap(res)
+  return unwrap(res) ?? []
 }
 
 export async function queryLogs(params?: {

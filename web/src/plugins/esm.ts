@@ -15,7 +15,8 @@ const modules = import.meta.glob<{ default: PluginSurfaceComponent }>(
 
 interface InventoryManifest {
   id: string
-  ui?: { mode?: string; entry?: string }
+  name?: string
+  ui?: { mode?: string; entry?: string; sidebar?: Array<{ page: string; title?: string }> }
   permissions?: Array<{ scope?: string }>
 }
 
@@ -30,6 +31,10 @@ interface PluginInventory {
 }
 
 const typedInventory = inventory as unknown as PluginInventory
+
+export function getPluginSidebarManifests(): InventoryManifest[] {
+  return typedInventory.manifests
+}
 
 /**
  * Loads a build-time bundled React plugin ESM surface strictly from the immutable

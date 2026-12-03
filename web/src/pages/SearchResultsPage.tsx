@@ -19,6 +19,7 @@ import { queryKeys } from '@/api/query-client'
 import {
   classifySearchSubmitError,
   getSearchRun,
+  parseRunMedia,
   searchTmdbMedia,
   startSearchRun,
   updateSearchRunMedia,
@@ -58,21 +59,6 @@ function formatBytes(bytes: number): string {
     i += 1
   }
   return `${v.toFixed(i >= 2 ? 2 : 0)} ${units[i]}`
-}
-
-function parseRunMedia(raw: unknown): MetadataItem | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const r = raw as Record<string, unknown>
-  if (typeof r.id !== 'number' || r.id <= 0 || typeof r.title !== 'string') return null
-  return {
-    id: r.id,
-    title: r.title,
-    originalTitle: typeof r.originalTitle === 'string' ? r.originalTitle : '',
-    mediaType: typeof r.mediaType === 'string' ? r.mediaType : 'movie',
-    year: typeof r.year === 'string' ? r.year : String(r.year ?? ''),
-    overview: typeof r.overview === 'string' ? r.overview : '',
-    posterPath: typeof r.posterPath === 'string' ? r.posterPath : '',
-  }
 }
 
 export function SearchResultsPage() {

@@ -27,6 +27,7 @@ type Item struct {
 	MediaType    string `json:"mediaType"`
 	Overview     string `json:"overview"`
 	Poster       string `json:"poster"`
+	Backdrop     string `json:"backdrop,omitempty"`
 	FilePath     string `json:"filePath,omitempty"`
 	State        string `json:"state,omitempty"`
 	Season       *int   `json:"season,omitempty"`

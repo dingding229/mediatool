@@ -7673,6 +7673,7 @@ export interface components {
             width: number;
         };
         modules_catalog_Item: {
+            backdrop?: string;
             category?: string;
             categoryId?: string;
             episode?: number | null;
@@ -10623,10 +10624,21 @@ export interface components {
                         enabled: boolean;
                         iconUrl: string;
                         message: string;
-                        /** @description 真实开放JSON值（动态插件、元数据或数据库单元格），不代表固定DTO缺少字段定义。 */
                         metrics: {
-                            [key: string]: unknown;
-                        } | unknown[] | string | number | boolean | null;
+                            bonus?: number | null;
+                            downloaded?: number | null;
+                            level?: string;
+                            notes?: string[] | null;
+                            partial?: boolean;
+                            ratio?: number | null;
+                            seeding?: number | null;
+                            seedingBytes?: number | null;
+                            seedingComplete?: boolean;
+                            /** Format: int64 */
+                            seedingPages?: number;
+                            uploaded?: number | null;
+                            username?: string;
+                        } | null;
                         name: string;
                         stale: boolean;
                         state: string;
@@ -12803,10 +12815,17 @@ export interface components {
             content: {
                 "application/json": {
                     data: {
-                        [key: string]: {
-                            [key: string]: unknown;
-                        } | unknown[] | string | number | boolean | null;
-                    } | null;
+                        capabilities: components["schemas"]["modules_filemanager_Capabilities"];
+                        items: components["schemas"]["modules_filemanager_File"][] | null;
+                        /** Format: int64 */
+                        limit: number;
+                        /** Format: int64 */
+                        offset: number;
+                        path: string;
+                        root: components["schemas"]["modules_filemanager_Root"];
+                        /** Format: int64 */
+                        total: number;
+                    };
                 };
             };
         };

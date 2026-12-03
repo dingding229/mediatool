@@ -788,24 +788,105 @@
                         "type": "string"
                       },
                       "metrics": {
-                        "description": "真实开放JSON值（动态插件、元数据或数据库单元格），不代表固定DTO缺少字段定义。",
-                        "oneOf": [
+                        "anyOf": [
                           {
-                            "additionalProperties": true,
+                            "additionalProperties": false,
+                            "properties": {
+                              "bonus": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "downloaded": {
+                                "anyOf": [
+                                  {
+                                    "format": "int64",
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "level": {
+                                "type": "string"
+                              },
+                              "notes": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "partial": {
+                                "type": "boolean"
+                              },
+                              "ratio": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "seeding": {
+                                "anyOf": [
+                                  {
+                                    "format": "int64",
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "seedingBytes": {
+                                "anyOf": [
+                                  {
+                                    "format": "int64",
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "seedingComplete": {
+                                "type": "boolean"
+                              },
+                              "seedingPages": {
+                                "format": "int64",
+                                "type": "integer"
+                              },
+                              "uploaded": {
+                                "anyOf": [
+                                  {
+                                    "format": "int64",
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "username": {
+                                "type": "string"
+                              }
+                            },
                             "type": "object"
-                          },
-                          {
-                            "items": {},
-                            "type": "array"
-                          },
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "boolean"
                           },
                           {
                             "type": "null"
@@ -5501,35 +5582,53 @@
               "additionalProperties": false,
               "properties": {
                 "data": {
-                  "additionalProperties": {
-                    "description": "真实开放JSON值（动态插件、元数据或数据库单元格），不代表固定DTO缺少字段定义。",
-                    "oneOf": [
-                      {
-                        "additionalProperties": true,
-                        "type": "object"
-                      },
-                      {
-                        "items": {},
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                  "additionalProperties": false,
+                  "properties": {
+                    "capabilities": {
+                      "$ref": "#/components/schemas/modules_filemanager_Capabilities"
+                    },
+                    "items": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "$ref": "#/components/schemas/modules_filemanager_File"
+                          },
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "limit": {
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "$ref": "#/components/schemas/modules_filemanager_Root"
+                    },
+                    "total": {
+                      "format": "int64",
+                      "type": "integer"
+                    }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "required": [
+                    "root",
+                    "capabilities",
+                    "path",
+                    "items",
+                    "total",
+                    "offset",
+                    "limit"
+                  ],
+                  "type": "object"
                 }
               },
               "required": [
@@ -21397,6 +21496,9 @@
       "modules_catalog_Item": {
         "additionalProperties": false,
         "properties": {
+          "backdrop": {
+            "type": "string"
+          },
           "category": {
             "type": "string"
           },

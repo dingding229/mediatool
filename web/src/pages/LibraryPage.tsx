@@ -356,7 +356,7 @@ export function LibraryPage() {
         />
       ) : (
         <>
-          <div className={POSTER_WALL_GRID_CLASS}>
+          <div data-testid="library-poster-grid" className={POSTER_WALL_GRID_CLASS}>
             {items.map((item, idx) => {
               const isSeries = isDrillableSeries(item)
               return (
@@ -407,11 +407,15 @@ export function LibraryPage() {
                     </div>
                   </div>
 
-                  <div className="space-y-1 p-2.5">
-                    <div className="truncate text-[13px] font-semibold text-foreground">{item.title}</div>
-                    <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground tabular-nums">
-                      <span>{[item.year, item.resolution].filter(Boolean).join(' · ') || item.category || '已入库'}</span>
-                      {item.episodeCount ? <span>{item.episodeCount} 集</span> : null}
+                  <div className="space-y-0.5 px-2 py-1.5">
+                    <div className="truncate text-xs font-medium leading-snug text-foreground" title={item.title}>
+                      {item.title}
+                    </div>
+                    <div className="flex items-center justify-between gap-1 text-[10px] leading-tight text-muted-foreground tabular-nums">
+                      <span className="truncate">
+                        {[item.year, item.resolution].filter(Boolean).join(' · ') || item.category || '已入库'}
+                      </span>
+                      {item.episodeCount ? <span className="shrink-0">{item.episodeCount} 集</span> : null}
                     </div>
                   </div>
                 </button>

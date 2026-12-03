@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { POSTER_WALL_GRID_CLASS } from './library'
+import { computePosterWallColumns, POSTER_WALL_GRID_CLASS } from './library'
 import { isDrillableSeries } from '@/pages/LibraryPage'
 
-describe('Library poster wall & series hierarchy navigation (S1-14)', () => {
-  it('defines responsive poster wall column breakpoints for mobile, 1280, and 1440', () => {
-    expect(POSTER_WALL_GRID_CLASS).toContain('grid-cols-2')
-    expect(POSTER_WALL_GRID_CLASS).toContain('lg:grid-cols-5')
-    expect(POSTER_WALL_GRID_CLASS).toContain('xl:grid-cols-6')
+describe('Library poster wall & series hierarchy navigation (S1-14 / S7 #1)', () => {
+  it('defines compact auto-fill poster wall grid matching 1440/1280/768/375 column targets', () => {
+    expect(POSTER_WALL_GRID_CLASS).toContain('repeat(auto-fill,minmax(')
+    expect(computePosterWallColumns(1440)).toBe(8)
+    expect(computePosterWallColumns(1280)).toBe(7)
+    expect(computePosterWallColumns(768)).toBe(4)
+    expect(computePosterWallColumns(375)).toBe(3)
   })
 
   it('distinguishes drillable series/seasons from terminal movies and episodes', () => {

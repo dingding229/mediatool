@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { logoutAdministrator } from '@/api/auth'
 import { uiSurfaces } from '@/api/plugins'
-import pluginInventory from '../../../../internal/modules/plugins/v2/library.json'
+import { getPluginSidebarManifests } from '@/plugins/esm'
 import { queryKeys } from '@/api/query-client'
 import { getBuildInfo, getDashboardSummary, getUpdateState } from '@/api/system'
 import { Badge } from '@/components/ui/badge'
@@ -70,13 +70,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const pluginNavEntries = useMemo(() => {
     const items = pluginSurfacesQuery.data ?? []
-    const manifests = (pluginInventory as unknown as {
-      manifests: Array<{
-        id: string
-        name?: string
-        ui?: { sidebar?: Array<{ page: string; title?: string }> }
-      }>
-    }).manifests
+    const manifests = getPluginSidebarManifests()
     return items.flatMap((surface) => {
       const m = manifests.find((x) => x.id === surface.pluginId)
       const sidebar = m?.ui?.sidebar ?? []

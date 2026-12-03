@@ -62,6 +62,7 @@ export function parseRetryAfter(headerValue: string | null | undefined): number 
 
 export function formatApiError(err: unknown): {
   message: string
+  status?: number
   code?: string
   reason?: string
   requestId?: string
@@ -70,6 +71,7 @@ export function formatApiError(err: unknown): {
   if (err instanceof APIError) {
     return {
       message: err.message || '请求失败，请稍后重试',
+      status: err.status || undefined,
       code: err.code,
       reason: err.reason,
       requestId: err.requestId || undefined,

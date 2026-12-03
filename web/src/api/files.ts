@@ -3,6 +3,10 @@ import { CSRF_HEADER, openapiClient, unwrap, type components, type ListPage, typ
 export type FileRoot = components['schemas']['modules_filemanager_Root']
 export type FileOperationPlan = components['schemas']['modules_filemanager_Plan']
 export type FileOperationResult = components['schemas']['modules_filemanager_Result']
+export type FileManagerEntry = components['schemas']['modules_filemanager_File']
+export type FileListResponse = NonNullable<
+  paths['/api/v1/files']['get']['responses']['200']['content']['application/json']['data']
+>
 
 export type FilePreviewInput =
   paths['/api/v1/files/preview']['post']['requestBody']['content']['application/json']
@@ -22,14 +26,27 @@ export interface FileEntry {
   modifiedAt?: string
 }
 
-function mapFileEntry(raw: Record<string, unknown>): FileEntry {
+/**
+ * Normalizes a browse path to backend filemanager.Relative() contract:
+ * root is empty string '' (never leading '/'), subpaths have no leading/trailing '/'.
+ */
+export function normalizeRelativeBrowsePath(raw?: string): string {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed || trimmed === '/' || trimmed === '.') return ''
+  return trimmed.replace(/^\/+/, '').replace(/\/+$/, '')
+}
+
+export function mapFileEntry(raw: FileManagerEntry): FileEntry {
   return {
-    id: String(raw.id ?? raw.fileId ?? raw.path ?? raw.name ?? ''),
-    name: String(raw.name ?? ''),
-    path: String(raw.path ?? ''),
-    isDir: Boolean(raw.isDir ?? raw.dir ?? raw.type === 'dir' ?? raw.kind === 'dir'),
+    id: raw.id || raw.path || raw.name,
+    name: raw.name,
+    path: normalizeRelativeBrowsePath(raw.path),
+    isDir: Boolean(raw.directory),
     size: typeof raw.size === 'number' ? raw.size : 0,
-    modifiedAt: typeof raw.modifiedAt === 'string' ? raw.modifiedAt : undefined,
+    modifiedAt:
+      typeof raw.modified === 'number' && raw.modified > 0
+        ? new Date(raw.modified * 1000).toISOString()
+        : undefined,
   }
 }
 
@@ -44,35 +61,29 @@ export async function listFiles(params: {
   page?: number
   pageSize?: number
 }): Promise<ListPage<FileEntry> & { currentPath: string }> {
+  const relPath = normalizeRelativeBrowsePath(params.path)
   const res = await openapiClient.GET('/api/v1/files', {
     params: {
       query: {
         connectionId: params.connectionId || undefined,
-        path: params.path || '/',
+        path: relPath || undefined,
         page: params.page ?? 1,
         pageSize: params.pageSize ?? 50,
       },
     },
   })
   const data = unwrap(res)
-  const record = (data && !Array.isArray(data) ? data : {}) as Record<string, unknown>
-  const rawItems = Array.isArray(data)
-    ? data
-    : Array.isArray(record.items)
-      ? record.items
-      : Array.isArray(record.entries)
-        ? record.entries
-        : []
-  const items = rawItems
-    .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
-    .map(mapFileEntry)
-  const total = typeof record.total === 'number' ? record.total : items.length
-  const currentPath = typeof record.path === 'string' ? record.path : params.path || '/'
+  const rawItems = data.items ?? []
+  const items = rawItems.map(mapFileEntry)
+  const total = typeof data.total === 'number' ? data.total : items.length
+  const pageSize = typeof data.limit === 'number' && data.limit > 0 ? data.limit : params.pageSize ?? 50
+  const offset = typeof data.offset === 'number' && data.offset >= 0 ? data.offset : 0
+  const currentPath = normalizeRelativeBrowsePath(data.path)
   return {
     items,
     total,
-    page: typeof record.page === 'number' ? record.page : params.page ?? 1,
-    pageSize: typeof record.pageSize === 'number' ? record.pageSize : params.pageSize ?? 50,
+    page: Math.floor(offset / pageSize) + 1,
+    pageSize,
     currentPath,
   }
 }

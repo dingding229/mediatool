@@ -30,10 +30,9 @@ import {
   listCache,
   listJobs,
   listOpsRestores,
+  mapLogEntry,
   queryLogs,
   setLogLevel,
-  type OpsAlert,
-  type OpsBackup,
 } from '@/api/ops'
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
@@ -225,22 +224,13 @@ export function OpsPage() {
     },
   })
 
-  const jobsItems =
-    ((jobsQuery.data as { items?: Array<{ id: string; kind: string; state?: string; attempts?: number; maxAttempts?: number; lastError?: string; createdAt?: string }> } | undefined)
-      ?.items ?? [])
-  const backups =
-    ((overviewQuery.data as { backups?: OpsBackup[] } | undefined)?.backups ?? [])
-  const alerts =
-    ((overviewQuery.data as { alerts?: OpsAlert[] } | undefined)?.alerts ?? [])
-  const restores =
-    ((restoresQuery.data as { items?: Array<{ id: string; state?: string; backupId?: string; createdAt?: string; message?: string; preSnapshotId?: string }> } | undefined)
-      ?.items ?? [])
-  const logEntries =
-    ((logsQuery.data as { items?: Array<{ timestamp?: string; level?: string; module?: string; message?: string; raw?: string }> } | undefined)
-      ?.items ?? [])
-  const cacheItems =
-    ((cacheQuery.data as { items?: Array<{ id: string; key?: string; title?: string; updatedAt?: string; expiresAt?: string }> } | undefined)
-      ?.items ?? [])
+  const jobsItems = jobsQuery.data?.items ?? []
+  const backups = overviewQuery.data?.backups ?? []
+  const alerts = overviewQuery.data?.alerts ?? []
+  const restores = restoresQuery.data ?? []
+  const logEntries = (logsQuery.data?.items ?? []).map((item) => mapLogEntry(item))
+  const cacheItems = cacheQuery.data?.items ?? []
+  const trendPoints = trendsQuery.data ?? []
 
   return (
     <div className="space-y-5">
@@ -393,7 +383,7 @@ export function OpsPage() {
                 <CardDescription>近 {trendHours} 小时宿主机资源与请求延迟采样汇总</CardDescription>
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground">
-                采样点总数：{((trendsQuery.data as { points?: unknown[] } | undefined)?.points ?? []).length} 个
+                采样点总数：{trendPoints.length} 个
               </CardContent>
             </Card>
           )}
@@ -495,7 +485,7 @@ export function OpsPage() {
                               </div>
                               <div className="text-muted-foreground">
                                 目标备份：{r.backupId || '—'}
-                                {r.preSnapshotId ? ` · 恢复前快照：${r.preSnapshotId}` : ''}
+                                {r.snapshotId ? ` · 恢复前快照：${r.snapshotId}` : ''}
                               </div>
                               {r.message && <div className="text-foreground">{r.message}</div>}
                             </div>
@@ -604,15 +594,71 @@ export function OpsPage() {
           ) : logEntries.length === 0 ? (
             <EmptyState icon={FileText} title="暂无匹配日志" description="当前筛选条件下没有日志记录。" />
           ) : (
-            <div className="max-h-[540px] divide-y divide-border overflow-y-auto rounded-xl border border-border bg-card font-mono text-[11px]">
+            <div
+              data-testid="ops-logs-list"
+              className="max-h-[540px] divide-y divide-border overflow-y-auto rounded-xl border border-border bg-card font-mono text-[11px]"
+            >
               {logEntries.map((entry, idx) => (
-                <div key={`${entry.timestamp ?? idx}-${idx}`} className="space-y-0.5 px-3.5 py-2 break-all">
+                <div
+                  key={`${entry.time || idx}-${idx}`}
+                  data-testid="ops-log-row"
+                  className="space-y-1 px-3.5 py-2.5"
+                >
                   <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                    <span>{entry.timestamp}</span>
-                    {entry.level && <Badge variant="outline">{entry.level}</Badge>}
-                    {entry.module && <span>[{entry.module}]</span>}
+                    <span className="shrink-0 tabular-nums text-foreground/80">{entry.displayTime}</span>
+                    <Badge
+                      variant={
+                        entry.level === 'ERROR'
+                          ? 'destructive'
+                          : entry.level === 'WARN'
+                            ? 'warning'
+                            : 'outline'
+                      }
+                    >
+                      {entry.level}
+                    </Badge>
+                    <span className="shrink-0">[{entry.module}]</span>
+                    {entry.isHttp && entry.method && (
+                      <Badge variant="secondary" className="font-mono text-[10px]">
+                        {entry.method}
+                      </Badge>
+                    )}
+                    {entry.isHttp && entry.status !== undefined && (
+                      <Badge
+                        variant={
+                          entry.status >= 500
+                            ? 'destructive'
+                            : entry.status >= 400
+                              ? 'warning'
+                              : 'success'
+                        }
+                        className="font-mono text-[10px] tabular-nums"
+                      >
+                        {entry.status}
+                      </Badge>
+                    )}
+                    {entry.isHttp && entry.durationMs !== undefined && (
+                      <span className="tabular-nums text-muted-foreground">{entry.durationMs}ms</span>
+                    )}
                   </div>
-                  <div className="text-foreground">{entry.message || entry.raw}</div>
+                  <div className="break-all text-foreground">
+                    {entry.isHttp ? (
+                      <span className="line-clamp-2">
+                        {entry.url || entry.summary}
+                        {entry.location ? ` → ${entry.location}` : ''}
+                      </span>
+                    ) : (
+                      <span className="line-clamp-2">{entry.summary}</span>
+                    )}
+                  </div>
+                  {entry.hasExtra && (
+                    <details className="text-[11px] text-muted-foreground">
+                      <summary className="cursor-pointer hover:text-foreground">展开原始字段</summary>
+                      <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-secondary/50 p-2 text-[10px] text-foreground">
+                        {entry.rawJson}
+                      </pre>
+                    </details>
+                  )}
                 </div>
               ))}
             </div>
@@ -661,7 +707,7 @@ export function OpsPage() {
             <div className="divide-y divide-border rounded-xl border border-border bg-card">
               {cacheItems.map((item) => (
                 <div key={item.id} className="flex items-center justify-between gap-2 px-4 py-2.5 text-xs">
-                  <span className="truncate font-mono text-foreground">{item.title || item.key || item.id}</span>
+                  <span className="truncate font-mono text-foreground">{item.query || item.id}</span>
                   <Button size="sm" variant="outline" onClick={() => setSelectedCacheId(item.id)}>
                     查看详情
                   </Button>

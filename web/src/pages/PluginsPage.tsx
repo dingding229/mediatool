@@ -415,7 +415,7 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
   const inst = detailQuery.data?.instance
   const label = inst ? formatPluginInstanceLabel(inst) : '插件实例'
   const enabled = inst ? isInstanceEnabled(inst) : false
-  const fingerprint = (detailQuery.data as { fingerprint?: string } | undefined)?.fingerprint
+  const fingerprint = detailQuery.data?.fingerprint
 
   const toggleMutation = useMutation({
     mutationFn: (nextEnabled: boolean) =>

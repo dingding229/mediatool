@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { mapReadiness, mapSystemRuntime, type ReadinessPayload, type SystemRuntimePayload } from './system'
+import {
+  mapReadiness,
+  mapSystemRuntime,
+  resolveHeroImages,
+  type ReadinessPayload,
+  type SystemRuntimePayload,
+} from './system'
 
 describe('System API OpenAPI mappers (A1)', () => {
   it('maps real /api/v1/system/runtime server metrics from generated OpenAPI shape', () => {
@@ -71,5 +77,46 @@ describe('System API OpenAPI mappers (A1)', () => {
     expect(items).toHaveLength(2)
     expect(items.find((i) => i.key === 'strm')?.ready).toBe(true)
     expect(items.find((i) => i.key === 'qbittorrent')?.ready).toBe(false)
+  })
+
+  it('resolves dashboard hero backdrop, blurred poster fallback, and gradient fallback (S7 #5)', () => {
+    const withBoth = resolveHeroImages({
+      backdrop: '/api/v1/media/tmdb/image?path=%2Fbd.jpg',
+      poster: '/api/v1/media/tmdb/image?path=%2Fps.jpg',
+    })
+    expect(withBoth).toEqual({
+      backgroundSrc: '/api/v1/media/tmdb/image?path=%2Fbd.jpg',
+      isBlurredPosterFallback: false,
+      posterSrc: '/api/v1/media/tmdb/image?path=%2Fps.jpg',
+    })
+
+    const backdropFailed = resolveHeroImages(
+      {
+        backdrop: '/api/v1/media/tmdb/image?path=%2Fbd.jpg',
+        poster: '/api/v1/media/tmdb/image?path=%2Fps.jpg',
+      },
+      new Set(['/api/v1/media/tmdb/image?path=%2Fbd.jpg']),
+    )
+    expect(backdropFailed).toEqual({
+      backgroundSrc: '/api/v1/media/tmdb/image?path=%2Fps.jpg',
+      isBlurredPosterFallback: true,
+      posterSrc: '/api/v1/media/tmdb/image?path=%2Fps.jpg',
+    })
+
+    const allFailed = resolveHeroImages(
+      {
+        backdrop: '/api/v1/media/tmdb/image?path=%2Fbd.jpg',
+        poster: '/api/v1/media/tmdb/image?path=%2Fps.jpg',
+      },
+      new Set([
+        '/api/v1/media/tmdb/image?path=%2Fbd.jpg',
+        '/api/v1/media/tmdb/image?path=%2Fps.jpg',
+      ]),
+    )
+    expect(allFailed).toEqual({
+      backgroundSrc: undefined,
+      isBlurredPosterFallback: false,
+      posterSrc: undefined,
+    })
   })
 })

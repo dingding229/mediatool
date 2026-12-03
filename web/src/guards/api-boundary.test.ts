@@ -64,6 +64,28 @@ describe('API Layer & Build Boundary Guards', () => {
     expect(violations).toEqual([])
   })
 
+  it('forbids casting API responses with `as` assertions in src/pages/ and src/components/ (S7)', () => {
+    const targetDirs = [resolve(srcRoot, 'pages'), resolve(srcRoot, 'components')]
+    const violations: string[] = []
+    const forbidden = /\bas\s+(?:\{|unknown\b|any\b|Record<|Parameters<)/
+    const routerAllowlist =
+      /location\.search\s*(?:\?\?\s*\{\}\s*\))?\s*as\s+Record<string,\s*unknown>|useParams\(\{\s*strict:\s*false\s*\}\)\s*as\s+\{/
+
+    for (const dir of targetDirs) {
+      for (const file of collectSourceFiles(dir)) {
+        if (/\.(test|spec)\./.test(file)) continue
+        const lines = readFileSync(file, 'utf8').split('\n')
+        lines.forEach((line, idx) => {
+          if (forbidden.test(line) && !routerAllowlist.test(line)) {
+            violations.push(`${file.slice(srcRoot.length + 1)}:${idx + 1}: ${line.trim()}`)
+          }
+        })
+      }
+    }
+
+    expect(violations).toEqual([])
+  })
+
   it('keeps generated OpenAPI TypeScript schema present and index.html free of injected business data', () => {
     expect(existsSync(resolve(srcRoot, 'api/generated/schema.d.ts'))).toBe(true)
     const html = readFileSync(resolve(webRoot, 'index.html'), 'utf8')

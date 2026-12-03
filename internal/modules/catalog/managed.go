@@ -38,7 +38,7 @@ func (e Engine) managed(ctx context.Context, out Page, q, kind, category string)
 	}
 	where := ` WHERE ($1='' OR coalesce(v.metadata->>'title',f.full_path) ILIKE '%'||$1||'%') AND ($2='' OR m.media_type=$2)`
 	args := []any{q, kind}
-	fields := `a.id::text id,coalesce(v.metadata->>'title',regexp_replace(f.full_path,'^.*/','','g')) title,coalesce(v.metadata->>'year','') item_year,coalesce(m.media_type,'unknown') media_type,coalesce(v.metadata->>'overview','') overview,coalesce(m.metadata->>'posterPath','') poster,f.full_path file_path,f.state,b.season,b.episode,CASE WHEN m.media_type='series' THEN 'Episode' ELSE 'Movie' END type`
+	fields := `a.id::text id,coalesce(v.metadata->>'title',regexp_replace(f.full_path,'^.*/','','g')) title,coalesce(v.metadata->>'year','') item_year,coalesce(m.media_type,'unknown') media_type,coalesce(v.metadata->>'overview','') overview,coalesce(m.metadata->>'posterPath','') poster,coalesce(m.metadata->>'backdropPath','') backdrop,f.full_path file_path,f.state,b.season,b.episode,CASE WHEN m.media_type='series' THEN 'Episode' ELSE 'Movie' END type`
 	order := `season NULLS LAST,episode NULLS LAST,id`
 	if parent != "" {
 		parts := strings.Split(parent, "_")
@@ -57,16 +57,16 @@ func (e Engine) managed(ctx context.Context, out Page, q, kind, category string)
 			}
 			args = append(args, n)
 			where += ` AND b.season=$4 AND b.episode IS NOT NULL GROUP BY m.id,b.season,b.episode`
-			fields = `(array_agg(a.id::text ORDER BY (f.state='present') DESC,a.id))[1] id,max(coalesce(v.metadata->>'title',regexp_replace(f.full_path,'^.*/','','g'))) title,max(coalesce(v.metadata->>'year','')) item_year,'series' media_type,max(coalesce(v.metadata->>'overview','')) overview,max(coalesce(m.metadata->>'posterPath','')) poster,(array_agg(f.full_path ORDER BY (f.state='present') DESC,a.id))[1] file_path,CASE WHEN bool_or(f.state='present') THEN 'present' ELSE max(f.state) END state,b.season,b.episode,'Episode' type`
+			fields = `(array_agg(a.id::text ORDER BY (f.state='present') DESC,a.id))[1] id,max(coalesce(v.metadata->>'title',regexp_replace(f.full_path,'^.*/','','g'))) title,max(coalesce(v.metadata->>'year','')) item_year,'series' media_type,max(coalesce(v.metadata->>'overview','')) overview,max(coalesce(m.metadata->>'posterPath','')) poster,max(coalesce(m.metadata->>'backdropPath','')) backdrop,(array_agg(f.full_path ORDER BY (f.state='present') DESC,a.id))[1] file_path,CASE WHEN bool_or(f.state='present') THEN 'present' ELSE max(f.state) END state,b.season,b.episode,'Episode' type`
 		} else {
 			if len(parts) != 2 {
 				return out, ErrInvalid
 			}
-			fields = `'season_'||m.id::text||'_'||b.season id,max(v.metadata->>'title') title,max(coalesce(v.metadata->>'year','')) item_year,'series' media_type,max(coalesce(v.metadata->>'overview','')) overview,max(coalesce(m.metadata->>'posterPath','')) poster,'' file_path,'' state,b.season,NULL::int episode,'Season' type`
+			fields = `'season_'||m.id::text||'_'||b.season id,max(v.metadata->>'title') title,max(coalesce(v.metadata->>'year','')) item_year,'series' media_type,max(coalesce(v.metadata->>'overview','')) overview,max(coalesce(m.metadata->>'posterPath','')) poster,max(coalesce(m.metadata->>'backdropPath','')) backdrop,'' file_path,'' state,b.season,NULL::int episode,'Season' type`
 			where += ` AND b.season IS NOT NULL GROUP BY m.id,b.season`
 		}
 	} else {
-		fields = `CASE WHEN m.media_type='series' THEN 'series_'||m.id::text ELSE a.id::text END id,max(coalesce(v.metadata->>'title',regexp_replace(f.full_path,'^.*/','','g'))) title,max(coalesce(v.metadata->>'year','')) item_year,max(coalesce(m.media_type,'unknown')) media_type,max(coalesce(v.metadata->>'overview','')) overview,max(coalesce(m.metadata->>'posterPath','')) poster,CASE WHEN m.media_type='series' THEN '' ELSE max(f.full_path) END file_path,CASE WHEN m.media_type='series' THEN '' ELSE max(f.state) END state,NULL::int season,NULL::int episode,CASE WHEN m.media_type='series' THEN 'Series' ELSE 'Movie' END type`
+		fields = `CASE WHEN m.media_type='series' THEN 'series_'||m.id::text ELSE a.id::text END id,max(coalesce(v.metadata->>'title',regexp_replace(f.full_path,'^.*/','','g'))) title,max(coalesce(v.metadata->>'year','')) item_year,max(coalesce(m.media_type,'unknown')) media_type,max(coalesce(v.metadata->>'overview','')) overview,max(coalesce(m.metadata->>'posterPath','')) poster,max(coalesce(m.metadata->>'backdropPath','')) backdrop,CASE WHEN m.media_type='series' THEN '' ELSE max(f.full_path) END file_path,CASE WHEN m.media_type='series' THEN '' ELSE max(f.state) END state,NULL::int season,NULL::int episode,CASE WHEN m.media_type='series' THEN 'Series' ELSE 'Movie' END type`
 		where += ` GROUP BY CASE WHEN m.media_type='series' THEN 'series_'||m.id::text ELSE a.id::text END,m.media_type,m.id`
 		order = `title,id`
 	}
@@ -107,15 +107,15 @@ func (e Engine) managed(ctx context.Context, out Page, q, kind, category string)
 		out.WorkTotal = 1
 	}
 	args = append(args, out.PageSize, (out.Page-1)*out.PageSize)
-	rows, err := e.DB.Query(ctx, sql+`SELECT id,title,item_year,media_type,overview,poster,file_path,state,season,episode,type,category_id,catalog_bytes,episode_count,coalesce(resolution,''),version_count FROM entries ORDER BY `+order+fmt.Sprintf(` LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
+	rows, err := e.DB.Query(ctx, sql+`SELECT id,title,item_year,media_type,overview,poster,backdrop,file_path,state,season,episode,type,category_id,catalog_bytes,episode_count,coalesce(resolution,''),version_count FROM entries ORDER BY `+order+fmt.Sprintf(` LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
 	if err != nil {
 		return out, ErrUnavailable
 	}
 	defer rows.Close()
 	for rows.Next() {
 		item := Item{Source: "managed"}
-		var poster string
-		if err = rows.Scan(&item.ID, &item.Title, &item.Year, &item.MediaType, &item.Overview, &poster, &item.FilePath, &item.State, &item.Season, &item.Episode, &item.Type, &item.CategoryID, &item.FileSize, &item.EpisodeCount, &item.Resolution, &item.VersionCount); err != nil {
+		var poster, backdrop string
+		if err = rows.Scan(&item.ID, &item.Title, &item.Year, &item.MediaType, &item.Overview, &poster, &backdrop, &item.FilePath, &item.State, &item.Season, &item.Episode, &item.Type, &item.CategoryID, &item.FileSize, &item.EpisodeCount, &item.Resolution, &item.VersionCount); err != nil {
 			return out, ErrUnavailable
 		}
 		item.Category = "未分类"
@@ -127,6 +127,9 @@ func (e Engine) managed(ctx context.Context, out Page, q, kind, category string)
 		}
 		if safePoster.MatchString(poster) {
 			item.Poster = "/api/v1/media/tmdb/image?path=" + url.QueryEscape(poster)
+		}
+		if safePoster.MatchString(backdrop) {
+			item.Backdrop = "/api/v1/media/tmdb/image?path=" + url.QueryEscape(backdrop)
 		}
 		out.Items = append(out.Items, item)
 	}
@@ -142,9 +145,16 @@ func (e Engine) managed(ctx context.Context, out Page, q, kind, category string)
 	if err != nil {
 		return out, ErrUnavailable
 	}
+	backdrops, err := imageedit.ManagedBackdrop(ctx, e.DB, ids)
+	if err != nil {
+		return out, ErrUnavailable
+	}
 	for i := range out.Items {
 		if p := posters[out.Items[i].ID]; p != "" {
 			out.Items[i].Poster = p
+		}
+		if b := backdrops[out.Items[i].ID]; b != "" {
+			out.Items[i].Backdrop = b
 		}
 	}
 	return out, nil

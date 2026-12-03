@@ -321,17 +321,27 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     await page.route('**/api/v1/files?*', (route) =>
       fulfillTyped(route, '/api/v1/files', 'get', {
         data: {
-          path: '/',
+          root: {
+            id: 'root-115',
+            name: '115 主存储',
+            kind: 'cloud',
+            path: '/115',
+            connectionState: 'ready',
+            revision: 1,
+            capabilities: { read: true, write: true, move: true, recycle: true, readOnly: false, role: 'primary' },
+          },
+          capabilities: { read: true, write: true, move: true, recycle: true, readOnly: false, role: 'primary' },
+          path: '.',
           total: 2,
-          page: 1,
-          pageSize: 50,
+          offset: 0,
+          limit: 50,
           items: [
-            { id: 'f-dir', name: 'Movies', path: '/Movies', isDir: true, size: 0 },
+            { id: 'f-dir', name: 'Movies', path: 'Movies', directory: true, size: 0 },
             {
               id: 'f-1',
               name: 'Dune.Part.Two.2024.mkv',
-              path: '/Dune.Part.Two.2024.mkv',
-              isDir: false,
+              path: 'Dune.Part.Two.2024.mkv',
+              directory: false,
               size: 16 * 1024 ** 3,
             },
           ],

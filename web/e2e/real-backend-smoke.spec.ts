@@ -74,32 +74,43 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await page.getByRole('tab', { name: /目录扫描/ }).click()
     await expect(page.getByRole('button', { name: '发起扫描' })).toBeVisible()
 
-    // 8) 文件（/files）— 创建指向 E2E_FILE_ROOT 的真实 local 存储连接，验证真实磁盘夹具文件渲染后清理
-    const localRootPath = process.env.E2E_FILE_ROOT
-    let createdLocalId = ''
-    if (localRootPath) {
-      const createRes = await page.request.post('/api/v1/integrations', {
-        headers: { 'X-Requested-With': 'media-tool' },
-        data: {
-          kind: 'local',
-          name: 'Smoke-Local-Files',
-          enabled: true,
-          settings: { rootPath: localRootPath },
-          secrets: {},
-        },
-      })
-      if (createRes.ok()) {
-        const body = (await createRes.json()) as { data?: { id?: string } }
-        createdLocalId = body.data?.id ?? ''
+    // 8) 文件（/files）— 强制创建指向 E2E_FILE_ROOT 的真实 local 存储连接，验证列出 roots -> 进入根目录 -> 真实条目数 > 0 并进入子目录
+    const origin = new URL(page.url()).origin
+    const localRootPath = process.env.E2E_FILE_ROOT || '/tmp'
+    const createRes = await page.request.post('/api/v1/integrations', {
+      headers: { 'X-Requested-With': 'media-tool', Origin: origin },
+      data: {
+        kind: 'local',
+        name: 'Smoke-Local-Files',
+        enabled: true,
+        settings: { rootPath: localRootPath },
+        secrets: {},
+      },
+    })
+    expect(createRes.ok(), `create local root failed: ${createRes.status()}`).toBe(true)
+    const createdBody = (await createRes.json()) as { data?: { id?: string } }
+    const createdLocalId = createdBody.data?.id ?? ''
+    expect(createdLocalId).not.toBe('')
+
+    try {
+      const rootsRes = await page.request.get('/api/v1/files/roots')
+      expect(rootsRes.ok()).toBe(true)
+      const rootsJson = (await rootsRes.json()) as { data?: Array<{ id: string }> }
+      expect((rootsJson.data ?? []).length).toBeGreaterThan(0)
+
+      await page.goto('/files?tab=browser')
+      await expect(page.getByRole('heading', { level: 1, name: '文件' })).toBeVisible()
+      await expect(page.getByText('目录读取失败')).toHaveCount(0)
+      await expect(page.getByText(/共 [1-9]\d* 项/)).toBeVisible()
+      if (process.env.E2E_FILE_ROOT) {
+        await expect(page.getByText('Owned Film.mkv')).toBeVisible()
+        await expect(page.getByText('Owned Film.zh-CN.srt')).toBeVisible()
+        await page.getByRole('button', { name: 'Subdirectory' }).click()
+        await expect(page.getByText('目录读取失败')).toHaveCount(0)
       }
-    }
-    await page.goto('/files?tab=browser')
-    await expect(page.getByRole('heading', { level: 1, name: '文件' })).toBeVisible()
-    if (createdLocalId) {
-      await expect(page.getByText('Owned Film.mkv')).toBeVisible()
-      await expect(page.getByText('Owned Film.zh-CN.srt')).toBeVisible()
+    } finally {
       await page.request.delete(`/api/v1/integrations/${createdLocalId}`, {
-        headers: { 'X-Requested-With': 'media-tool' },
+        headers: { 'X-Requested-With': 'media-tool', Origin: origin },
       })
     }
 
@@ -142,11 +153,38 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
 
     await ensureLoggedIn(page)
 
-    // 10) 站点（/sites）— 真后端模板目录与空模板引导（S1-18）
-    await page.goto('/sites?tab=accounts')
+    // 10) 站点（/sites）— 真后端模板目录与账号指标未同步提示（S1-18 / S7 #3）
+    const smokeOrigin = new URL(page.url()).origin
+    await page.goto('/sites?tab=templates')
     await expect(page.getByRole('heading', { level: 1, name: '站点' })).toBeVisible()
-    await page.getByRole('tab', { name: /站点模板/ }).click()
     await expect(page.getByText('内置站点模板目录')).toBeVisible()
+
+    const siteAccRes = await page.request.post('/api/v1/integrations', {
+      headers: { 'X-Requested-With': 'media-tool', Origin: smokeOrigin },
+      data: {
+        kind: 'ptsite',
+        name: 'Smoke-PT-Site',
+        enabled: true,
+        settings: { siteId: 'mteam' },
+        secrets: { cookie: 'smoke-cookie=1' },
+      },
+    })
+    const siteAccId = siteAccRes.ok()
+      ? ((await siteAccRes.json()) as { data?: { id?: string } }).data?.id ?? ''
+      : ''
+    try {
+      await page.goto('/sites?tab=accounts')
+      if (siteAccId) {
+        await expect(page.getByText('Smoke-PT-Site')).toBeVisible()
+        await expect(page.getByText(/尚未获取站点数据/)).toBeVisible()
+      }
+    } finally {
+      if (siteAccId) {
+        await page.request.delete(`/api/v1/integrations/${siteAccId}`, {
+          headers: { 'X-Requested-With': 'media-tool', Origin: smokeOrigin },
+        })
+      }
+    }
 
     // 11) 插件（/plugins）— 真后端安装 hello-go -> 跳转详情页（S1-22）-> 渲染 React 共享运行时 UI -> 卸载跳回列表不 404（S1-08）
     await page.goto('/plugins?tab=catalog')
@@ -177,6 +215,11 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await expect(page.getByText('网页备份恢复状态')).toBeVisible()
 
     await page.getByRole('tab', { name: '日志' }).click()
+    // S7 #4: 真后端日志列表必须渲染时间、级别、模块与真实消息/HTTP 访问正文
+    const firstLogRow = page.getByTestId('ops-log-row').first()
+    await expect(firstLogRow).toBeVisible()
+    await expect(firstLogRow).toContainText(/\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/)
+    await expect(firstLogRow).toContainText(/\/api\/v1\/|HTTP|GET|POST|started|ready/i)
     await page.getByRole('button', { name: '日志设置' }).click()
     const logDlg = page.getByRole('dialog')
     await expect(logDlg.getByLabel('播放统计保留天数')).toHaveCount(0)

@@ -46,6 +46,15 @@ func NativePage(ctx context.Context, db *pgxpool.Pool, ids []string) (map[string
 
 // ManagedPrimary resolves only the already paginated IDs, never the whole library.
 func ManagedPrimary(ctx context.Context, db *pgxpool.Pool, ids []string) (map[string]string, error) {
+	return managedRoleURLs(ctx, db, ids, "Primary")
+}
+
+// ManagedBackdrop resolves only the already paginated IDs for Backdrop overrides.
+func ManagedBackdrop(ctx context.Context, db *pgxpool.Pool, ids []string) (map[string]string, error) {
+	return managedRoleURLs(ctx, db, ids, "Backdrop")
+}
+
+func managedRoleURLs(ctx context.Context, db *pgxpool.Pool, ids []string, role string) (map[string]string, error) {
 	out := map[string]string{}
 	if len(ids) == 0 {
 		return out, nil
@@ -81,7 +90,7 @@ func ManagedPrimary(ctx context.Context, db *pgxpool.Pool, ids []string) (map[st
  CASE WHEN w.kind<>'' THEN w.s WHEN m.media_type='series' THEN coalesce(b.season,-1) ELSE -1 END s,
  CASE WHEN w.kind<>'' THEN w.e WHEN m.media_type='series' THEN coalesce((SELECT min(value::int)FROM jsonb_array_elements_text(b.episodes)),b.episode,-1) ELSE -1 END e
  FROM wanted w LEFT JOIN media_asset_bindings b ON w.media='' AND b.asset_id=CASE WHEN w.media='' THEN w.id::uuid END AND b.state='ready' LEFT JOIN media_items m ON m.id=b.media_id)
- SELECT t.id,f.digest FROM targets t JOIN media_image_overrides o ON o.media_id=t.media_id AND o.entity_type=t.kind AND o.season_number=t.s AND o.episode_number=t.e JOIN media_image_files f ON f.id=(o.images->>'Primary')::uuid`, raw)
+ SELECT t.id,f.digest FROM targets t JOIN media_image_overrides o ON o.media_id=t.media_id AND o.entity_type=t.kind AND o.season_number=t.s AND o.episode_number=t.e JOIN media_image_files f ON f.id=(o.images->>$2)::uuid`, raw, role)
 	if e != nil {
 		return out, e
 	}
@@ -91,7 +100,7 @@ func ManagedPrimary(ctx context.Context, db *pgxpool.Pool, ids []string) (map[st
 		if e = rows.Scan(&id, &tag); e != nil {
 			return out, e
 		}
-		out[id] = URL(id, "Primary", tag)
+		out[id] = URL(id, role, tag)
 	}
 	return out, rows.Err()
 }

@@ -111,7 +111,7 @@ export function ErrorState({
       })
     : null
   const primaryMessage = split ? `${split.title}。${split.suggestion}` : parsed.message
-  const hasDiag = Boolean(parsed.code || parsed.reason || parsed.requestId || rawIsTechnical)
+  const hasDiag = Boolean(parsed.status || parsed.code || parsed.reason || parsed.requestId || rawIsTechnical)
 
   return (
     <Card className="border-rose-500/30 bg-rose-500/[0.04]">
@@ -136,6 +136,7 @@ export function ErrorState({
                   </button>
                   {showDiag && (
                     <div className="mt-2 space-y-0.5 rounded-lg border border-border bg-card px-3 py-2 font-mono text-xs text-muted-foreground break-all">
+                      {parsed.status !== undefined && <div>HTTP 状态码：{parsed.status}</div>}
                       {parsed.code && <div>错误代码：{parsed.code}</div>}
                       {parsed.reason && <div>详细原因：{parsed.reason}</div>}
                       {parsed.requestId && <div>请求编号：{parsed.requestId}</div>}

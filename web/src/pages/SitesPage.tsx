@@ -13,15 +13,19 @@ import {
 import {
   createSiteAccount,
   deleteSiteAccount,
+  extractSiteAccountSettings,
   getSiteMetrics,
   listLoadedSiteDefinitions,
   listPtTemplates,
   listSiteAccounts,
   loadPtTemplates,
+  mapPtTemplates,
+  mapSiteMetricRecord,
   syncSiteMetrics,
   testSiteAccount,
   updateSiteAccount,
   type SiteAccountView,
+  type SiteMetricsCardView,
 } from '@/api/sites'
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
@@ -48,6 +52,32 @@ import { toast } from '@/components/ui/sonner'
 import { useTabSearch } from '@/router/use-tab-search'
 
 type SitesTab = 'accounts' | 'templates'
+
+function formatSiteBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '—'
+  if (bytes === 0) return '0 B'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let v = bytes
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i += 1
+  }
+  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 2)} ${units[i]}`
+}
+
+function formatSiteNumber(val: number | null | undefined, digits = 2): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—'
+  return Number.isInteger(val) ? String(val) : val.toFixed(digits)
+}
+
+function formatCollectedAt(iso: string | null | undefined): string {
+  if (!iso) return '尚未获取'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 export function SitesPage() {
   const queryClient = useQueryClient()
@@ -93,15 +123,23 @@ export function SitesPage() {
 
   const loadedDefs = definitionsQuery.data ?? []
   const accounts = accountsQuery.data ?? []
+  const metricsByAccountId = useMemo(() => {
+    const map = new Map<string, SiteMetricsCardView>()
+    for (const rec of metricsQuery.data ?? []) {
+      map.set(rec.accountId, mapSiteMetricRecord(rec))
+    }
+    return map
+  }, [metricsQuery.data])
+
   const templateItems = useMemo(() => {
-    const raw = (templatesQuery.data as { items?: Array<{ id: string; name?: string; domain?: string; loaded?: boolean }> })?.items ?? []
+    const raw = mapPtTemplates(templatesQuery.data)
     const q = templateSearch.trim().toLowerCase()
     if (!q) return raw
     return raw.filter(
       (t) =>
         t.id.toLowerCase().includes(q) ||
-        (t.name || '').toLowerCase().includes(q) ||
-        (t.domain || '').toLowerCase().includes(q),
+        t.name.toLowerCase().includes(q) ||
+        t.domain.toLowerCase().includes(q),
     )
   }, [templatesQuery.data, templateSearch])
 
@@ -117,13 +155,14 @@ export function SitesPage() {
   }
 
   const openEditAccount = (acc: SiteAccountView) => {
+    const s = extractSiteAccountSettings(acc)
     setEditing(acc)
-    setSiteId(String((acc.settings as Record<string, unknown> | undefined)?.siteId ?? ''))
+    setSiteId(s.siteId)
     setAccountName(acc.name)
     setEnabled(acc.enabled)
     setCookie('')
-    setUserAgent(String((acc.settings as Record<string, unknown> | undefined)?.userAgent ?? ''))
-    setRssUrl(String((acc.settings as Record<string, unknown> | undefined)?.rssUrl ?? ''))
+    setUserAgent(s.userAgent)
+    setRssUrl(s.rssUrl)
     setEditorOpen(true)
   }
 
@@ -193,12 +232,10 @@ export function SitesPage() {
   const testAccountMutation = useMutation({
     mutationFn: (id: string) => testSiteAccount(id),
     onSuccess: (res) => {
-      const passed = Boolean((res as { passed?: boolean }).passed)
-      const msg = (res as { message?: string }).message
-      if (passed) {
-        toast.success(msg || '站点连通与登录状态验证通过')
+      if (res.passed) {
+        toast.success(res.message || '站点连通与登录状态验证通过')
       } else {
-        toast.error(msg || '站点验证未通过，请检查 Cookie、代理或站点状态')
+        toast.error(res.message || '站点验证未通过，请检查 Cookie、代理或站点状态')
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.sites.accounts })
     },
@@ -292,9 +329,10 @@ export function SitesPage() {
           ) : (
             <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
               {accounts.map((acc) => {
-                const sid = String((acc.settings as Record<string, unknown> | undefined)?.siteId ?? '')
+                const sid = extractSiteAccountSettings(acc).siteId
+                const metric = metricsByAccountId.get(acc.id)
                 return (
-                  <Card key={acc.id}>
+                  <Card key={acc.id} data-testid="site-account-card">
                     <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -303,6 +341,8 @@ export function SitesPage() {
                             {acc.enabled ? '已启用' : '已停用'}
                           </Badge>
                           {sid && <Badge variant="outline">{sid}</Badge>}
+                          {metric?.level && <Badge variant="secondary">{metric.level}</Badge>}
+                          {metric?.stale && <Badge variant="warning">待更新</Badge>}
                         </div>
                         {acc.lastCheckMessage && (
                           <CardDescription className="line-clamp-2 text-xs">
@@ -319,7 +359,71 @@ export function SitesPage() {
                         }
                       />
                     </CardHeader>
-                    <CardContent className="flex flex-wrap items-center justify-between gap-2 pt-0">
+                    <CardContent className="space-y-3 pt-0">
+                      {metric && metric.synced ? (
+                        <div className="space-y-2 rounded-xl border border-border bg-secondary/35 p-3">
+                          <div className="grid grid-cols-3 gap-2 text-xs sm:grid-cols-5">
+                            <div>
+                              <div className="text-[11px] text-muted-foreground">上传</div>
+                              <div className="font-medium tabular-nums text-foreground">
+                                {formatSiteBytes(metric.uploaded)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] text-muted-foreground">下载</div>
+                              <div className="font-medium tabular-nums text-foreground">
+                                {formatSiteBytes(metric.downloaded)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] text-muted-foreground">分享率</div>
+                              <div className="font-medium tabular-nums text-foreground">
+                                {formatSiteNumber(metric.ratio, 2)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] text-muted-foreground">魔力/积分</div>
+                              <div className="font-medium tabular-nums text-foreground">
+                                {formatSiteNumber(metric.bonus, 1)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] text-muted-foreground">做种</div>
+                              <div className="font-medium tabular-nums text-foreground">
+                                {metric.seeding !== null ? `${metric.seeding} 项` : '—'}
+                                {metric.seedingBytes !== null ? ` · ${formatSiteBytes(metric.seedingBytes)}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                            <span>
+                              {metric.username ? `账号：${metric.username} · ` : ''}
+                              最后刷新：{formatCollectedAt(metric.collectedAt)}
+                            </span>
+                            {metric.state === 'failed' && metric.message && (
+                              <span className="text-rose-600 dark:text-rose-400">{metric.message}</span>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-secondary/20 px-3 py-2.5 text-xs text-muted-foreground">
+                          <span>
+                            尚未获取站点数据
+                            {metric?.state === 'failed' && metric.message ? `（${metric.message}）` : ''}
+                          </span>
+                          {acc.enabled && (
+                            <button
+                              type="button"
+                              disabled={syncMetricsMutation.isPending}
+                              onClick={() => syncMetricsMutation.mutate(acc.id)}
+                              className="font-medium text-primary hover:underline disabled:opacity-50 cursor-pointer"
+                            >
+                              立即获取
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <Button size="sm" variant="outline" onClick={() => openEditAccount(acc)}>
                           <Settings2 className="h-3.5 w-3.5" />
@@ -358,6 +462,7 @@ export function SitesPage() {
                         <Trash2 className="h-3.5 w-3.5" />
                         删除
                       </Button>
+                      </div>
                     </CardContent>
                   </Card>
                 )

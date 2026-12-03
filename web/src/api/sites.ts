@@ -14,6 +14,106 @@ export type PtTemplateLoadInput =
 export type SiteMetricsResponse = NonNullable<
   paths['/api/v1/sites/metrics']['get']['responses']['200']['content']['application/json']['data']
 >
+export type SiteMetricRecord = SiteMetricsResponse[number]
+export type SiteCheckResult = components['schemas']['modules_integrations_CheckResult']
+
+export interface SiteAccountSettingsView {
+  siteId: string
+  definitionId: string
+  userAgent: string
+  rssUrl: string
+}
+
+export interface PtTemplateItemView {
+  id: string
+  name: string
+  domain: string
+  loaded: boolean
+}
+
+export interface SiteMetricsCardView {
+  accountId: string
+  synced: boolean
+  state: string
+  stale: boolean
+  message: string
+  collectedAt: string | null
+  attemptedAt: string | null
+  username: string
+  level: string
+  uploaded: number | null
+  downloaded: number | null
+  ratio: number | null
+  bonus: number | null
+  seeding: number | null
+  seedingBytes: number | null
+  partial: boolean
+  notes: string[]
+}
+
+export function extractSiteAccountSettings(acc: SiteAccountView): SiteAccountSettingsView {
+  const s = acc.settings && typeof acc.settings === 'object' ? acc.settings : {}
+  const str = (key: string) => (typeof s[key] === 'string' ? s[key] : '')
+  const siteId = str('siteId') || str('definitionId')
+  return {
+    siteId,
+    definitionId: str('definitionId') || siteId,
+    userAgent: str('userAgent'),
+    rssUrl: str('rssUrl'),
+  }
+}
+
+export function mapPtTemplates(resp: PtTemplateCatalogResponse | undefined): PtTemplateItemView[] {
+  const raw = resp?.templates ?? []
+  const out: PtTemplateItemView[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const id = typeof item.id === 'string' ? item.id : ''
+    if (!id) continue
+    out.push({
+      id,
+      name: typeof item.name === 'string' && item.name ? item.name : id,
+      domain: typeof item.domain === 'string' ? item.domain : '',
+      loaded: Boolean(item.loaded),
+    })
+  }
+  return out
+}
+
+export function mapSiteMetricRecord(rec: SiteMetricRecord): SiteMetricsCardView {
+  const m = rec.metrics
+  const hasAnyMetric = Boolean(
+    m &&
+      (m.uploaded != null ||
+        m.downloaded != null ||
+        m.ratio != null ||
+        m.bonus != null ||
+        m.seeding != null ||
+        m.seedingBytes != null ||
+        m.username ||
+        m.level),
+  )
+  const synced = Boolean(rec.collectedAt) || (rec.state !== 'not_synced' && hasAnyMetric)
+  return {
+    accountId: rec.accountId,
+    synced,
+    state: rec.state || 'not_synced',
+    stale: Boolean(rec.stale),
+    message: rec.message || '',
+    collectedAt: rec.collectedAt ?? null,
+    attemptedAt: rec.attemptedAt ?? null,
+    username: m?.username || '',
+    level: m?.level || '',
+    uploaded: m?.uploaded ?? null,
+    downloaded: m?.downloaded ?? null,
+    ratio: m?.ratio ?? null,
+    bonus: m?.bonus ?? null,
+    seeding: m?.seeding ?? null,
+    seedingBytes: m?.seedingBytes ?? null,
+    partial: Boolean(m?.partial),
+    notes: Array.isArray(m?.notes) ? m.notes : [],
+  }
+}
 
 export async function listLoadedSiteDefinitions(): Promise<SiteDefinition[]> {
   const res = await openapiClient.GET('/api/v1/sites/definitions')
@@ -67,7 +167,7 @@ export async function deleteSiteAccount(id: string): Promise<void> {
   unwrap(res)
 }
 
-export async function testSiteAccount(id: string) {
+export async function testSiteAccount(id: string): Promise<SiteCheckResult> {
   const res = await openapiClient.POST('/api/v1/integrations/{id}/test', {
     params: { path: { id }, header: CSRF_HEADER },
   })

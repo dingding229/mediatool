@@ -24,6 +24,7 @@ import {
   getRecentMedia,
   getRecentSearches,
   getSystemRuntime,
+  resolveHeroImages,
 } from '@/api/system'
 import { PageHeader } from '@/components/common/PageHeader'
 import { ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
@@ -68,6 +69,16 @@ export function DashboardPage() {
   const { heroCollapsed, setHeroCollapsed } = useUIPrefs()
   const [heroIdx, setHeroIdx] = useState(0)
   const [manualGuideExpanded, setManualGuideExpanded] = useState<boolean | null>(null)
+  const [failedImageUrls, setFailedImageUrls] = useState<Set<string>>(() => new Set())
+
+  const markImageFailed = (url: string) => {
+    setFailedImageUrls((prev) => {
+      if (prev.has(url)) return prev
+      const next = new Set(prev)
+      next.add(url)
+      return next
+    })
+  }
 
   const summaryQuery = useQuery({
     queryKey: queryKeys.dashboard.summary,
@@ -140,6 +151,7 @@ export function DashboardPage() {
   const recentMedia = recentMediaQuery.data ?? []
   const heroWork = recentMedia[heroIdx] ?? recentMedia[0]
   const heroGradient = POSTER_GRADIENTS[heroIdx % POSTER_GRADIENTS.length]!
+  const heroImages = resolveHeroImages(heroWork, failedImageUrls)
 
   const conns = connectionsQuery.data ?? []
   const hasEnabled = (kinds: string[]) => conns.some((c) => kinds.includes(c.kind) && c.enabled)
@@ -248,19 +260,33 @@ export function DashboardPage() {
         }
       />
 
-      {/* 银幕焦点横幅（深色底 + 当前海报模糊背景 + 暗角，约 200px，可收起，无数据时展示空态） */}
+      {/* 银幕焦点横幅（深色底 + 当前作品 backdrop 或模糊 poster 背景 + 暗角，图片失败时退回渐变占位） */}
       <section
         aria-label="最近入库银幕"
         className="relative overflow-hidden rounded-2xl border border-stone-900/15 bg-[#12141b] text-white shadow-md dark:border-white/10"
       >
-        <div
-          className={cn(
-            'pointer-events-none absolute inset-0 scale-110 bg-gradient-to-br opacity-55 blur-2xl',
-            heroGradient,
-          )}
-        />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0c0e14]/95 via-[#0c0e14]/80 to-[#0c0e14]/55" />
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,transparent_30%,rgba(9,11,16,0.75)_100%)]" />
+        {heroImages.backgroundSrc ? (
+          <img
+            src={heroImages.backgroundSrc}
+            alt=""
+            aria-hidden="true"
+            data-testid="dashboard-hero-bg"
+            onError={() => markImageFailed(heroImages.backgroundSrc!)}
+            className={cn(
+              'pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-500',
+              heroImages.isBlurredPosterFallback ? 'scale-110 opacity-45 blur-xl' : 'opacity-50',
+            )}
+          />
+        ) : (
+          <div
+            className={cn(
+              'pointer-events-none absolute inset-0 scale-110 bg-gradient-to-br opacity-55 blur-2xl',
+              heroGradient,
+            )}
+          />
+        )}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0c0e14]/95 via-[#0c0e14]/75 to-[#0c0e14]/45" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,transparent_30%,rgba(9,11,16,0.72)_100%)]" />
 
         {heroCollapsed ? (
           <div className="relative z-10 flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
@@ -331,32 +357,53 @@ export function DashboardPage() {
               </div>
             </div>
 
-            {recentMedia.length > 1 && (
+            {recentMedia.length > 0 && (
               <div className="flex items-center gap-2.5 overflow-x-auto pb-0.5">
-                {recentMedia.slice(0, 4).map((w, idx) => (
-                  <button
-                    key={w.id}
-                    type="button"
-                    onClick={() => setHeroIdx(idx)}
-                    className={cn(
-                      'relative h-[112px] w-[76px] shrink-0 overflow-hidden rounded-xl border-2 text-left transition-all cursor-pointer sm:h-[124px] sm:w-[84px]',
-                      idx === heroIdx
-                        ? 'border-[#f5a524] shadow-lg scale-[1.03]'
-                        : 'border-white/15 opacity-75 hover:opacity-100',
-                    )}
-                  >
-                    <div
+                {recentMedia.slice(0, 4).map((w, idx) => {
+                  const posterSrc = w.poster && !failedImageUrls.has(w.poster) ? w.poster : undefined
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => setHeroIdx(idx)}
                       className={cn(
-                        'flex h-full w-full flex-col justify-end bg-gradient-to-br p-2 text-white',
-                        POSTER_GRADIENTS[idx % POSTER_GRADIENTS.length],
+                        'relative h-[112px] w-[76px] shrink-0 overflow-hidden rounded-xl border-2 text-left transition-all cursor-pointer sm:h-[124px] sm:w-[84px]',
+                        idx === heroIdx
+                          ? 'border-[#f5a524] shadow-lg scale-[1.03]'
+                          : 'border-white/15 opacity-80 hover:opacity-100',
                       )}
                     >
-                      <div className="line-clamp-2 text-[11px] font-semibold leading-tight drop-shadow-xs">
-                        {w.title}
-                      </div>
-                    </div>
-                  </button>
-                ))}
+                      {posterSrc ? (
+                        <>
+                          <img
+                            src={posterSrc}
+                            alt={w.title}
+                            loading="lazy"
+                            data-testid="dashboard-hero-poster"
+                            onError={() => markImageFailed(posterSrc)}
+                            className="h-full w-full object-cover"
+                          />
+                          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-1.5">
+                            <div className="line-clamp-2 text-[10px] font-semibold leading-tight text-white drop-shadow-xs">
+                              {w.title}
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div
+                          className={cn(
+                            'flex h-full w-full flex-col justify-end bg-gradient-to-br p-2 text-white',
+                            POSTER_GRADIENTS[idx % POSTER_GRADIENTS.length],
+                          )}
+                        >
+                          <div className="line-clamp-2 text-[11px] font-semibold leading-tight drop-shadow-xs">
+                            {w.title}
+                          </div>
+                        </div>
+                      )}
+                    </button>
+                  )
+                })}
               </div>
             )}
           </div>

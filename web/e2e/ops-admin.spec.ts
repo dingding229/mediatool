@@ -58,8 +58,43 @@ test.describe('S4 Batch 5 System Admin E2E (Sites / Plugins / Ops / Settings)', 
       return route.continue()
     })
 
+    await page.route('**/api/v1/sites/metrics', (route) =>
+      fulfillTyped(route, '/api/v1/sites/metrics', 'get', {
+        data: [
+          {
+            accountId: 'site-acc-1',
+            name: '主力测试站',
+            iconUrl: '',
+            enabled: enabledState,
+            state: 'synced',
+            message: '',
+            stale: false,
+            collectedAt: '2026-12-03T10:00:00Z',
+            attemptedAt: '2026-12-03T10:00:00Z',
+            metrics: {
+              username: 'pt_owner',
+              uploaded: 2 * 1024 ** 4,
+              downloaded: 256 * 1024 ** 3,
+              ratio: 8.0,
+              bonus: 12345.6,
+              level: 'Power User',
+              seeding: 36,
+              seedingBytes: 512 * 1024 ** 3,
+              seedingPages: 1,
+              seedingComplete: true,
+              partial: false,
+              notes: [],
+            },
+          },
+        ],
+      }),
+    )
+
     await page.goto('/sites?tab=accounts')
     await expect(page.getByText('主力测试站')).toBeVisible()
+    await expect(page.getByText('2.00 TiB')).toBeVisible()
+    await expect(page.getByText('Power User')).toBeVisible()
+    await expect(page.getByText(/36 项/)).toBeVisible()
     await expect(page.getByRole('button', { name: '采集此站点' })).toBeEnabled()
 
     // S1-07: 停用账号不卡死且 S1-19: 立即禁用「采集此站点」
@@ -165,5 +200,65 @@ test.describe('S4 Batch 5 System Admin E2E (Sites / Plugins / Ops / Settings)', 
     await expect(jobDlg).toContainText('job-err-1')
     await expect(jobDlg).toContainText('storage timeout on /115/Movies')
     await jobDlg.getByRole('button', { name: '关闭', exact: true }).click()
+  })
+
+  test('4. S7 回归：媒体库 1440/1280/375 海报网格列数与首页横幅背景/海报渲染', async ({ page }) => {
+    await ensureLoggedIn(page)
+
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const mockItems = Array.from({ length: 16 }, (_, i) => ({
+      id: `work-${i + 1}`,
+      source: 'managed',
+      title: `测试影片 ${i + 1}`,
+      year: '2025',
+      mediaType: 'movie',
+      type: 'Movie',
+      overview: `影片 ${i + 1} 简介`,
+      poster: tinyPng,
+      backdrop: tinyPng,
+      resolution: '4K',
+      category: '电影',
+    }))
+
+    await page.route('**/api/v1/media/library?*', (route) =>
+      fulfillTyped(route, '/api/v1/media/library', 'get', {
+        data: {
+          items: mockItems,
+          total: mockItems.length,
+          workTotal: mockItems.length,
+          page: 1,
+          pageSize: 24,
+          source: 'managed',
+        },
+      }),
+    )
+
+    // 首页横幅：显示真实 backdrop 与右侧海报缩略图
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/dashboard')
+    await expect(page.getByTestId('dashboard-hero-bg')).toBeVisible()
+    await expect(page.getByTestId('dashboard-hero-poster').first()).toBeVisible()
+
+    // 媒体库列数校验：1440 => 8 列，1280 => 7 列，375 => 3 列
+    await page.goto('/library')
+    const grid = page.getByTestId('library-poster-grid')
+    await expect(grid).toBeVisible()
+
+    const measureCols = async () =>
+      grid.evaluate((el) => {
+        const cols = getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).filter(Boolean)
+        return cols.length
+      })
+
+    expect(await measureCols()).toBe(8)
+
+    await page.setViewportSize({ width: 1280, height: 800 })
+    expect(await measureCols()).toBe(7)
+
+    await page.setViewportSize({ width: 375, height: 812 })
+    expect(await measureCols()).toBe(3)
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
   })
 })

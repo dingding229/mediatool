@@ -75,9 +75,40 @@ export interface RecentMediaItem {
   year: string
   category?: string
   poster: string
+  backdrop?: string
   overview: string
   resolution?: string
   mediaType: string
+}
+
+export interface HeroImageState {
+  backgroundSrc?: string
+  isBlurredPosterFallback: boolean
+  posterSrc?: string
+}
+
+/**
+ * Resolves Dashboard hero banner background & poster URLs with fallback:
+ * 1. Backdrop if present and not failed;
+ * 2. Poster (blurred & scaled) if backdrop absent/failed and poster available;
+ * 3. Neither (caller renders gradient fallback).
+ */
+export function resolveHeroImages(
+  item: Pick<RecentMediaItem, 'backdrop' | 'poster'> | undefined,
+  failedUrls: ReadonlySet<string> = new Set(),
+): HeroImageState {
+  if (!item) {
+    return { backgroundSrc: undefined, isBlurredPosterFallback: false, posterSrc: undefined }
+  }
+  const validBackdrop = item.backdrop && !failedUrls.has(item.backdrop) ? item.backdrop : undefined
+  const validPoster = item.poster && !failedUrls.has(item.poster) ? item.poster : undefined
+  if (validBackdrop) {
+    return { backgroundSrc: validBackdrop, isBlurredPosterFallback: false, posterSrc: validPoster }
+  }
+  if (validPoster) {
+    return { backgroundSrc: validPoster, isBlurredPosterFallback: true, posterSrc: validPoster }
+  }
+  return { backgroundSrc: undefined, isBlurredPosterFallback: false, posterSrc: undefined }
 }
 
 export interface RecentSearchItem {
@@ -158,6 +189,7 @@ export function mapRecentMedia(item: CatalogItem): RecentMediaItem {
     year: item.year,
     category: item.category,
     poster: item.poster,
+    backdrop: item.backdrop || undefined,
     overview: item.overview,
     resolution: item.resolution,
     mediaType: item.mediaType,

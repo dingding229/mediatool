@@ -74,7 +74,7 @@ export function FilesPage() {
   const page = Math.max(1, Number(searchParams.page) || 1)
 
   const [selectedRootId, setSelectedRootId] = useState('')
-  const [currentPath, setCurrentPath] = useState('/')
+  const [currentPath, setCurrentPath] = useState('')
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list')
   const [selectedPaths, setSelectedPaths] = useState<string[]>([])
   const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null)
@@ -95,8 +95,7 @@ export function FilesPage() {
     [roots, selectedRootId],
   )
   const activeConnId = activeRoot?.id ?? ''
-  const effectivePath =
-    currentPath === '/' && activeRoot?.path && activeRoot.path !== '/' ? activeRoot.path : currentPath
+  const effectivePath = currentPath
 
   const filesQuery = useQuery({
     queryKey: queryKeys.files.list(activeConnId, effectivePath, page),
@@ -215,8 +214,7 @@ export function FilesPage() {
                       value={activeConnId}
                       onValueChange={(v) => {
                         setSelectedRootId(v)
-                        const found = roots.find((r) => r.id === v)
-                        navigatePath(found?.path || '/')
+                        navigatePath('')
                       }}
                     >
                       <SelectTrigger aria-label="存储根目录" className="h-8 w-52 text-xs">
@@ -261,13 +259,13 @@ export function FilesPage() {
               <nav aria-label="目录面包屑" className="flex flex-wrap items-center gap-1 text-xs">
                 <button
                   type="button"
-                  onClick={() => navigatePath('/')}
+                  onClick={() => navigatePath('')}
                   className="font-medium text-primary hover:underline cursor-pointer"
                 >
-                  根目录
+                  {activeRoot?.path || '根目录'}
                 </button>
                 {pathSegments.map((seg, idx) => {
-                  const segPath = '/' + pathSegments.slice(0, idx + 1).join('/')
+                  const segPath = pathSegments.slice(0, idx + 1).join('/')
                   return (
                     <span key={segPath} className="inline-flex items-center gap-1">
                       <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
