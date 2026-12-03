@@ -7698,6 +7698,7 @@ export interface components {
             aggregate: boolean;
             /** Format: int64 */
             assetCount: number;
+            backdrop?: string;
             category?: string;
             categoryId?: string;
             episode?: number | null;
@@ -8235,6 +8236,18 @@ export interface components {
             files: components["schemas"]["modules_filemanager_File"][] | null;
             root: components["schemas"]["modules_filemanager_Root"];
             rows: components["schemas"]["modules_filemanager_LibraryRow"][] | null;
+        };
+        modules_filemanager_ListResult: {
+            capabilities: components["schemas"]["modules_filemanager_Capabilities"];
+            items: components["schemas"]["modules_filemanager_File"][] | null;
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+            path: string;
+            root: components["schemas"]["modules_filemanager_Root"];
+            /** Format: int64 */
+            total: number;
         };
         modules_filemanager_Plan: {
             backendKind: string;
@@ -9780,6 +9793,21 @@ export interface components {
             sourceCommit: string;
             sourceRepository: string;
         };
+        modules_sites_Metrics: {
+            bonus: number | null;
+            downloaded: number | null;
+            level?: string;
+            notes: string[] | null;
+            partial: boolean;
+            ratio: number | null;
+            seeding: number | null;
+            seedingBytes: number | null;
+            seedingComplete: boolean;
+            /** Format: int64 */
+            seedingPages: number;
+            uploaded: number | null;
+            username?: string;
+        };
         modules_storage_File: {
             hashes?: {
                 [key: string]: string;
@@ -10176,6 +10204,18 @@ export interface components {
             } | null;
             server: components["schemas"]["platform_httpapi_runtimeServerMetrics"];
             unavailableCounts: string[] | null;
+        };
+        platform_httpapi_siteMetricAccountView: {
+            accountId: string;
+            attemptedAt: string | null;
+            collectedAt: string | null;
+            enabled: boolean;
+            iconUrl: string;
+            message: string;
+            metrics: components["schemas"]["modules_sites_Metrics"] | null;
+            name: string;
+            stale: boolean;
+            state: string;
         };
         platform_httpapi_startDownloadInput: {
             confirmYearMismatch: boolean;
@@ -10607,44 +10647,6 @@ export interface components {
             content: {
                 "application/json": {
                     data: components["schemas"]["platform_logging_QueryResult"];
-                };
-            };
-        };
-        /** @description 实际业务响应；排队/批准不等于执行完成。 */
-        HTTP200_1e26c187d326: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": {
-                    data: ({
-                        accountId: string;
-                        attemptedAt: string | null;
-                        collectedAt: string | null;
-                        enabled: boolean;
-                        iconUrl: string;
-                        message: string;
-                        metrics: {
-                            bonus?: number | null;
-                            downloaded?: number | null;
-                            level?: string;
-                            notes?: string[] | null;
-                            partial?: boolean;
-                            ratio?: number | null;
-                            seeding?: number | null;
-                            seedingBytes?: number | null;
-                            seedingComplete?: boolean;
-                            /** Format: int64 */
-                            seedingPages?: number;
-                            uploaded?: number | null;
-                            username?: string;
-                        } | null;
-                        name: string;
-                        stale: boolean;
-                        state: string;
-                    } & {
-                        [key: string]: unknown;
-                    })[];
                 };
             };
         };
@@ -12096,6 +12098,17 @@ export interface components {
             };
         };
         /** @description 实际业务响应；排队/批准不等于执行完成。 */
+        HTTP200_a637f095869e: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    data: components["schemas"]["modules_filemanager_ListResult"];
+                };
+            };
+        };
+        /** @description 实际业务响应；排队/批准不等于执行完成。 */
         HTTP200_a6d677df3b58: {
             headers: {
                 [name: string]: unknown;
@@ -12368,6 +12381,17 @@ export interface components {
                     } & {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+        /** @description 实际业务响应；排队/批准不等于执行完成。 */
+        HTTP200_bbf6a804cfc6: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    data: components["schemas"]["platform_httpapi_siteMetricAccountView"][];
                 };
             };
         };
@@ -12804,28 +12828,6 @@ export interface components {
             content: {
                 "application/json": {
                     data: components["schemas"]["modules_search_Run"][] | null;
-                };
-            };
-        };
-        /** @description 实际业务响应；排队/批准不等于执行完成。 */
-        HTTP200_e135cdb7a9fe: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": {
-                    data: {
-                        capabilities: components["schemas"]["modules_filemanager_Capabilities"];
-                        items: components["schemas"]["modules_filemanager_File"][] | null;
-                        /** Format: int64 */
-                        limit: number;
-                        /** Format: int64 */
-                        offset: number;
-                        path: string;
-                        root: components["schemas"]["modules_filemanager_Root"];
-                        /** Format: int64 */
-                        total: number;
-                    };
                 };
             };
         };
@@ -25938,7 +25940,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: components["responses"]["HTTP200_e135cdb7a9fe"];
+            200: components["responses"]["HTTP200_a637f095869e"];
             400: components["responses"]["HTTP400_f0c0de0eef9c"];
             401: components["responses"]["HTTP401_171de3e3d8d6"];
             403: components["responses"]["HTTP403_f6203914b57a"];
@@ -33220,7 +33222,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: components["responses"]["HTTP200_1e26c187d326"];
+            200: components["responses"]["HTTP200_bbf6a804cfc6"];
             401: components["responses"]["HTTP401_171de3e3d8d6"];
             403: components["responses"]["HTTP403_2601227bedbe"];
             423: components["responses"]["HTTP423_9c3cf62a8281"];

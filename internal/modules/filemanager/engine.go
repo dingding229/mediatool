@@ -101,33 +101,33 @@ func (e Engine) backend(ctx context.Context, root Root) (Backend, error) {
 	}
 	return &Cloud{Client: client, Root: root.Path}, nil
 }
-func (e Engine) List(ctx context.Context, id, relative string, limit, offset int) (map[string]any, error) {
+func (e Engine) List(ctx context.Context, id, relative string, limit, offset int) (ListResult, error) {
 	if limit < 1 || limit > 200 || offset < 0 || offset > 100000 {
-		return nil, ErrInvalid
+		return ListResult{}, ErrInvalid
 	}
 	p, err := Relative(relative)
 	if err != nil {
-		return nil, err
+		return ListResult{}, err
 	}
 	root, err := e.root(ctx, id)
 	if err != nil {
-		return nil, err
+		return ListResult{}, err
 	}
 	b, err := e.backend(ctx, root)
 	if err != nil {
-		return nil, err
+		return ListResult{}, err
 	}
 	defer deferutil.Close(b, "Read/descriptor teardown only; primary operations handle their own I/O result")
 	capability, err := e.capability(ctx, root, p, b, nil)
 	if err != nil {
-		return nil, err
+		return ListResult{}, err
 	}
 	if !capability.Read {
-		return nil, ErrProtected
+		return ListResult{}, ErrProtected
 	}
 	items, err := b.List(ctx, p)
 	if err != nil {
-		return nil, err
+		return ListResult{}, err
 	}
 	visible := make([]File, 0, len(items))
 	for _, item := range items {
@@ -149,11 +149,11 @@ func (e Engine) List(ctx context.Context, id, relative string, limit, offset int
 	for i := range pageItems {
 		c, capErr := e.capability(ctx, root, pageItems[i].Path, b, &pageItems[i])
 		if capErr != nil {
-			return nil, capErr
+			return ListResult{}, capErr
 		}
 		pageItems[i].Capabilities = &c
 	}
-	return map[string]any{"root": root, "capabilities": capability, "path": p, "items": pageItems, "total": total, "offset": offset, "limit": limit}, nil
+	return ListResult{Root: root, Capabilities: capability, Path: p, Items: pageItems, Total: total, Offset: offset, Limit: limit}, nil
 }
 func (e Engine) protected(ctx context.Context, root Root, relative string) error {
 	if root.Kind != "local" {

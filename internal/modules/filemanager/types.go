@@ -111,6 +111,15 @@ type Root struct {
 	Revision        int64        `json:"revision"`
 	Origin          string       `json:"-"`
 }
+type ListResult struct {
+	Root         Root         `json:"root"`
+	Capabilities Capabilities `json:"capabilities"`
+	Path         string       `json:"path"`
+	Items        []File       `json:"items"`
+	Total        int          `json:"total"`
+	Offset       int          `json:"offset"`
+	Limit        int          `json:"limit"`
+}
 
 func Relative(raw string) (string, error) {
 	if raw == "" {

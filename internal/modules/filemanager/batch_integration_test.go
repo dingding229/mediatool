@@ -111,7 +111,7 @@ func TestBrowserShowsSymlinkNamesButProtectsSystemTargetsAndReadonlyChildren(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := out["items"].([]File)
+	entries := out.Items
 	if len(entries) != 1 || entries[0].Capabilities.Read || entries[0].Capabilities.Move {
 		t.Fatal("symlink offered readable or writable capability", entries)
 	}

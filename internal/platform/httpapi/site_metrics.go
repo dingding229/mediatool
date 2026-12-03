@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+type siteMetricAccountView struct {
+	AccountID   string         `json:"accountId"`
+	Name        string         `json:"name"`
+	IconURL     string         `json:"iconUrl"`
+	Enabled     bool           `json:"enabled"`
+	Metrics     *sites.Metrics `json:"metrics"`
+	CollectedAt *time.Time     `json:"collectedAt"`
+	AttemptedAt *time.Time     `json:"attemptedAt"`
+	State       string         `json:"state"`
+	Message     string         `json:"message"`
+	Stale       bool           `json:"stale"`
+}
+
 func (a *API) siteMetrics(w http.ResponseWriter, r *http.Request) {
 	if !a.integrationReady(w) {
 		return
@@ -20,7 +33,7 @@ func (a *API) siteMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	out := []map[string]any{}
+	out := []siteMetricAccountView{}
 	for rows.Next() {
 		var id, name, state, message, fingerprint, sourceCommit string
 		var enabled bool
@@ -32,10 +45,14 @@ func (a *API) siteMetrics(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		iconURL := ""
-		var m any
-		if len(raw) > 0 && json.Unmarshal(raw, &m) != nil {
-			fail(w, 503, "operation_failed", "读取或写入失败，请稍后重试")
-			return
+		var m *sites.Metrics
+		if len(raw) > 0 && string(raw) != "null" {
+			var parsed sites.Metrics
+			if json.Unmarshal(raw, &parsed) != nil {
+				fail(w, 503, "operation_failed", "读取或写入失败，请稍后重试")
+				return
+			}
+			m = &parsed
 		}
 		if cfg, e := sites.DecodeStored(definition, common); e == nil {
 			if t, ok := sites.GoTemplate(cfg.ID); ok {
@@ -43,7 +60,7 @@ func (a *API) siteMetrics(w http.ResponseWriter, r *http.Request) {
 				iconURL = "/api/v1/pt/templates/" + t.ID + "/favicon?v=" + t.Version
 			}
 		}
-		out = append(out, map[string]any{"accountId": id, "name": name, "iconUrl": iconURL, "enabled": enabled, "metrics": m, "collectedAt": collected, "attemptedAt": attempted, "state": state, "message": message, "stale": collected != nil && (rev != saved || state == "failed" || fingerprint != sites.DefinitionFingerprint(definition, common, sourceCommit))})
+		out = append(out, siteMetricAccountView{AccountID: id, Name: name, IconURL: iconURL, Enabled: enabled, Metrics: m, CollectedAt: collected, AttemptedAt: attempted, State: state, Message: message, Stale: collected != nil && (rev != saved || state == "failed" || fingerprint != sites.DefinitionFingerprint(definition, common, sourceCommit))})
 	}
 	if rows.Err() != nil {
 		fail(w, 503, "metrics_unavailable", "指标读取失败")
