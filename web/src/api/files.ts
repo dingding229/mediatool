@@ -36,6 +36,13 @@ export function normalizeRelativeBrowsePath(raw?: string): string {
   return trimmed.replace(/^\/+/, '').replace(/\/+$/, '')
 }
 
+function safeModifiedIso(raw?: number): string | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return undefined
+  const ms = raw >= 1e16 ? Math.floor(raw / 1e6) : raw >= 1e12 ? raw : raw * 1000
+  const d = new Date(ms)
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString()
+}
+
 export function mapFileEntry(raw: FileManagerEntry): FileEntry {
   return {
     id: raw.id || raw.path || raw.name,
@@ -43,10 +50,7 @@ export function mapFileEntry(raw: FileManagerEntry): FileEntry {
     path: normalizeRelativeBrowsePath(raw.path),
     isDir: Boolean(raw.directory),
     size: typeof raw.size === 'number' ? raw.size : 0,
-    modifiedAt:
-      typeof raw.modified === 'number' && raw.modified > 0
-        ? new Date(raw.modified * 1000).toISOString()
-        : undefined,
+    modifiedAt: safeModifiedIso(raw.modified),
   }
 }
 

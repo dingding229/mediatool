@@ -158,5 +158,17 @@ describe('Batch 5 system helpers', () => {
     expect(entry.isDir).toBe(true)
     expect(entry.path).toBe('Movies')
     expect(entry.modifiedAt).toBe(new Date(1700000000 * 1000).toISOString())
+
+    // Go Local backend returns UnixNano (19 digits); must not throw RangeError
+    const nanoEntry = mapFileEntry({
+      id: 'f-2',
+      name: 'Owned Film.mkv',
+      path: 'Owned Film.mkv',
+      size: 4096,
+      directory: false,
+      modified: 1764770000123456789,
+    })
+    expect(nanoEntry.isDir).toBe(false)
+    expect(nanoEntry.modifiedAt).toMatch(/^2025-12-/)
   })
 })
