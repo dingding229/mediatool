@@ -3,6 +3,7 @@ package networkproxy
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"media-tool/internal/modules/playback"
@@ -156,7 +157,17 @@ func PublicClient(r Record, scope string, policy playback.Policy) (*http.Client,
 	if scope == "ptsite" {
 		// Every hop, even a same-origin redirect, resolves and dials afresh.
 		// Do not let keep-alive or HTTP/2 multiplexing skip that check.
+		// Strip any HTTP/2 ALPN/ForceAttemptHTTP2 inherited from http.DefaultTransport.Clone()
+		// so TLS never negotiates h2 while the transport only speaks HTTP/1.1.
 		transport.DisableKeepAlives = true
+		transport.ForceAttemptHTTP2 = false
+		transport.TLSNextProto = make(map[string]func(authority string, c *tls.Conn) http.RoundTripper)
+		if transport.TLSClientConfig == nil {
+			transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}
+		} else {
+			transport.TLSClientConfig = transport.TLSClientConfig.Clone()
+			transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
+		}
 		transport.Protocols = new(http.Protocols)
 		transport.Protocols.SetHTTP1(true)
 	}

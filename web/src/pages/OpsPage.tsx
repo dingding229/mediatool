@@ -19,7 +19,9 @@ import {
   acknowledgeOpsAlert,
   clearCacheKind,
   clearLogs,
+  controlTask,
   createOpsBackup,
+  deleteCacheItem,
   describeRestoreState,
   getCacheItemDetail,
   getJobDetail,
@@ -224,6 +226,28 @@ export function OpsPage() {
     },
   })
 
+  const deleteCacheItemMutation = useMutation({
+    mutationFn: ({ kind, id }: { kind: string; id: string }) => deleteCacheItem(kind, id),
+    onSuccess: () => {
+      toast.success('已删除该条缓存')
+      void queryClient.invalidateQueries({ queryKey: ['ops', 'cache'] })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '删除缓存失败')
+    },
+  })
+
+  const retryJobMutation = useMutation({
+    mutationFn: (id: string) => controlTask('job', id, 'retry'),
+    onSuccess: () => {
+      toast.success('已重新排队该后台任务')
+      void queryClient.invalidateQueries({ queryKey: ['ops', 'jobs'] })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '重试任务失败')
+    },
+  })
+
   const jobsItems = jobsQuery.data?.items ?? []
   const backups = overviewQuery.data?.backups ?? []
   const alerts = overviewQuery.data?.alerts ?? []
@@ -301,9 +325,22 @@ export function OpsPage() {
                       </div>
                     )}
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => setSelectedJobId(job.id)}>
-                    排错详情
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    {job.state === 'failed' && (
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        pending={retryJobMutation.isPending && retryJobMutation.variables === job.id}
+                        onClick={() => retryJobMutation.mutate(job.id)}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        重试
+                      </AsyncActionButton>
+                    )}
+                    <Button size="sm" variant="outline" onClick={() => setSelectedJobId(job.id)}>
+                      排错详情
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -318,42 +355,79 @@ export function OpsPage() {
             <ErrorState title="运行检查加载失败" error={healthQuery.error} onRetry={() => void healthQuery.refetch()} />
           ) : (
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-sm">
-                    <Database className="h-4 w-4 text-primary" />
-                    PostgreSQL 持久化
-                  </CardTitle>
-                  <CardDescription>业务与元数据主库连接状态</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <Badge variant="success">连接正常</Badge>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-sm">
-                    <HardDrive className="h-4 w-4 text-primary" />
-                    Redis 缓存与队列
-                  </CardTitle>
-                  <CardDescription>会话、任务流与限流存储</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <Badge variant="success">运行正常</Badge>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-sm">
-                    <ShieldCheck className="h-4 w-4 text-primary" />
-                    服务整体健康
-                  </CardTitle>
-                  <CardDescription>各核心子系统探针汇总</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <Badge variant="success">就绪</Badge>
-                </CardContent>
-              </Card>
+              {(healthQuery.data?.dependencies ?? []).length > 0 ? (
+                (healthQuery.data?.dependencies ?? []).map((dep) => {
+                  const ok = dep.state === 'ok' || dep.state === 'healthy' || dep.state === 'ready'
+                  const warn = dep.state === 'degraded' || dep.state === 'warning'
+                  return (
+                    <Card key={dep.id}>
+                      <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-sm">
+                          {dep.id === 'postgres' ? (
+                            <Database className="h-4 w-4 text-primary" />
+                          ) : dep.id === 'redis' ? (
+                            <HardDrive className="h-4 w-4 text-primary" />
+                          ) : (
+                            <ShieldCheck className="h-4 w-4 text-primary" />
+                          )}
+                          {dep.name || dep.id}
+                        </CardTitle>
+                        <CardDescription>{dep.message || '核心依赖健康状态'}</CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <Badge variant={ok ? 'success' : warn ? 'warning' : 'destructive'}>
+                          {ok ? '正常' : warn ? '降级' : dep.state || '异常'}
+                        </Badge>
+                      </CardContent>
+                    </Card>
+                  )
+                })
+              ) : (
+                <>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2 text-sm">
+                        <Database className="h-4 w-4 text-primary" />
+                        PostgreSQL 持久化
+                      </CardTitle>
+                      <CardDescription>业务与元数据主库连接状态</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <Badge variant={healthQuery.data?.databaseConfigured ? 'success' : 'destructive'}>
+                        {healthQuery.data?.databaseConfigured ? '已配置' : '未配置'}
+                      </Badge>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2 text-sm">
+                        <HardDrive className="h-4 w-4 text-primary" />
+                        媒体存储目录
+                      </CardTitle>
+                      <CardDescription>STRM 与本地存储配置状态</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <Badge variant={healthQuery.data?.storageConfigured ? 'success' : 'warning'}>
+                        {healthQuery.data?.storageConfigured ? '已配置' : '待配置'}
+                      </Badge>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2 text-sm">
+                        <ShieldCheck className="h-4 w-4 text-primary" />
+                        服务运行阶段
+                      </CardTitle>
+                      <CardDescription>版本 {healthQuery.data?.version || '—'}</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <Badge variant={healthQuery.data?.phase ? 'success' : 'secondary'}>
+                        {healthQuery.data?.phase || '未知'}
+                      </Badge>
+                    </CardContent>
+                  </Card>
+                </>
+              )}
             </div>
           )}
         </TabsContent>
@@ -708,9 +782,23 @@ export function OpsPage() {
               {cacheItems.map((item) => (
                 <div key={item.id} className="flex items-center justify-between gap-2 px-4 py-2.5 text-xs">
                   <span className="truncate font-mono text-foreground">{item.query || item.id}</span>
-                  <Button size="sm" variant="outline" onClick={() => setSelectedCacheId(item.id)}>
-                    查看详情
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button size="sm" variant="outline" onClick={() => setSelectedCacheId(item.id)}>
+                      查看详情
+                    </Button>
+                    <AsyncActionButton
+                      size="sm"
+                      variant="ghost"
+                      className="text-rose-600 dark:text-rose-400"
+                      aria-label={`删除缓存 ${item.query || item.id}`}
+                      pending={
+                        deleteCacheItemMutation.isPending && deleteCacheItemMutation.variables?.id === item.id
+                      }
+                      onClick={() => deleteCacheItemMutation.mutate({ kind: cacheKind, id: item.id })}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </AsyncActionButton>
+                  </div>
                 </div>
               ))}
             </div>

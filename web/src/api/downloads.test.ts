@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   formatBackendTotalLabel,
+  formatCleanupStatus,
   formatDownloadTmdbLabel,
+  getDownloadCleanupEligibility,
   listDownloadTasks,
   listTransferTasks,
 } from './downloads'
@@ -46,5 +48,30 @@ describe('Downloads API totals & TMDB label (S1-16)', () => {
     const tr = await listTransferTasks({ page: 1, pageSize: 25 })
     expect(tr.items).toHaveLength(10)
     expect(tr.total).toBe(29)
+  })
+
+  it('enforces cleanup eligibility and displays blocked/uncertain/pending states (S9)', () => {
+    expect(
+      getDownloadCleanupEligibility({ state: 'downloading', infoHash: 'abc', cleanupState: 'disabled' }),
+    ).toMatchObject({ eligible: false, reason: expect.stringContaining('尚未入库') })
+
+    expect(
+      getDownloadCleanupEligibility({ state: 'imported', infoHash: '', cleanupState: 'disabled' }),
+    ).toMatchObject({ eligible: false, reason: expect.stringContaining('Hash') })
+
+    expect(
+      getDownloadCleanupEligibility({ state: 'imported', infoHash: 'abc', cleanupState: 'blocked' }),
+    ).toMatchObject({ eligible: true, isRetry: true, needsReconcile: false })
+
+    expect(
+      getDownloadCleanupEligibility({ state: 'imported', infoHash: 'abc', cleanupState: 'uncertain' }),
+    ).toMatchObject({ eligible: false, needsReconcile: true })
+
+    expect(formatCleanupStatus('blocked', '云端校验不完整')).toMatchObject({
+      label: '清理被阻止',
+      variant: 'destructive',
+      detail: '云端校验不完整',
+    })
+    expect(formatCleanupStatus('disabled', '')).toBeNull()
   })
 })

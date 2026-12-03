@@ -78,9 +78,97 @@ export async function syncDownloads(): Promise<{ message: string }> {
   return { message: data.message }
 }
 
+export interface DownloadCleanupEligibility {
+  eligible: boolean
+  isRetry: boolean
+  needsReconcile: boolean
+  reason: string
+}
+
+export function getDownloadCleanupEligibility(
+  task: Pick<DownloadTask, 'state' | 'infoHash' | 'cleanupState'>,
+): DownloadCleanupEligibility {
+  const cs = task.cleanupState || 'disabled'
+  if (cs === 'succeeded') {
+    return { eligible: false, isRetry: false, needsReconcile: false, reason: '已完成本地文件与种子清理' }
+  }
+  if (cs === 'deleting') {
+    return { eligible: false, isRetry: false, needsReconcile: true, reason: '正在执行清理，可核对外部状态' }
+  }
+  if (cs === 'uncertain') {
+    return { eligible: false, isRetry: false, needsReconcile: true, reason: '清理结果不确定，请先核对清理状态' }
+  }
+  if (task.state !== 'imported') {
+    return {
+      eligible: false,
+      isRetry: false,
+      needsReconcile: false,
+      reason: '仅已入库任务支持清理本地与种子（当前尚未入库）',
+    }
+  }
+  if (!task.infoHash) {
+    return {
+      eligible: false,
+      isRetry: false,
+      needsReconcile: false,
+      reason: '缺少种子 Hash，无法安全定位下载器任务',
+    }
+  }
+  if (cs === 'pending') {
+    return { eligible: false, isRetry: false, needsReconcile: false, reason: '已排队等待后台执行清理' }
+  }
+  return { eligible: true, isRetry: cs === 'blocked', needsReconcile: false, reason: '' }
+}
+
+export interface CleanupStatusDisplay {
+  label: string
+  variant: 'success' | 'warning' | 'destructive' | 'info' | 'secondary'
+  detail: string
+}
+
+export function formatCleanupStatus(
+  cleanupState: string | null | undefined,
+  cleanupMessage: string | null | undefined,
+): CleanupStatusDisplay | null {
+  switch (cleanupState) {
+    case 'pending':
+      return {
+        label: '清理排队中',
+        variant: 'info',
+        detail: cleanupMessage || '等待后台核对云端文件与 H&R 条件后执行清理',
+      }
+    case 'deleting':
+      return {
+        label: '清理执行中',
+        variant: 'info',
+        detail: cleanupMessage || '正在从下载器移除种子与本地文件',
+      }
+    case 'succeeded':
+      return {
+        label: '清理已完成',
+        variant: 'success',
+        detail: cleanupMessage || '本地文件与种子已清理，云端媒体与 STRM 保留',
+      }
+    case 'blocked':
+      return {
+        label: '清理被阻止',
+        variant: 'destructive',
+        detail: cleanupMessage || '未满足安全清理条件，请排查后重试',
+      }
+    case 'uncertain':
+      return {
+        label: '清理结果不确定',
+        variant: 'warning',
+        detail: cleanupMessage || '外部删除结果待核对，请点击「核对清理状态」',
+      }
+    default:
+      return null
+  }
+}
+
 export async function cleanupDownloadTask(
   id: string,
-  input: { confirm: boolean; hrSatisfied?: boolean },
+  input: { confirm: boolean; hrSatisfied: boolean },
 ): Promise<{ queued: boolean }> {
   const res = await openapiClient.POST('/api/v1/downloads/{id}/cleanup', {
     params: { path: { id }, header: CSRF_HEADER },
@@ -88,6 +176,17 @@ export async function cleanupDownloadTask(
   })
   const data = unwrap(res)
   return { queued: Boolean(data.queued) }
+}
+
+export async function reconcileDownloadCleanup(id: string): Promise<{ state?: string; message?: string }> {
+  const res = await openapiClient.POST('/api/v1/downloads/{id}/cleanup/reconcile', {
+    params: { path: { id }, header: CSRF_HEADER },
+  })
+  const data = unwrap(res)
+  return {
+    state: typeof data === 'object' && data && 'state' in data ? String(data.state ?? '') : undefined,
+    message: typeof data === 'object' && data && 'message' in data ? String(data.message ?? '') : undefined,
+  }
 }
 
 export async function listTransferTasks(params?: {

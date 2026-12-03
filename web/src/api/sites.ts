@@ -80,6 +80,69 @@ export function mapPtTemplates(resp: PtTemplateCatalogResponse | undefined): PtT
   return out
 }
 
+export interface SiteStatusMeta {
+  label: string
+  variant: 'success' | 'warning' | 'destructive' | 'secondary'
+  detail: string
+}
+
+export function siteStatusMeta(
+  acc: Pick<SiteAccountView, 'enabled' | 'lastCheckMessage'>,
+  metric: SiteMetricsCardView | undefined,
+): SiteStatusMeta {
+  if (!acc.enabled) {
+    return { label: '已停用', variant: 'secondary', detail: '' }
+  }
+  if (!metric || metric.state === 'not_synced') {
+    return { label: '未采集', variant: 'secondary', detail: acc.lastCheckMessage || '尚未获取站点数据' }
+  }
+  if (metric.state === 'failed') {
+    return {
+      label: '采集失败',
+      variant: 'destructive',
+      detail: metric.message || acc.lastCheckMessage || '请检查站点登录、挑战或网络连接',
+    }
+  }
+  if (metric.partial) {
+    return {
+      label: '部分数据',
+      variant: 'warning',
+      detail: metric.notes.join('；') || metric.message || '部分指标未取得',
+    }
+  }
+  if (metric.stale) {
+    return { label: '待更新', variant: 'warning', detail: '数据已过期，建议刷新' }
+  }
+  return { label: '正常', variant: 'success', detail: '' }
+}
+
+export interface SiteMetricsSummary {
+  totalUploaded: number
+  totalDownloaded: number
+  totalSeeding: number
+  totalSeedingBytes: number
+  syncedCount: number
+  failedCount: number
+}
+
+export function aggregateSiteMetrics(records: SiteMetricsCardView[]): SiteMetricsSummary {
+  let totalUploaded = 0
+  let totalDownloaded = 0
+  let totalSeeding = 0
+  let totalSeedingBytes = 0
+  let syncedCount = 0
+  let failedCount = 0
+  for (const m of records) {
+    if (m.synced) syncedCount += 1
+    if (m.state === 'failed') failedCount += 1
+    if (typeof m.uploaded === 'number' && m.uploaded > 0) totalUploaded += m.uploaded
+    if (typeof m.downloaded === 'number' && m.downloaded > 0) totalDownloaded += m.downloaded
+    if (typeof m.seeding === 'number' && m.seeding > 0) totalSeeding += m.seeding
+    if (typeof m.seedingBytes === 'number' && m.seedingBytes > 0) totalSeedingBytes += m.seedingBytes
+  }
+  return { totalUploaded, totalDownloaded, totalSeeding, totalSeedingBytes, syncedCount, failedCount }
+}
+
 export function mapSiteMetricRecord(rec: SiteMetricRecord): SiteMetricsCardView {
   const m = rec.metrics
   const hasAnyMetric = Boolean(

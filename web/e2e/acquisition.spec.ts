@@ -471,10 +471,10 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
       downloadSpeed: 12 * 1024 ** 2,
       seeds: 30,
       peers: 5,
-      progress: 0.65,
-      state: 'downloading',
-      cleanupState: '',
-      cleanupMessage: '',
+      progress: i === 0 || i === 2 ? 1 : 0.65,
+      state: i === 0 || i === 2 ? 'imported' : 'downloading',
+      cleanupState: i === 2 ? 'blocked' : '',
+      cleanupMessage: i === 2 ? '云端校验/入库证据不完整，不清理' : '',
       category: 'movie',
       createdAt: '2026-12-02T04:00:00Z',
       downloadPath: '/downloads',
@@ -482,7 +482,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
       infoHash: `hash-${i + 1}`,
       localPath: '/tmp',
       message: '',
-      qbState: 'downloading',
+      qbState: i === 0 || i === 2 ? 'uploading' : 'downloading',
       seedingState: '',
       sourceControlRevision: 1,
       sourceRecoveryRequired: false,
@@ -585,23 +585,31 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
 
     // A2 / S1-16: 32 条数据，pageSize=25 -> 第 1 页精确渲染 25 条，页头显示「共 32 项」
     await expect(page.getByText(/共 32 项/).first()).toBeVisible()
-    await expect(page.getByRole('button', { name: '清理本地与种子' })).toHaveCount(25)
+    await expect(page.getByTestId('download-task-row')).toHaveCount(25)
+    // S9: 未入库任务禁用清理；被阻止任务展示原因与「重试清理」
+    await expect(page.getByTestId('download-task-row').nth(1).getByRole('button', { name: '清理本地与种子' })).toBeDisabled()
+    await expect(page.getByTestId('download-task-row').nth(2)).toContainText('清理被阻止')
+    await expect(page.getByTestId('download-task-row').nth(2)).toContainText('云端校验/入库证据不完整')
+    await expect(page.getByTestId('download-task-row').nth(2).getByRole('button', { name: '重试清理' })).toBeEnabled()
 
-    // 同步与清理确认（u3-downloads）
+    // 同步与清理确认（u3-downloads + S9: H&R 默认未勾选，用户显式勾选后提交）
     await page.getByRole('button', { name: '同步下载任务' }).click()
     await expect.poll(() => syncCalled).toBe(true)
 
-    await page.getByRole('button', { name: '清理本地与种子' }).first().click()
-    const cleanDlg = page.getByRole('alertdialog')
+    await page.getByTestId('download-task-row').first().getByRole('button', { name: '清理本地与种子' }).click()
+    const cleanDlg = page.getByRole('dialog')
     await expect(cleanDlg).toContainText('确认清理本地下载与种子？')
     await expect(cleanDlg).toContainText('H&R')
-    await cleanDlg.getByRole('button', { name: '确认清理' }).click()
+    const hrCheckbox = cleanDlg.getByRole('checkbox')
+    await expect(hrCheckbox).not.toBeChecked()
+    await hrCheckbox.check()
+    await cleanDlg.getByRole('button', { name: '确认提交清理' }).click()
     await expect.poll(() => cleanupPayload).toEqual({ confirm: true, hrSatisfied: true })
 
     // 翻至第 2 页 -> 精确渲染 32 - 25 = 7 条（A2）
     await page.getByRole('button', { name: '下一页' }).click()
     await expect(page).toHaveURL(/page=2/)
-    await expect(page.getByRole('button', { name: '清理本地与种子' })).toHaveCount(7)
+    await expect(page.getByTestId('download-task-row')).toHaveCount(7)
 
     // 切换到上传入库：页头显示后端真实总数「共 28 项」+ 上传暂停确认发送 control
     await page.getByRole('tab', { name: /上传入库/ }).click()

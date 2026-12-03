@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
   CheckCircle2,
   Copy,
+  Eye,
   ExternalLink,
   KeyRound,
   Lock,
@@ -18,17 +19,25 @@ import {
   createExternalApiKey,
   deleteExternalApiKey,
   getAccessSettings,
-  getClassificationConfig,
   getIdleUpdateStatus,
   getOnlineUpdateStatus,
   getSystemVersion,
   getUpdateStatus,
+  insertNamingField,
   listExternalApiKeys,
+  NAMING_FIELD_LABELS,
+  NAMING_FIELDS,
+  previewNamingTemplates,
   revokeExternalApiKey,
   saveAccessSettings,
+  saveApplicationSettings,
   saveIdleUpdateSettings,
   triggerUpdateCheck,
+  validateAutomationSettings,
+  validateNamingTemplates,
+  type ApplicationSettingsValue,
   type ExternalApiKeyItem,
+  type NamingPreviewResult,
 } from '@/api/settings'
 import { getApplicationSettings } from '@/api/playback'
 import { queryKeys } from '@/api/query-client'
@@ -36,6 +45,7 @@ import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
+import { ClassificationSection } from '@/components/settings/ClassificationSection'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -76,6 +86,21 @@ export function SettingsPage() {
   const [memberUrl, setMemberUrl] = useState('')
   const [playbackUrl, setPlaybackUrl] = useState('')
 
+  // Naming & Automation state (application settings)
+  const [movieTemplate, setMovieTemplate] = useState('')
+  const [seriesTemplate, setSeriesTemplate] = useState('')
+  const [cleanupAfterImport, setCleanupAfterImport] = useState(false)
+  const [confirmCleanupOpen, setConfirmCleanupOpen] = useState(false)
+  const [scraping, setScraping] = useState<ApplicationSettingsValue['scraping'] | null>(null)
+  const [searchCacheSeconds, setSearchCacheSeconds] = useState('600')
+  const [tmdbCacheSeconds, setTmdbCacheSeconds] = useState('86400')
+  const [subscriptionCron, setSubscriptionCron] = useState('*/30 * * * *')
+  const [namingPreview, setNamingPreview] = useState<NamingPreviewResult | null>(null)
+  const [activeNamingField, setActiveNamingField] = useState<'movieTemplate' | 'seriesTemplate'>('movieTemplate')
+  const movieInputRef = useRef<HTMLInputElement | null>(null)
+  const seriesInputRef = useRef<HTMLInputElement | null>(null)
+  const namingCursorRef = useRef<{ start: number; end: number }>({ start: 9999, end: 9999 })
+
   // External API keys state (S1-09: 纯 mutation，永不锁页)
   const [createKeyOpen, setCreateKeyOpen] = useState(false)
   const [newKeyName, setNewKeyName] = useState('')
@@ -110,11 +135,17 @@ export function SettingsPage() {
     enabled: tab === 'naming' || tab === 'automation',
   })
 
-  const classificationQuery = useQuery({
-    queryKey: queryKeys.settings.classification,
-    queryFn: getClassificationConfig,
-    enabled: tab === 'naming',
-  })
+  useEffect(() => {
+    const val = appSettingsQuery.data?.value
+    if (!val) return
+    setMovieTemplate(val.movieTemplate ?? '')
+    setSeriesTemplate(val.seriesTemplate ?? '')
+    setCleanupAfterImport(Boolean(val.cleanupAfterImport))
+    setScraping(val.scraping ?? null)
+    setSearchCacheSeconds(String(val.searchCacheSeconds ?? 600))
+    setTmdbCacheSeconds(String(val.tmdbCacheSeconds ?? 86400))
+    setSubscriptionCron(val.subscriptionCron ?? '*/30 * * * *')
+  }, [appSettingsQuery.data])
 
   const apiKeysQuery = useQuery({
     queryKey: queryKeys.settings.apiKeys,
@@ -163,6 +194,99 @@ export function SettingsPage() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.playback.settings })
     },
   })
+
+  const namingValidation = validateNamingTemplates({ movieTemplate, seriesTemplate })
+  const automationValidation = validateAutomationSettings({
+    searchCacheSeconds,
+    tmdbCacheSeconds,
+    subscriptionCron,
+  })
+
+  const previewNamingMutation = useMutation({
+    mutationFn: () =>
+      previewNamingTemplates({
+        movieTemplate: movieTemplate.trim(),
+        seriesTemplate: seriesTemplate.trim(),
+      }),
+    onSuccess: (res) => {
+      setNamingPreview(res)
+    },
+  })
+
+  const saveNamingMutation = useMutation({
+    mutationFn: (overrideCleanup?: boolean) => {
+      const base = appSettingsQuery.data?.value
+      if (!base) {
+        return Promise.reject(new Error('应用设置尚未加载，请稍后重试'))
+      }
+      return saveApplicationSettings({
+        revision: appSettingsQuery.data?.revision ?? 1,
+        value: {
+          ...base,
+          movieTemplate: movieTemplate.trim(),
+          seriesTemplate: seriesTemplate.trim(),
+          scraping: scraping ?? base.scraping,
+          cleanupAfterImport: overrideCleanup ?? cleanupAfterImport,
+        },
+      })
+    },
+    onSuccess: (updated) => {
+      setConfirmCleanupOpen(false)
+      toast.success('命名与入库设置已保存')
+      queryClient.setQueryData(queryKeys.playback.appSettings, updated)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playback.appSettings })
+    },
+  })
+
+  const saveAutomationMutation = useMutation({
+    mutationFn: () => {
+      const base = appSettingsQuery.data?.value
+      if (!base) {
+        return Promise.reject(new Error('应用设置尚未加载，请稍后重试'))
+      }
+      return saveApplicationSettings({
+        revision: appSettingsQuery.data?.revision ?? 1,
+        value: {
+          ...base,
+          searchCacheSeconds: Number(searchCacheSeconds.trim()),
+          tmdbCacheSeconds: Number(tmdbCacheSeconds.trim()),
+          subscriptionCron: subscriptionCron.trim(),
+        },
+      })
+    },
+    onSuccess: (updated) => {
+      toast.success('搜索订阅设置已保存')
+      queryClient.setQueryData(queryKeys.playback.appSettings, updated)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playback.appSettings })
+    },
+  })
+
+  const rememberNamingCursor = (field: 'movieTemplate' | 'seriesTemplate') => {
+    setActiveNamingField(field)
+    const el = field === 'movieTemplate' ? movieInputRef.current : seriesInputRef.current
+    const val = field === 'movieTemplate' ? movieTemplate : seriesTemplate
+    namingCursorRef.current = {
+      start: el?.selectionStart ?? val.length,
+      end: el?.selectionEnd ?? val.length,
+    }
+  }
+
+  const handleInsertNamingField = (token: string) => {
+    const isMovie = activeNamingField === 'movieTemplate'
+    const current = isMovie ? movieTemplate : seriesTemplate
+    const res = insertNamingField(current, token, namingCursorRef.current.start, namingCursorRef.current.end)
+    if (isMovie) {
+      setMovieTemplate(res.value)
+    } else {
+      setSeriesTemplate(res.value)
+    }
+    namingCursorRef.current = { start: res.cursor, end: res.cursor }
+    requestAnimationFrame(() => {
+      const el = isMovie ? movieInputRef.current : seriesInputRef.current
+      el?.focus()
+      el?.setSelectionRange(res.cursor, res.cursor)
+    })
+  }
 
   const createKeyMutation = useMutation({
     mutationFn: () =>
@@ -230,6 +354,9 @@ export function SettingsPage() {
     onSuccess: (_data, nextEnabled) => {
       toast.success(nextEnabled ? '已开启闲时自动更新' : '已关闭闲时自动更新')
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings.idleUpdate })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '更新闲时自动更新开关失败')
     },
   })
 
@@ -326,30 +453,273 @@ export function SettingsPage() {
         <TabsContent value="naming" className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle>命名模板与目录分类</CardTitle>
-              <CardDescription>控制入库整理的电影/剧集命名格式与媒体库分类目录。</CardDescription>
+              <CardTitle>命名模板与入库设置</CardTitle>
+              <CardDescription>
+                编辑电影与剧集命名模板，支持点击变量插入光标处并通过后端接口实时预览输出路径。
+              </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-3 text-xs">
-              {appSettingsQuery.isLoading || classificationQuery.isLoading ? (
-                <LoadingSkeleton rows={3} cards={0} />
+            <CardContent className="space-y-4">
+              {appSettingsQuery.isLoading ? (
+                <LoadingSkeleton rows={4} cards={0} />
+              ) : appSettingsQuery.isError ? (
+                <ErrorState
+                  title="读取命名设置失败"
+                  error={appSettingsQuery.error}
+                  onRetry={() => void appSettingsQuery.refetch()}
+                />
               ) : (
-                <>
-                  <div className="rounded-xl border border-border bg-secondary/40 p-3">
-                    <div className="text-muted-foreground">电影命名模板</div>
-                    <div className="mt-1 font-mono text-foreground">
-                      {appSettingsQuery.data?.value?.movieTemplate || '默认模板'}
+                <form
+                  className="space-y-4"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (!namingValidation.valid) return
+                    const wasEnabled = Boolean(appSettingsQuery.data?.value?.cleanupAfterImport)
+                    if (cleanupAfterImport && !wasEnabled) {
+                      setConfirmCleanupOpen(true)
+                      return
+                    }
+                    saveNamingMutation.mutate(undefined)
+                  }}
+                >
+                  {saveNamingMutation.error && (
+                    <ErrorState title="保存命名设置失败" error={saveNamingMutation.error} />
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="settings-movie-template" className="text-xs font-medium text-muted-foreground">
+                      电影命名模板
+                    </label>
+                    <Input
+                      ref={movieInputRef}
+                      id="settings-movie-template"
+                      value={movieTemplate}
+                      onChange={(e) => setMovieTemplate(e.target.value)}
+                      onFocus={() => rememberNamingCursor('movieTemplate')}
+                      onSelect={() => rememberNamingCursor('movieTemplate')}
+                      onKeyUp={() => rememberNamingCursor('movieTemplate')}
+                      onClick={() => rememberNamingCursor('movieTemplate')}
+                      placeholder="{title} ({year})/{title} ({year}) - {resolution}.{ext}"
+                      className="font-mono text-xs"
+                    />
+                    {namingValidation.movieTemplate && (
+                      <p className="text-xs text-rose-600 dark:text-rose-400">{namingValidation.movieTemplate}</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="settings-series-template" className="text-xs font-medium text-muted-foreground">
+                      剧集命名模板
+                    </label>
+                    <Input
+                      ref={seriesInputRef}
+                      id="settings-series-template"
+                      value={seriesTemplate}
+                      onChange={(e) => setSeriesTemplate(e.target.value)}
+                      onFocus={() => rememberNamingCursor('seriesTemplate')}
+                      onSelect={() => rememberNamingCursor('seriesTemplate')}
+                      onKeyUp={() => rememberNamingCursor('seriesTemplate')}
+                      onClick={() => rememberNamingCursor('seriesTemplate')}
+                      placeholder="{title} ({year})/Season {season}/{title} - {season_episode}.{ext}"
+                      className="font-mono text-xs"
+                    />
+                    {namingValidation.seriesTemplate && (
+                      <p className="text-xs text-rose-600 dark:text-rose-400">{namingValidation.seriesTemplate}</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 rounded-xl border border-border bg-secondary/30 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-foreground">可用命名变量（点击插入当前模板）</span>
+                      <span className="text-[11px] text-muted-foreground">
+                        当前目标：{activeNamingField === 'movieTemplate' ? '电影命名模板' : '剧集命名模板'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {NAMING_FIELDS.map((field) => (
+                        <button
+                          key={field}
+                          type="button"
+                          title={NAMING_FIELD_LABELS[field]}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleInsertNamingField(field)}
+                          className="rounded-lg border border-border bg-card px-2 py-1 font-mono text-[11px] text-foreground transition-colors hover:border-primary hover:text-primary cursor-pointer"
+                        >
+                          {`{${field}}`} <span className="font-sans text-muted-foreground">{NAMING_FIELD_LABELS[field]}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      支持相对文件夹，自动保留扩展名；不支持绝对路径和上级目录（..）。
+                    </p>
+                  </div>
+
+                  <div className="space-y-2 rounded-xl border border-border bg-secondary/20 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">命名预览（后端实时计算，不操作真实文件）</span>
+                      <AsyncActionButton
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        pending={previewNamingMutation.isPending}
+                        disabled={!namingValidation.valid}
+                        onClick={() => previewNamingMutation.mutate()}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        预览命名模板
+                      </AsyncActionButton>
+                    </div>
+                    {previewNamingMutation.error && (
+                      <ErrorState title="预览失败" error={previewNamingMutation.error} />
+                    )}
+                    <div className="space-y-1 text-muted-foreground">
+                      <div>
+                        电影：<code className="font-mono text-foreground">{namingPreview?.movie || '点击右侧「预览命名模板」查看'}</code>
+                      </div>
+                      <div>
+                        剧集：<code className="font-mono text-foreground">{namingPreview?.series || '点击右侧「预览命名模板」查看'}</code>
+                      </div>
                     </div>
                   </div>
-                  <div className="rounded-xl border border-border bg-secondary/40 p-3">
-                    <div className="text-muted-foreground">剧集命名模板</div>
-                    <div className="mt-1 font-mono text-foreground">
-                      {appSettingsQuery.data?.value?.seriesTemplate || '默认模板'}
+
+                  {scraping && (
+                    <div className="space-y-2 rounded-xl border border-border bg-secondary/20 p-3">
+                      <div className="text-xs font-medium text-foreground">入库时生成的媒体资料</div>
+                      <p className="text-[11px] text-muted-foreground">
+                        仅影响下次确认入库；关闭不会删除已有资料。
+                      </p>
+                      <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                        <div className="space-y-1.5">
+                          <div className="font-medium text-foreground">电影</div>
+                          {(
+                            [
+                              ['nfo', 'NFO 资料'],
+                              ['poster', '海报'],
+                              ['backdrop', '背景图'],
+                              ['logo', '标志'],
+                            ] as const
+                          ).map(([opt, label]) => (
+                            <label key={opt} className="flex items-center gap-1.5 text-muted-foreground cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(scraping.movie[opt])}
+                                onChange={(e) =>
+                                  setScraping({
+                                    ...scraping,
+                                    movie: { ...scraping.movie, [opt]: e.target.checked },
+                                  })
+                                }
+                                className="h-3.5 w-3.5 accent-[var(--accent)]"
+                              />
+                              <span>{label}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <div className="space-y-1.5">
+                          <div className="font-medium text-foreground">剧集</div>
+                          {(
+                            [
+                              ['nfo', 'NFO 资料'],
+                              ['poster', '海报'],
+                              ['backdrop', '背景图'],
+                              ['logo', '标志'],
+                            ] as const
+                          ).map(([opt, label]) => (
+                            <label key={opt} className="flex items-center gap-1.5 text-muted-foreground cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(scraping.series[opt])}
+                                onChange={(e) =>
+                                  setScraping({
+                                    ...scraping,
+                                    series: { ...scraping.series, [opt]: e.target.checked },
+                                  })
+                                }
+                                className="h-3.5 w-3.5 accent-[var(--accent)]"
+                              />
+                              <span>{label}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <div className="space-y-1.5">
+                          <div className="font-medium text-foreground">季</div>
+                          {(
+                            [
+                              ['nfo', 'NFO 资料'],
+                              ['poster', '海报'],
+                            ] as const
+                          ).map(([opt, label]) => (
+                            <label key={opt} className="flex items-center gap-1.5 text-muted-foreground cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(scraping.season[opt])}
+                                onChange={(e) =>
+                                  setScraping({
+                                    ...scraping,
+                                    season: { ...scraping.season, [opt]: e.target.checked },
+                                  })
+                                }
+                                className="h-3.5 w-3.5 accent-[var(--accent)]"
+                              />
+                              <span>{label}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <div className="space-y-1.5">
+                          <div className="font-medium text-foreground">集</div>
+                          {(
+                            [
+                              ['nfo', 'NFO 资料'],
+                              ['thumb', '缩略图'],
+                            ] as const
+                          ).map(([opt, label]) => (
+                            <label key={opt} className="flex items-center gap-1.5 text-muted-foreground cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(scraping.episode[opt])}
+                                onChange={(e) =>
+                                  setScraping({
+                                    ...scraping,
+                                    episode: { ...scraping.episode, [opt]: e.target.checked },
+                                  })
+                                }
+                                className="h-3.5 w-3.5 accent-[var(--accent)]"
+                              />
+                              <span>{label}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
                     </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-secondary/30 px-3.5 py-2.5">
+                    <div className="space-y-0.5 text-xs">
+                      <div className="font-medium text-foreground">新任务上传校验并入库后，自动排队清理本地文件与种子</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        有 H&amp;R 要求或要求未知时仍需人工确认；不追溯历史任务。
+                      </div>
+                    </div>
+                    <Switch
+                      aria-label="入库后自动排队清理"
+                      checked={cleanupAfterImport}
+                      onCheckedChange={setCleanupAfterImport}
+                    />
                   </div>
-                </>
+
+                  <AsyncActionButton
+                    type="submit"
+                    size="sm"
+                    pending={saveNamingMutation.isPending}
+                    disabled={!namingValidation.valid}
+                  >
+                    保存命名与入库设置
+                  </AsyncActionButton>
+                </form>
               )}
             </CardContent>
           </Card>
+
+          <ClassificationSection />
         </TabsContent>
 
         {/* 3. 搜索订阅 */}
@@ -357,27 +727,92 @@ export function SettingsPage() {
           <Card>
             <CardHeader>
               <CardTitle>搜索缓存与订阅调度默认值</CardTitle>
-              <CardDescription>查看当前全局搜索缓存时长、TMDB 缓存时长与订阅默认 Cron。</CardDescription>
+              <CardDescription>
+                修改站点搜索缓存、TMDB 缓存时长（0 表示禁用缓存）与订阅默认调度 Cron，保存后即时生效。
+              </CardDescription>
             </CardHeader>
-            <CardContent className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
-              <div className="rounded-xl border border-border bg-secondary/40 p-3">
-                <div className="text-muted-foreground">搜索缓存</div>
-                <div className="mt-1 text-base font-semibold tabular-nums">
-                  {appSettingsQuery.data?.value?.searchCacheSeconds ?? 600} 秒
-                </div>
-              </div>
-              <div className="rounded-xl border border-border bg-secondary/40 p-3">
-                <div className="text-muted-foreground">TMDB 缓存</div>
-                <div className="mt-1 text-base font-semibold tabular-nums">
-                  {appSettingsQuery.data?.value?.tmdbCacheSeconds ?? 86400} 秒
-                </div>
-              </div>
-              <div className="rounded-xl border border-border bg-secondary/40 p-3">
-                <div className="text-muted-foreground">订阅默认 Cron</div>
-                <div className="mt-1 font-mono text-sm font-semibold">
-                  {appSettingsQuery.data?.value?.subscriptionCron || '*/30 * * * *'}
-                </div>
-              </div>
+            <CardContent>
+              {appSettingsQuery.isLoading ? (
+                <LoadingSkeleton rows={3} cards={0} />
+              ) : appSettingsQuery.isError ? (
+                <ErrorState
+                  title="读取搜索订阅设置失败"
+                  error={appSettingsQuery.error}
+                  onRetry={() => void appSettingsQuery.refetch()}
+                />
+              ) : (
+                <form
+                  className="space-y-4"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (!automationValidation.valid) return
+                    saveAutomationMutation.mutate()
+                  }}
+                >
+                  {saveAutomationMutation.error && (
+                    <ErrorState title="保存搜索订阅设置失败" error={saveAutomationMutation.error} />
+                  )}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <label htmlFor="settings-search-cache" className="text-xs font-medium text-muted-foreground">
+                        站点搜索缓存（秒，0–86400）
+                      </label>
+                      <Input
+                        id="settings-search-cache"
+                        inputMode="numeric"
+                        value={searchCacheSeconds}
+                        onChange={(e) => setSearchCacheSeconds(e.target.value)}
+                      />
+                      {automationValidation.searchCacheSeconds && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400">
+                          {automationValidation.searchCacheSeconds}
+                        </p>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor="settings-tmdb-cache" className="text-xs font-medium text-muted-foreground">
+                        TMDB 搜索缓存（秒，0–2592000）
+                      </label>
+                      <Input
+                        id="settings-tmdb-cache"
+                        inputMode="numeric"
+                        value={tmdbCacheSeconds}
+                        onChange={(e) => setTmdbCacheSeconds(e.target.value)}
+                      />
+                      {automationValidation.tmdbCacheSeconds && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400">
+                          {automationValidation.tmdbCacheSeconds}
+                        </p>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor="settings-subscription-cron" className="text-xs font-medium text-muted-foreground">
+                        订阅默认调度 Cron（间隔至少 5 分钟）
+                      </label>
+                      <Input
+                        id="settings-subscription-cron"
+                        value={subscriptionCron}
+                        onChange={(e) => setSubscriptionCron(e.target.value)}
+                        placeholder="*/30 * * * *"
+                        className="font-mono text-xs"
+                      />
+                      {automationValidation.subscriptionCron && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400">
+                          {automationValidation.subscriptionCron}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <AsyncActionButton
+                    type="submit"
+                    size="sm"
+                    pending={saveAutomationMutation.isPending}
+                    disabled={!automationValidation.valid}
+                  >
+                    保存搜索订阅设置
+                  </AsyncActionButton>
+                </form>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -692,6 +1127,16 @@ export function SettingsPage() {
         onConfirm={() => {
           if (revokeTarget) revokeKeyMutation.mutate(revokeTarget)
         }}
+      />
+
+      <ConfirmDialog
+        open={confirmCleanupOpen}
+        onOpenChange={setConfirmCleanupOpen}
+        title="确认启用上传后自动清理？"
+        description="仅新任务全部校验并入库后生效；有 H&R 要求或要求未知时仍须逐项确认满足做种要求，不会自动清理历史任务。"
+        confirmLabel="确认启用并保存"
+        pending={saveNamingMutation.isPending}
+        onConfirm={() => saveNamingMutation.mutate(true)}
       />
 
       <ConfirmDialog

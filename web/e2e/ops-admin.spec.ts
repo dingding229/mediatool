@@ -91,16 +91,18 @@ test.describe('S4 Batch 5 System Admin E2E (Sites / Plugins / Ops / Settings)', 
     )
 
     await page.goto('/sites?tab=accounts')
-    await expect(page.getByText('主力测试站')).toBeVisible()
-    await expect(page.getByText('2.00 TiB')).toBeVisible()
-    await expect(page.getByText('Power User')).toBeVisible()
-    await expect(page.getByText(/36 项/)).toBeVisible()
-    await expect(page.getByRole('button', { name: '采集此站点' })).toBeEnabled()
+    const table = page.getByTestId('site-account-table')
+    await expect(table).toBeVisible()
+    await expect(table.getByText('主力测试站')).toBeVisible()
+    await expect(table.getByText('2.00 TiB')).toBeVisible()
+    await expect(table.getByText('Power User')).toBeVisible()
+    await expect(table.getByText(/36 项/)).toBeVisible()
+    await expect(table.getByRole('button', { name: '刷新 主力测试站' })).toBeEnabled()
 
-    // S1-07: 停用账号不卡死且 S1-19: 立即禁用「采集此站点」
-    await page.getByRole('switch', { name: '切换 主力测试站 启停' }).click()
-    await expect(page.getByText('已停用', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: '采集此站点' })).toBeDisabled()
+    // S1-07: 停用账号不卡死且 S1-19: 立即禁用「刷新」
+    await table.getByRole('switch', { name: '切换 主力测试站 启停' }).click()
+    await expect(table.getByText('已停用', { exact: true })).toBeVisible()
+    await expect(table.getByRole('button', { name: '刷新 主力测试站' })).toBeDisabled()
   })
 
   test('2. 插件：多实例别名区分（S1-21）、服务端搜索（S1-33）与权限扩大待确认弹窗', async ({ page }) => {

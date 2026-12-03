@@ -292,3 +292,23 @@ export async function clearCacheKind(kind: string) {
   })
   return unwrap(res)
 }
+
+export async function deleteCacheItem(kind: string, id: string) {
+  const res = await openapiClient.DELETE('/api/v1/cache/{kind}/{id}', {
+    params: { path: { kind, id }, query: { confirm: 'true' }, header: CSRF_HEADER },
+  })
+  return unwrap(res)
+}
+
+export async function controlTask(
+  kind: string,
+  id: string,
+  action: 'retry' | 'cancel' | 'pause' | 'resume',
+  revision?: number,
+) {
+  const res = await openapiClient.POST('/api/v1/tasks/{kind}/{id}/{action}', {
+    params: { path: { kind, id, action }, header: CSRF_HEADER },
+    body: { confirm: true, revision },
+  })
+  return unwrap(res)
+}

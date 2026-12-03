@@ -17,10 +17,13 @@ import {
   controlTransferTask,
   createManualDownloadUrl,
   formatBackendTotalLabel,
+  formatCleanupStatus,
   formatDownloadTmdbLabel,
+  getDownloadCleanupEligibility,
   listDownloadTasks,
   listManualDownloads,
   listTransferTasks,
+  reconcileDownloadCleanup,
   retryManualDownload,
   syncDownloads,
   type DownloadTask,
@@ -35,6 +38,15 @@ import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/Sta
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/sonner'
@@ -91,6 +103,7 @@ export function DownloadsPage() {
 
   const [manualUrl, setManualUrl] = useState('')
   const [cleanupTarget, setCleanupTarget] = useState<DownloadTask | null>(null)
+  const [cleanupHrSatisfied, setCleanupHrSatisfied] = useState(false)
   const [transferAction, setTransferAction] = useState<{
     task: TransferTask
     action: 'pause' | 'resume' | 'retry' | 'cancel'
@@ -129,14 +142,27 @@ export function DownloadsPage() {
   })
 
   const cleanupMutation = useMutation({
-    mutationFn: (id: string) => cleanupDownloadTask(id, { confirm: true, hrSatisfied: true }),
+    mutationFn: ({ id, hrSatisfied }: { id: string; hrSatisfied: boolean }) =>
+      cleanupDownloadTask(id, { confirm: true, hrSatisfied }),
     onSuccess: () => {
       setCleanupTarget(null)
+      setCleanupHrSatisfied(false)
       invalidateAll()
-      toast.success('已排队清理本地文件与种子')
+      toast.success('已提交清理请求，后台核对云端文件与安全条件后执行')
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '提交清理请求失败')
+    },
+  })
+
+  const reconcileCleanupMutation = useMutation({
+    mutationFn: (id: string) => reconcileDownloadCleanup(id),
+    onSuccess: (res) => {
+      invalidateAll()
+      toast.success(res.message || '已完成清理状态核对')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '核对清理状态失败')
     },
   })
 
@@ -282,17 +308,25 @@ export function DownloadsPage() {
                   {tasks.map((task) => {
                     const st = downloadStateBadge(task.state)
                     const pct = task.progress === null || task.progress === undefined ? null : Math.round(task.progress * 100)
+                    const cleanupStatus = formatCleanupStatus(task.cleanupState, task.cleanupMessage)
+                    const eligibility = getDownloadCleanupEligibility(task)
                     return (
                       <div
                         key={task.id}
+                        data-testid="download-task-row"
                         className="flex flex-col gap-3 px-4 py-3.5 lg:flex-row lg:items-center lg:justify-between"
                       >
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="truncate text-sm font-semibold text-foreground">
-                              {task.media?.title || task.resourceId || task.id}
+                              {task.media?.title || task.title || task.resourceId || task.id}
                             </span>
                             <Badge variant={st.variant}>{st.label}</Badge>
+                            {cleanupStatus && (
+                              <Badge variant={cleanupStatus.variant} data-testid="download-cleanup-badge">
+                                {cleanupStatus.label}
+                              </Badge>
+                            )}
                             {task.media?.id > 0 && (
                               <Badge variant="outline" className="font-mono text-[11px] tabular-nums">
                                 {formatDownloadTmdbLabel(task.media)}
@@ -314,20 +348,61 @@ export function DownloadsPage() {
                               />
                             </div>
                           )}
+                          {cleanupStatus?.detail && (
+                            <div
+                              data-testid="download-cleanup-detail"
+                              className={`text-xs ${
+                                cleanupStatus.variant === 'destructive'
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : cleanupStatus.variant === 'warning'
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-muted-foreground'
+                              }`}
+                            >
+                              清理状态：{cleanupStatus.detail}
+                            </div>
+                          )}
                           {task.message && <div className="text-xs text-muted-foreground">{task.message}</div>}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
-                            disabled={task.cleanupState === 'succeeded' || task.cleanupState === 'deleting'}
-                            onClick={() => setCleanupTarget(task)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            清理本地与种子
-                          </Button>
+                        <div className="flex shrink-0 flex-col items-start gap-1 lg:items-end">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {eligibility.needsReconcile && (
+                              <AsyncActionButton
+                                size="sm"
+                                variant="outline"
+                                pending={
+                                  reconcileCleanupMutation.isPending &&
+                                  reconcileCleanupMutation.variables === task.id
+                                }
+                                onClick={() => reconcileCleanupMutation.mutate(task.id)}
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                核对清理状态
+                              </AsyncActionButton>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                              disabled={!eligibility.eligible}
+                              title={eligibility.reason || '已入库后清理本地文件与下载器种子（保留云端媒体与 STRM）'}
+                              onClick={() => {
+                                setCleanupHrSatisfied(false)
+                                setCleanupTarget(task)
+                              }}
+                            >
+                              {eligibility.isRetry ? (
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              ) : (
+                                <Trash2 className="h-3.5 w-3.5" />
+                              )}
+                              {eligibility.isRetry ? '重试清理' : '清理本地与种子'}
+                            </Button>
+                          </div>
+                          {!eligibility.eligible && eligibility.reason && !cleanupStatus && (
+                            <span className="text-[11px] text-muted-foreground">{eligibility.reason}</span>
+                          )}
                         </div>
                       </div>
                     )
@@ -569,19 +644,69 @@ export function DownloadsPage() {
         </TabsContent>
       </Tabs>
 
-      {/* 清理本地下载与种子确认弹窗 */}
-      <ConfirmDialog
+      {/* 清理本地下载与种子确认弹窗（仅已入库任务；H&R 须用户显式勾选，绝不默认 true） */}
+      <Dialog
         open={Boolean(cleanupTarget)}
-        onOpenChange={(o) => !o && setCleanupTarget(null)}
-        title="确认清理本地下载与种子？"
-        description={`将从下载器移除「${cleanupTarget?.media?.title || cleanupTarget?.id || ''}」并删除对应本地文件。请确认已满足站点 H&R 做种要求。`}
-        confirmLabel="确认清理"
-        destructive
-        pending={cleanupMutation.isPending}
-        onConfirm={() => {
-          if (cleanupTarget) cleanupMutation.mutate(cleanupTarget.id)
+        onOpenChange={(open) => {
+          if (!open) {
+            setCleanupTarget(null)
+            setCleanupHrSatisfied(false)
+          }
         }}
-      />
+      >
+        <DialogContent className="max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle>确认清理本地下载与种子？</DialogTitle>
+            <DialogDescription>
+              此操作仅在云端媒体已入库且复核通过后，从下载器移除「
+              {cleanupTarget?.media?.title || cleanupTarget?.title || cleanupTarget?.id || ''}
+              」的种子并删除本地源文件；云端媒体与 STRM 链接将保留。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3 text-xs">
+            {cleanupTarget?.cleanupState === 'blocked' && cleanupTarget.cleanupMessage && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-700 dark:text-rose-300">
+                上次被阻止原因：{cleanupTarget.cleanupMessage}
+              </div>
+            )}
+            <label className="flex items-start gap-2.5 rounded-xl border border-border bg-secondary/35 p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cleanupHrSatisfied}
+                onChange={(e) => setCleanupHrSatisfied(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+              />
+              <span className="leading-relaxed text-foreground">
+                我已确认满足站点 H&amp;R / 做种要求（未勾选时，若原种子有 H&amp;R 或 H&amp;R 状态未知，后台将自动阻止清理）
+              </span>
+            </label>
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setCleanupTarget(null)
+                setCleanupHrSatisfied(false)
+              }}
+            >
+              取消
+            </Button>
+            <AsyncActionButton
+              size="sm"
+              variant="destructive"
+              pending={cleanupMutation.isPending}
+              onClick={() => {
+                if (cleanupTarget) {
+                  cleanupMutation.mutate({ id: cleanupTarget.id, hrSatisfied: cleanupHrSatisfied })
+                }
+              }}
+            >
+              确认提交清理
+            </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 上传控制确认弹窗 */}
       <ConfirmDialog

@@ -3,6 +3,114 @@ import { CSRF_HEADER, openapiClient, unwrap, type components, type paths } from 
 export type AccessSettings = components['schemas']['modules_settings_Access']
 export type ExternalApiKey = components['schemas']['modules_externalapi_Key']
 export type ApplicationSettingsRecord = components['schemas']['modules_settings_Record']
+export type ApplicationSettingsValue = components['schemas']['modules_settings_Value']
+export type ClassificationGroup = components['schemas']['modules_classification_Group']
+export type ClassificationRule = components['schemas']['modules_classification_Rule']
+export type ClassificationPolicy = components['schemas']['modules_classification_Policy']
+
+export const NAMING_FIELDS = [
+  'title',
+  'year',
+  'season',
+  'episode',
+  'season_episode',
+  'resolution',
+  'videoFormat',
+  'source',
+  'codec',
+  'group',
+  'ext',
+  'original',
+] as const
+
+export type NamingField = (typeof NAMING_FIELDS)[number]
+
+export const NAMING_FIELD_LABELS: Record<NamingField, string> = {
+  title: '片名 / 剧名',
+  year: '年份',
+  season: '季号（如 01）',
+  episode: '集号（如 01）',
+  season_episode: '季集标识（如 S01E01）',
+  resolution: '分辨率（如 2160p）',
+  videoFormat: '视频格式（如 HDR/DV）',
+  source: '片源（如 BluRay/WEB-DL）',
+  codec: '编码（如 H265）',
+  group: '制作组',
+  ext: '扩展名',
+  original: '原始文件名',
+}
+
+export function insertNamingField(
+  value: string,
+  field: string,
+  start = value.length,
+  end = start,
+): { value: string; cursor: number } {
+  const token = `{${field}}`
+  const from = Math.max(0, Math.min(start, value.length))
+  const to = Math.max(from, Math.min(end, value.length))
+  return {
+    value: value.slice(0, from) + token + value.slice(to),
+    cursor: from + token.length,
+  }
+}
+
+export interface NamingValidationResult {
+  movieTemplate: string
+  seriesTemplate: string
+  valid: boolean
+}
+
+export function validateNamingTemplates(input: {
+  movieTemplate: string
+  seriesTemplate: string
+}): NamingValidationResult {
+  const check = (raw: string, label: string): string => {
+    const trimmed = raw.trim()
+    if (!trimmed) return `请填写${label}`
+    if (trimmed.startsWith('/') || trimmed.startsWith('\\')) return `${label}不支持绝对路径`
+    if (trimmed.includes('..')) return `${label}不支持上级目录（..）`
+    return ''
+  }
+  const movieTemplate = check(input.movieTemplate, '电影命名模板')
+  const seriesTemplate = check(input.seriesTemplate, '剧集命名模板')
+  return { movieTemplate, seriesTemplate, valid: !movieTemplate && !seriesTemplate }
+}
+
+export interface AutomationValidationResult {
+  searchCacheSeconds: string
+  tmdbCacheSeconds: string
+  subscriptionCron: string
+  valid: boolean
+}
+
+export function validateAutomationSettings(input: {
+  searchCacheSeconds: string
+  tmdbCacheSeconds: string
+  subscriptionCron: string
+}): AutomationValidationResult {
+  const checkInt = (raw: string, min: number, max: number, label: string): string => {
+    const trimmed = raw.trim()
+    if (!trimmed || !/^\d+$/.test(trimmed)) return `${label}须为整数`
+    const n = Number(trimmed)
+    if (!Number.isSafeInteger(n) || n < min || n > max) {
+      return `${label}范围须在 ${min} 至 ${max} 秒之间`
+    }
+    return ''
+  }
+  const searchCacheSeconds = checkInt(input.searchCacheSeconds, 0, 86400, '站点搜索缓存有效期')
+  const tmdbCacheSeconds = checkInt(input.tmdbCacheSeconds, 0, 2592000, 'TMDB 搜索缓存有效期')
+  const cronTrimmed = input.subscriptionCron.trim()
+  const cronParts = cronTrimmed.split(/\s+/).filter(Boolean)
+  const subscriptionCron =
+    cronParts.length !== 5 ? '订阅调度 Cron 须为 5 段表达式（例如 */30 * * * *）' : ''
+  return {
+    searchCacheSeconds,
+    tmdbCacheSeconds,
+    subscriptionCron,
+    valid: !searchCacheSeconds && !tmdbCacheSeconds && !subscriptionCron,
+  }
+}
 
 export type AccessSettingsRecord = NonNullable<
   paths['/api/v1/settings/access']['get']['responses']['200']['content']['application/json']['data']
@@ -40,6 +148,41 @@ export async function saveAccessSettings(
 
 export async function getClassificationConfig(): Promise<ClassificationRecord> {
   const res = await openapiClient.GET('/api/v1/classification')
+  return unwrap(res)
+}
+
+export async function saveClassificationConfig(
+  body: paths['/api/v1/classification']['put']['requestBody']['content']['application/json'],
+): Promise<ClassificationRecord> {
+  const res = await openapiClient.PUT('/api/v1/classification', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export async function saveApplicationSettings(
+  body: paths['/api/v1/settings/application']['put']['requestBody']['content']['application/json'],
+): Promise<ApplicationSettingsRecord> {
+  const res = await openapiClient.PUT('/api/v1/settings/application', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export type NamingPreviewResult = NonNullable<
+  paths['/api/v1/settings/naming-preview']['post']['responses']['200']['content']['application/json']['data']
+>
+
+export async function previewNamingTemplates(body: {
+  movieTemplate: string
+  seriesTemplate: string
+}): Promise<NamingPreviewResult> {
+  const res = await openapiClient.POST('/api/v1/settings/naming-preview', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
   return unwrap(res)
 }
 

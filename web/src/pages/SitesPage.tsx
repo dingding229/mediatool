@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   Globe,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   Settings2,
@@ -11,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import {
+  aggregateSiteMetrics,
   createSiteAccount,
   deleteSiteAccount,
   extractSiteAccountSettings,
@@ -21,6 +23,7 @@ import {
   loadPtTemplates,
   mapPtTemplates,
   mapSiteMetricRecord,
+  siteStatusMeta,
   syncSiteMetrics,
   testSiteAccount,
   updateSiteAccount,
@@ -98,6 +101,7 @@ export function SitesPage() {
   const [templateSearch, setTemplateSearch] = useState('')
   const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>([])
   const [justLoadedCount, setJustLoadedCount] = useState(0)
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
 
   const accountsQuery = useQuery({
     queryKey: queryKeys.sites.accounts,
@@ -130,6 +134,11 @@ export function SitesPage() {
     }
     return map
   }, [metricsQuery.data])
+
+  const metricsSummary = useMemo(
+    () => aggregateSiteMetrics(Array.from(metricsByAccountId.values())),
+    [metricsByAccountId],
+  )
 
   const templateItems = useMemo(() => {
     const raw = mapPtTemplates(templatesQuery.data)
@@ -327,159 +336,318 @@ export function SitesPage() {
               onAction={() => (loadedDefs.length === 0 ? setTab('templates') : openCreateAccount())}
             />
           ) : (
-            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-              {accounts.map((acc) => {
-                const sid = extractSiteAccountSettings(acc).siteId
-                const metric = metricsByAccountId.get(acc.id)
-                return (
-                  <Card key={acc.id} data-testid="site-account-card">
-                    <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <CardTitle className="truncate">{acc.name}</CardTitle>
-                          <Badge variant={acc.enabled ? 'success' : 'secondary'}>
-                            {acc.enabled ? '已启用' : '已停用'}
-                          </Badge>
-                          {sid && <Badge variant="outline">{sid}</Badge>}
-                          {metric?.level && <Badge variant="secondary">{metric.level}</Badge>}
-                          {metric?.stale && <Badge variant="warning">待更新</Badge>}
-                        </div>
-                        {acc.lastCheckMessage && (
-                          <CardDescription className="line-clamp-2 text-xs">
-                            {acc.lastCheckMessage}
-                          </CardDescription>
-                        )}
-                      </div>
-                      <Switch
-                        aria-label={`切换 ${acc.name} 启停`}
-                        checked={acc.enabled}
-                        disabled={toggleAccountMutation.isPending}
-                        onCheckedChange={(checked) =>
-                          toggleAccountMutation.mutate({ acc, nextEnabled: checked })
-                        }
-                      />
-                    </CardHeader>
-                    <CardContent className="space-y-3 pt-0">
-                      {metric && metric.synced ? (
-                        <div className="space-y-2 rounded-xl border border-border bg-secondary/35 p-3">
-                          <div className="grid grid-cols-3 gap-2 text-xs sm:grid-cols-5">
-                            <div>
-                              <div className="text-[11px] text-muted-foreground">上传</div>
-                              <div className="font-medium tabular-nums text-foreground">
-                                {formatSiteBytes(metric.uploaded)}
-                              </div>
+            <div className="space-y-3">
+              {/* 顶部汇总条：紧凑一行展示总上传、总下载、总做种、站点健康度 */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                  <div className="text-[11px] text-muted-foreground">站点状态</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
+                    {accounts.filter((a) => a.enabled).length} 启用 / {accounts.length} 共计
+                    {metricsSummary.failedCount > 0 && (
+                      <span className="ml-1.5 text-xs font-normal text-rose-600 dark:text-rose-400">
+                        · {metricsSummary.failedCount} 异常
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                  <div className="text-[11px] text-muted-foreground">合计上传</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
+                    {formatSiteBytes(metricsSummary.totalUploaded)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                  <div className="text-[11px] text-muted-foreground">合计下载</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
+                    {formatSiteBytes(metricsSummary.totalDownloaded)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+                  <div className="text-[11px] text-muted-foreground">合计做种</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
+                    {metricsSummary.totalSeeding} 项 · {formatSiteBytes(metricsSummary.totalSeedingBytes)}
+                  </div>
+                </div>
+              </div>
+
+              {/* 桌面端：紧凑表格，1440px 一屏装下全部 6 个站点 */}
+              <div className="hidden overflow-x-auto rounded-xl border border-border bg-card md:block">
+                <table data-testid="site-account-table" className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border bg-secondary/40 text-[11px] font-medium text-muted-foreground">
+                      <th className="px-3.5 py-2.5">站点</th>
+                      <th className="px-3 py-2.5">状态</th>
+                      <th className="px-3 py-2.5 text-right">上传</th>
+                      <th className="px-3 py-2.5 text-right">下载</th>
+                      <th className="px-3 py-2.5 text-right">分享率</th>
+                      <th className="px-3 py-2.5 text-right">魔力/积分</th>
+                      <th className="px-3 py-2.5 text-right">做种</th>
+                      <th className="px-3 py-2.5">等级</th>
+                      <th className="px-3 py-2.5">最后刷新</th>
+                      <th className="px-3.5 py-2.5 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {accounts.map((acc) => {
+                      const sid = extractSiteAccountSettings(acc).siteId
+                      const metric = metricsByAccountId.get(acc.id)
+                      const status = siteStatusMeta(acc, metric)
+                      const menuOpen = openMenuId === acc.id
+                      return (
+                        <tr
+                          key={acc.id}
+                          data-testid="site-account-row"
+                          className="transition-colors hover:bg-secondary/25"
+                        >
+                          <td className="px-3.5 py-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-foreground">{acc.name}</span>
+                              {sid && (
+                                <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                  {sid}
+                                </span>
+                              )}
                             </div>
-                            <div>
-                              <div className="text-[11px] text-muted-foreground">下载</div>
-                              <div className="font-medium tabular-nums text-foreground">
-                                {formatSiteBytes(metric.downloaded)}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[11px] text-muted-foreground">分享率</div>
-                              <div className="font-medium tabular-nums text-foreground">
-                                {formatSiteNumber(metric.ratio, 2)}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[11px] text-muted-foreground">魔力/积分</div>
-                              <div className="font-medium tabular-nums text-foreground">
-                                {formatSiteNumber(metric.bonus, 1)}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[11px] text-muted-foreground">做种</div>
-                              <div className="font-medium tabular-nums text-foreground">
-                                {metric.seeding !== null ? `${metric.seeding} 项` : '—'}
-                                {metric.seedingBytes !== null ? ` · ${formatSiteBytes(metric.seedingBytes)}` : ''}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                            <span>
-                              {metric.username ? `账号：${metric.username} · ` : ''}
-                              最后刷新：{formatCollectedAt(metric.collectedAt)}
-                            </span>
-                            {metric.state === 'failed' && metric.message && (
-                              <span className="text-rose-600 dark:text-rose-400">{metric.message}</span>
+                            {metric?.username && (
+                              <div className="mt-0.5 text-[11px] text-muted-foreground">{metric.username}</div>
                             )}
+                          </td>
+                          <td className="max-w-[240px] px-3 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <Switch
+                                aria-label={`切换 ${acc.name} 启停`}
+                                checked={acc.enabled}
+                                disabled={toggleAccountMutation.isPending}
+                                onCheckedChange={(checked) =>
+                                  toggleAccountMutation.mutate({ acc, nextEnabled: checked })
+                                }
+                              />
+                              <Badge variant={status.variant}>{status.label}</Badge>
+                            </div>
+                            {status.detail && (
+                              <div
+                                className={`mt-0.5 line-clamp-1 text-[11px] ${
+                                  status.variant === 'destructive'
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-muted-foreground'
+                                }`}
+                                title={status.detail}
+                              >
+                                {status.detail}
+                              </div>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums text-foreground">
+                            {metric?.synced ? formatSiteBytes(metric.uploaded) : '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums text-foreground">
+                            {metric?.synced ? formatSiteBytes(metric.downloaded) : '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">
+                            {metric?.synced ? formatSiteNumber(metric.ratio, 2) : '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">
+                            {metric?.synced ? formatSiteNumber(metric.bonus, 1) : '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">
+                            {metric?.synced && metric.seeding !== null
+                              ? `${metric.seeding} 项 · ${formatSiteBytes(metric.seedingBytes)}`
+                              : '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
+                            {metric?.level || '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-muted-foreground">
+                            {formatCollectedAt(metric?.collectedAt)}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
+                            <div className="relative inline-flex items-center justify-end gap-1">
+                              <AsyncActionButton
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2 text-xs"
+                                aria-label={`刷新 ${acc.name}`}
+                                pending={syncMetricsMutation.isPending && syncMetricsMutation.variables === acc.id}
+                                disabled={!acc.enabled}
+                                title={!acc.enabled ? '已停用账号不可采集指标' : '刷新此站点指标'}
+                                onClick={() => syncMetricsMutation.mutate(acc.id)}
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                                刷新
+                              </AsyncActionButton>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2 text-xs"
+                                aria-label={`编辑 ${acc.name}`}
+                                onClick={() => openEditAccount(acc)}
+                              >
+                                <Settings2 className="h-3 w-3" />
+                                编辑
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 w-7 p-0"
+                                aria-label={`${acc.name} 更多操作`}
+                                aria-expanded={menuOpen}
+                                onClick={() => setOpenMenuId(menuOpen ? null : acc.id)}
+                              >
+                                <MoreHorizontal className="h-3.5 w-3.5" />
+                              </Button>
+                              {menuOpen && (
+                                <div
+                                  role="menu"
+                                  className="absolute right-0 top-8 z-20 w-36 rounded-xl border border-border bg-card p-1 text-left shadow-lg"
+                                >
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={!acc.enabled || testAccountMutation.isPending}
+                                    onClick={() => {
+                                      setOpenMenuId(null)
+                                      testAccountMutation.mutate(acc.id)
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-foreground hover:bg-secondary disabled:opacity-40 cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    测试连接
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={toggleAccountMutation.isPending}
+                                    onClick={() => {
+                                      setOpenMenuId(null)
+                                      toggleAccountMutation.mutate({ acc, nextEnabled: !acc.enabled })
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-foreground hover:bg-secondary disabled:opacity-40 cursor-pointer"
+                                  >
+                                    {acc.enabled ? '停用账号' : '启用账号'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null)
+                                      setDeleteTarget(acc)
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-500/10 dark:text-rose-400 cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    删除账号
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 移动端（<768px）：紧凑列表，零整页横向溢出 */}
+              <div className="divide-y divide-border rounded-xl border border-border bg-card md:hidden">
+                {accounts.map((acc) => {
+                  const sid = extractSiteAccountSettings(acc).siteId
+                  const metric = metricsByAccountId.get(acc.id)
+                  const status = siteStatusMeta(acc, metric)
+                  return (
+                    <div key={acc.id} data-testid="site-account-mobile-row" className="space-y-2 p-3 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-semibold text-foreground">{acc.name}</span>
+                            {sid && <Badge variant="outline">{sid}</Badge>}
+                            <Badge variant={status.variant}>{status.label}</Badge>
+                            {metric?.level && <Badge variant="secondary">{metric.level}</Badge>}
                           </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-secondary/20 px-3 py-2.5 text-xs text-muted-foreground">
-                          <span>
-                            尚未获取站点数据
-                            {metric?.state === 'failed' && metric.message ? `（${metric.message}）` : ''}
-                          </span>
-                          {acc.enabled && (
-                            <button
-                              type="button"
-                              disabled={syncMetricsMutation.isPending}
-                              onClick={() => syncMetricsMutation.mutate(acc.id)}
-                              className="font-medium text-primary hover:underline disabled:opacity-50 cursor-pointer"
+                          {status.detail && (
+                            <div
+                              className={`mt-1 text-[11px] ${
+                                status.variant === 'destructive'
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-muted-foreground'
+                              }`}
                             >
-                              立即获取
-                            </button>
+                              {status.detail}
+                            </div>
                           )}
                         </div>
-                      )}
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button size="sm" variant="outline" onClick={() => openEditAccount(acc)}>
-                          <Settings2 className="h-3.5 w-3.5" />
-                          编辑
-                        </Button>
-                        <AsyncActionButton
-                          size="sm"
-                          variant="outline"
-                          pending={testAccountMutation.isPending && testAccountMutation.variables === acc.id}
-                          disabled={!acc.enabled}
-                          title={!acc.enabled ? '启用账号后可测试连通性' : undefined}
-                          onClick={() => testAccountMutation.mutate(acc.id)}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          测试连接
-                        </AsyncActionButton>
-                        {/* S1-19: 停用账号明确禁用「采集此站点」 */}
-                        <AsyncActionButton
-                          size="sm"
-                          variant="outline"
-                          pending={syncMetricsMutation.isPending && syncMetricsMutation.variables === acc.id}
-                          disabled={!acc.enabled}
-                          title={!acc.enabled ? '已停用账号不可采集指标' : undefined}
-                          onClick={() => syncMetricsMutation.mutate(acc.id)}
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          采集此站点
-                        </AsyncActionButton>
+                        <Switch
+                          aria-label={`切换 ${acc.name} 启停`}
+                          checked={acc.enabled}
+                          disabled={toggleAccountMutation.isPending}
+                          onCheckedChange={(checked) =>
+                            toggleAccountMutation.mutate({ acc, nextEnabled: checked })
+                          }
+                        />
                       </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-rose-600 dark:text-rose-400"
-                        onClick={() => setDeleteTarget(acc)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        删除
-                      </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )
-              })}
-            </div>
-          )}
 
-          {metricsQuery.data && (
-            <Card>
-              <CardHeader>
-                <CardTitle>站点指标概览</CardTitle>
-                <CardDescription>最近一次采集的账号上传、下载与分享率汇总</CardDescription>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                当前已加载 {loadedDefs.length} 个站点模板，已配置 {accounts.length} 个站点账号。
-              </CardContent>
-            </Card>
+                      <div className="grid grid-cols-3 gap-2 rounded-lg bg-secondary/35 px-2.5 py-2 tabular-nums">
+                        <div>
+                          <div className="text-[10px] text-muted-foreground">上传 / 下载</div>
+                          <div className="font-medium text-foreground">
+                            {metric?.synced ? formatSiteBytes(metric.uploaded) : '—'} /{' '}
+                            {metric?.synced ? formatSiteBytes(metric.downloaded) : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-muted-foreground">分享率 / 魔力</div>
+                          <div className="font-medium text-foreground">
+                            {metric?.synced ? formatSiteNumber(metric.ratio, 2) : '—'} /{' '}
+                            {metric?.synced ? formatSiteNumber(metric.bonus, 1) : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-muted-foreground">做种</div>
+                          <div className="font-medium text-foreground">
+                            {metric?.synced && metric.seeding !== null
+                              ? `${metric.seeding} 项 · ${formatSiteBytes(metric.seedingBytes)}`
+                              : '—'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span>最后刷新：{formatCollectedAt(metric?.collectedAt)}</span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-xs"
+                            pending={syncMetricsMutation.isPending && syncMetricsMutation.variables === acc.id}
+                            disabled={!acc.enabled}
+                            onClick={() => syncMetricsMutation.mutate(acc.id)}
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            刷新
+                          </AsyncActionButton>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => openEditAccount(acc)}
+                          >
+                            编辑
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs text-rose-600 dark:text-rose-400"
+                            onClick={() => setDeleteTarget(acc)}
+                          >
+                            删除
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
           )}
         </TabsContent>
 

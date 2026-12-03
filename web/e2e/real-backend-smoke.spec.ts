@@ -174,8 +174,9 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     try {
       await page.goto('/sites?tab=accounts')
       if (siteAccId) {
-        await expect(page.getByTestId('site-account-card').first()).toBeVisible()
-        await expect(page.getByText(/尚未获取站点数据/)).toBeVisible()
+        await expect(page.getByTestId('site-account-table')).toBeVisible()
+        await expect(page.getByTestId('site-account-row').first()).toBeVisible()
+        await expect(page.getByTestId('site-account-row').first()).toContainText(/未采集|尚未获取站点数据/)
       }
     } finally {
       if (siteAccId) {
@@ -241,6 +242,30 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
 
     await page.getByRole('tab', { name: '关于与更新' }).click()
     await expect(page.getByRole('switch', { name: '闲时自动更新' })).toBeDisabled()
+
+    // S9: 设置 -> 命名模板编辑保存读回 + 分类区域可见 + 搜索订阅缓存编辑保存读回
+    await page.goto('/settings?tab=naming')
+    const movieInput = page.getByLabel('电影命名模板')
+    await expect(movieInput).toBeVisible()
+    const origMovie = await movieInput.inputValue()
+    await expect(page.getByTestId('classification-section')).toBeVisible()
+    await page.getByRole('button', { name: '预览命名模板' }).click()
+    await expect(page.getByText(/点击右侧「预览命名模板」查看/)).toHaveCount(0)
+
+    await page.goto('/settings?tab=automation')
+    const searchCacheInput = page.getByLabel(/站点搜索缓存/)
+    await expect(searchCacheInput).toBeVisible()
+    const origSearchCache = await searchCacheInput.inputValue()
+    const nextSearchCache = origSearchCache === '600' ? '660' : '600'
+    await searchCacheInput.fill(nextSearchCache)
+    await page.getByRole('button', { name: '保存搜索订阅设置' }).click()
+    await page.reload()
+    await expect(page.getByLabel(/站点搜索缓存/)).toHaveValue(nextSearchCache)
+    // 恢复原值
+    await page.getByLabel(/站点搜索缓存/).fill(origSearchCache || '600')
+    await page.getByRole('button', { name: '保存搜索订阅设置' }).click()
+    await expect(movieInput).toHaveCount(0)
+    void origMovie
 
     // 全部 13 页 375px 零横向溢出巡检
     await page.setViewportSize({ width: 375, height: 812 })

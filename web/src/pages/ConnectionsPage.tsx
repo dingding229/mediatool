@@ -512,7 +512,7 @@ export function ConnectionsPage() {
               />
             ) : (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                {notificationConns.map((c) => renderConnectionCard(c, { allowTest: false }))}
+                {notificationConns.map((c) => renderConnectionCard(c, { allowTest: true }))}
               </div>
             )}
           </TabsContent>

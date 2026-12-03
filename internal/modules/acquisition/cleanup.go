@@ -27,7 +27,7 @@ func (e Engine) ApproveCleanup(ctx context.Context, id string, confirm, hrSatisf
 		return err
 	}
 	defer deferutil.Rollback(ctx, tx)
-	_, err = tx.Exec(ctx, `INSERT INTO download_cleanup_requests(task_id,evidence)VALUES($1,$2) ON CONFLICT(task_id)DO UPDATE SET state=CASE WHEN download_cleanup_requests.state IN('blocked','pending')THEN 'pending' ELSE download_cleanup_requests.state END,evidence=CASE WHEN download_cleanup_requests.state IN('blocked','pending')THEN excluded.evidence ELSE download_cleanup_requests.evidence END,updated_at=now()`, id, raw)
+	_, err = tx.Exec(ctx, `INSERT INTO download_cleanup_requests(task_id,evidence)VALUES($1,$2) ON CONFLICT(task_id)DO UPDATE SET state=CASE WHEN download_cleanup_requests.state IN('blocked','pending')THEN 'pending' ELSE download_cleanup_requests.state END,message=CASE WHEN download_cleanup_requests.state IN('blocked','pending')THEN '' ELSE download_cleanup_requests.message END,evidence=CASE WHEN download_cleanup_requests.state IN('blocked','pending')THEN excluded.evidence ELSE download_cleanup_requests.evidence END,updated_at=now()`, id, raw)
 	if err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func (e Engine) ScheduleCleanup(ctx context.Context) error {
 	}
 	for _, id := range ids {
 		payload, _ := json.Marshal(map[string]string{"taskId": id})
-		_, err = e.DB.Exec(ctx, `INSERT INTO jobs(id,kind,queue,payload,idempotency_key)VALUES($1,'download.cleanup','default',$2,$3)ON CONFLICT(idempotency_key)WHERE idempotency_key IS NOT NULL DO UPDATE SET state='pending',attempts=0,available_at=now() WHERE jobs.state='failed'`, jobs.UUID(), payload, "download.cleanup:"+id)
+		_, err = e.DB.Exec(ctx, `INSERT INTO jobs(id,kind,queue,payload,idempotency_key)VALUES($1,'download.cleanup','default',$2,$3)ON CONFLICT(idempotency_key)WHERE idempotency_key IS NOT NULL DO UPDATE SET state='pending',attempts=0,available_at=now(),last_error=NULL WHERE jobs.state IN('failed','succeeded','cancelled')`, jobs.UUID(), payload, "download.cleanup:"+id)
 		if err != nil {
 			return err
 		}
