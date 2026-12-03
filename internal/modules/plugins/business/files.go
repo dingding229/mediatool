@@ -108,10 +108,10 @@ func (h AcquisitionHost) callFiles(ctx context.Context, call contracts.HostCall,
 			return nil, err
 		}
 		out := b.FilePage{RootID: in.RootID, Page: b.Page[b.MediaFile]{Items: []b.MediaFile{}}}
-		for _, f := range raw["items"].([]filemanager.File) {
+		for _, f := range raw.Items {
 			out.Items = append(out.Items, safeFile(f))
 		}
-		out.HasMore = raw["total"].(int) > in.Page*in.Size
+		out.HasMore = raw.Total > in.Page*in.Size
 		return out, nil
 	}
 	if method == "get" || method == "apply" {
