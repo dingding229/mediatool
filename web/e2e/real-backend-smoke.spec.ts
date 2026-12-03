@@ -74,44 +74,21 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await page.getByRole('tab', { name: /目录扫描/ }).click()
     await expect(page.getByRole('button', { name: '发起扫描' })).toBeVisible()
 
-    // 8) 文件（/files）— 强制创建指向 E2E_FILE_ROOT 的真实 local 存储连接，验证列出 roots -> 进入根目录 -> 真实条目数 > 0 并进入子目录
-    const origin = new URL(page.url()).origin
-    const localRootPath = process.env.E2E_FILE_ROOT || '/tmp'
-    const createRes = await page.request.post('/api/v1/integrations', {
-      headers: { 'X-Requested-With': 'media-tool', Origin: origin },
-      data: {
-        kind: 'local',
-        name: 'Smoke-Local-Files',
-        enabled: true,
-        settings: { rootPath: localRootPath },
-        secrets: {},
-      },
-    })
-    expect(createRes.ok(), `create local root failed: ${createRes.status()}`).toBe(true)
-    const createdBody = (await createRes.json()) as { data?: { id?: string } }
-    const createdLocalId = createdBody.data?.id ?? ''
-    expect(createdLocalId).not.toBe('')
+    // 8) 文件（/files）— 本地目录由 LOCAL_BROWSE_ROOTS 自动发现：先验证 GET /api/v1/files/roots 返回根目录，再进入目录断言真实条目数 > 0 与子目录进入
+    const rootsRes = await page.request.get('/api/v1/files/roots')
+    expect(rootsRes.ok()).toBe(true)
+    const rootsJson = (await rootsRes.json()) as { data?: Array<{ id: string; path: string }> }
+    expect((rootsJson.data ?? []).length).toBeGreaterThan(0)
 
-    try {
-      const rootsRes = await page.request.get('/api/v1/files/roots')
-      expect(rootsRes.ok()).toBe(true)
-      const rootsJson = (await rootsRes.json()) as { data?: Array<{ id: string }> }
-      expect((rootsJson.data ?? []).length).toBeGreaterThan(0)
-
-      await page.goto('/files?tab=browser')
-      await expect(page.getByRole('heading', { level: 1, name: '文件' })).toBeVisible()
+    await page.goto('/files?tab=browser')
+    await expect(page.getByRole('heading', { level: 1, name: '文件' })).toBeVisible()
+    await expect(page.getByText('目录读取失败')).toHaveCount(0)
+    await expect(page.getByText(/共 [1-9]\d* 项/)).toBeVisible()
+    if (process.env.E2E_FILE_ROOT) {
+      await expect(page.getByText('Owned Film.mkv')).toBeVisible()
+      await expect(page.getByText('Owned Film.zh-CN.srt')).toBeVisible()
+      await page.getByRole('button', { name: 'Subdirectory' }).click()
       await expect(page.getByText('目录读取失败')).toHaveCount(0)
-      await expect(page.getByText(/共 [1-9]\d* 项/)).toBeVisible()
-      if (process.env.E2E_FILE_ROOT) {
-        await expect(page.getByText('Owned Film.mkv')).toBeVisible()
-        await expect(page.getByText('Owned Film.zh-CN.srt')).toBeVisible()
-        await page.getByRole('button', { name: 'Subdirectory' }).click()
-        await expect(page.getByText('目录读取失败')).toHaveCount(0)
-      }
-    } finally {
-      await page.request.delete(`/api/v1/integrations/${createdLocalId}`, {
-        headers: { 'X-Requested-With': 'media-tool', Origin: origin },
-      })
     }
 
     // 9) 播放服务（/playback）— 真实读取服务设置、创建并删除真实媒体用户、添加并移除真实 IP 封禁
@@ -153,29 +130,40 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
 
     await ensureLoggedIn(page)
 
-    // 10) 站点（/sites）— 真后端模板目录与账号指标未同步提示（S1-18 / S7 #3）
+    // 10) 站点（/sites）— 真后端模板目录加载与账号未同步指标提示（S1-18 / S7 #3）
     const smokeOrigin = new URL(page.url()).origin
     await page.goto('/sites?tab=templates')
     await expect(page.getByRole('heading', { level: 1, name: '站点' })).toBeVisible()
     await expect(page.getByText('内置站点模板目录')).toBeVisible()
 
-    const siteAccRes = await page.request.post('/api/v1/integrations', {
-      headers: { 'X-Requested-With': 'media-tool', Origin: smokeOrigin },
-      data: {
-        kind: 'ptsite',
-        name: 'Smoke-PT-Site',
-        enabled: true,
-        settings: { siteId: 'mteam' },
-        secrets: { cookie: 'smoke-cookie=1' },
-      },
-    })
-    const siteAccId = siteAccRes.ok()
-      ? ((await siteAccRes.json()) as { data?: { id?: string } }).data?.id ?? ''
-      : ''
+    const tmplRes = await page.request.get('/api/v1/pt/templates')
+    expect(tmplRes.ok()).toBe(true)
+    const tmplJson = (await tmplRes.json()) as { data?: { templates?: Array<{ id: string }> } }
+    const firstTemplateId = tmplJson.data?.templates?.[0]?.id ?? ''
+    let siteAccId = ''
+    if (firstTemplateId) {
+      await page.request.post('/api/v1/pt/templates/load', {
+        headers: { 'X-Requested-With': 'media-tool', Origin: smokeOrigin },
+        data: { ids: [firstTemplateId] },
+      })
+      const siteAccRes = await page.request.post('/api/v1/integrations', {
+        headers: { 'X-Requested-With': 'media-tool', Origin: smokeOrigin },
+        data: {
+          kind: 'ptsite',
+          name: 'Smoke-PT-Site',
+          enabled: true,
+          settings: { definitionId: firstTemplateId, siteId: firstTemplateId },
+          secrets: { cookie: 'smoke-cookie=1' },
+        },
+      })
+      if (siteAccRes.ok()) {
+        siteAccId = ((await siteAccRes.json()) as { data?: { id?: string } }).data?.id ?? ''
+      }
+    }
     try {
       await page.goto('/sites?tab=accounts')
       if (siteAccId) {
-        await expect(page.getByText('Smoke-PT-Site')).toBeVisible()
+        await expect(page.getByTestId('site-account-card').first()).toBeVisible()
         await expect(page.getByText(/尚未获取站点数据/)).toBeVisible()
       }
     } finally {
