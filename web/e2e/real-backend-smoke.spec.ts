@@ -77,11 +77,22 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     // 8) 文件（/files）— 本地目录由 LOCAL_BROWSE_ROOTS 自动发现：先验证 GET /api/v1/files/roots 返回根目录，再进入目录断言真实条目数 > 0 与子目录进入
     const rootsRes = await page.request.get('/api/v1/files/roots')
     expect(rootsRes.ok()).toBe(true)
-    const rootsJson = (await rootsRes.json()) as { data?: Array<{ id: string; path: string }> }
-    expect((rootsJson.data ?? []).length).toBeGreaterThan(0)
+    const rootsJson = (await rootsRes.json()) as { data?: Array<{ id: string; name: string; path: string }> }
+    const rootsList = rootsJson.data ?? []
+    expect(rootsList.length).toBeGreaterThan(0)
 
     await page.goto('/files?tab=browser')
     await expect(page.getByRole('heading', { level: 1, name: '文件' })).toBeVisible()
+    await expect(page.getByText('目录读取失败')).toHaveCount(0)
+
+    const targetRoot = process.env.E2E_FILE_ROOT
+      ? rootsList.find((r) => r.path === process.env.E2E_FILE_ROOT)
+      : rootsList[0]
+    if (targetRoot && rootsList[0]?.id !== targetRoot.id) {
+      await page.getByRole('combobox', { name: '存储根目录' }).click()
+      await page.getByRole('option', { name: new RegExp(targetRoot.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).click()
+    }
+
     await expect(page.getByText('目录读取失败')).toHaveCount(0)
     await expect(page.getByText(/共 [1-9]\d* 项/)).toBeVisible()
     if (process.env.E2E_FILE_ROOT) {
