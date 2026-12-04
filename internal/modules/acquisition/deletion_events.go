@@ -19,7 +19,11 @@ type cleanupOutcome struct {
 
 // Called only after both provider absence and every owned local file's absence
 // have been read back. Request/unknown paths cannot call this commit point.
-func (e Engine) finishCleanupConfirmed(ctx context.Context, id string, outcome cleanupOutcome) error {
+func (e Engine) finishCleanupConfirmed(ctx context.Context, id string) error {
+	return e.finishCleanupConfirmedWithOutcome(ctx, id, cleanupOutcome{DeleteFiles: true})
+}
+
+func (e Engine) finishCleanupConfirmedWithOutcome(ctx context.Context, id string, outcome cleanupOutcome) error {
 	tx, err := e.DB.Begin(ctx)
 	if err != nil {
 		return err

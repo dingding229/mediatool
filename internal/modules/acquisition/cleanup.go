@@ -335,7 +335,7 @@ func (e Engine) Cleanup(ctx context.Context, job jobs.Job) (result error) {
 			}
 		}
 	}
-	return e.finishCleanupConfirmed(ctx, id, cleanupOutcome{
+	return e.finishCleanupConfirmedWithOutcome(ctx, id, cleanupOutcome{
 		AllLocalMissing: allLocalMissing,
 		MissingFiles:    missingProofs,
 		DeleteFiles:     deleteFiles,
@@ -387,5 +387,5 @@ func (e Engine) ReconcileCleanup(ctx context.Context, id string) error {
 			}
 		}
 	}
-	return e.finishCleanupConfirmed(ctx, id, cleanupOutcome{DeleteFiles: true})
+	return e.finishCleanupConfirmed(ctx, id)
 }
