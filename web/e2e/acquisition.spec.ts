@@ -269,7 +269,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
         data: { items: subs, total: subs.length, page: 1, pageSize: 25 },
       })
     })
-    let createdBody: { rules?: Record<string, unknown> } | null = null
+    const createdBodies: Array<{ rules?: Record<string, unknown> }> = []
     await page.route('**/api/v1/subscriptions', (route) => {
       if (route.request().method() === 'POST') {
         const body = route.request().postDataJSON() as {
@@ -278,7 +278,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
           tmdbId?: number
           rules: Record<string, unknown>
         }
-        createdBody = body
+        createdBodies.push(body)
         const created = {
           id: 'sub-new-1',
           title: '新订阅电影',
@@ -433,10 +433,10 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
 
     await page.getByRole('button', { name: '保存订阅' }).click()
     await expect(page.getByText('新订阅电影')).toBeVisible()
-    expect(createdBody?.rules?.regexKeywords).toBe(true)
-    expect(createdBody?.rules?.minSize).toBe(0)
-    expect(createdBody?.rules?.maxSize).toBe(0)
-    expect(createdBody?.rules?.minSeeders).toBe(0)
+    expect(createdBodies[0]?.rules?.regexKeywords).toBe(true)
+    expect(createdBodies[0]?.rules?.minSize).toBe(0)
+    expect(createdBodies[0]?.rules?.maxSize).toBe(0)
+    expect(createdBodies[0]?.rules?.minSeeders).toBe(0)
 
     // S10: 规则预演直接弹窗展示决策结果
     await page.getByRole('button', { name: '规则预演' }).first().click()
