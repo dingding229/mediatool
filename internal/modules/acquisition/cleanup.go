@@ -2,12 +2,9 @@ package acquisition
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"media-tool/internal/adapters/qbittorrent"
 	"media-tool/internal/modules/jobs"
 	deferutil "media-tool/internal/platform/cleanup"
@@ -196,11 +193,17 @@ func (e Engine) Cleanup(ctx context.Context, job jobs.Job) (result error) {
 	if len(proofs) == 0 {
 		return errors.New("没有可验证的上传媒体，不清理")
 	}
-	fs, err := os.OpenRoot(details.LocalPath)
+	var fs *os.Root
+	fs, err = os.OpenRoot(details.LocalPath)
 	if err != nil {
-		return err
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		fs = nil
+	} else {
+		defer deferutil.Close(fs, "Read/descriptor teardown only; primary operations handle their own I/O result")
 	}
-	defer deferutil.Close(fs, "Read/descriptor teardown only; primary operations handle their own I/O result")
+	missingProofs := 0
 	for _, p := range proofs {
 		cloud, err := e.Connections.CloudByID(ctx, p.connection)
 		if err != nil {
@@ -210,23 +213,12 @@ func (e Engine) Cleanup(ctx context.Context, job jobs.Job) (result error) {
 		if err != nil || actual.IsDirectory || actual.ID != p.provider || actual.Size != p.size || !strings.EqualFold(actual.Hashes[2], p.sha) {
 			return errors.New("云端当前文件身份/大小/SHA1无法复核，保留本地源")
 		}
-		if p.relative == "" || path.IsAbs(p.relative) || strings.HasPrefix(p.relative, "../") || path.Clean(p.relative) != p.relative {
-			return errors.New("本地路径不安全")
-		}
-		file, err := fs.Open(p.relative)
+		missing, err := inspectLocalFileForCleanup(fs, p.relative, p.size, p.sha)
 		if err != nil {
 			return err
 		}
-		stat, err := file.Stat()
-		if err != nil || !stat.Mode().IsRegular() || stat.Size() != p.size {
-			deferutil.Close(file, "Read/descriptor teardown only; primary operations handle their own I/O result")
-			return errors.New("本地源文件已变化")
-		}
-		h := sha1.New()
-		_, err = io.Copy(h, file)
-		deferutil.Close(file, "Read/descriptor teardown only; primary operations handle their own I/O result")
-		if err != nil || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), p.sha) {
-			return errors.New("本地SHA1已变化，保留源文件")
+		if missing {
+			missingProofs++
 		}
 	}
 	var shared bool
@@ -284,19 +276,16 @@ func (e Engine) Cleanup(ctx context.Context, job jobs.Job) (result error) {
 		return err
 	}
 	paths := map[string]bool{}
+	anyLocalPresent := false
 	for _, f := range files {
-		if f.Name == "" || path.IsAbs(f.Name) || path.Clean(f.Name) != f.Name || strings.HasPrefix(f.Name, "../") || strings.Contains(f.Name, "\\") {
-			return errors.New("种子文件路径不安全")
+		size, ok := inventory[f.Name]
+		tracked := ok && size == f.Size
+		present, checkErr := inspectInventoryFileForCleanup(fs, f.Name, size, tracked)
+		if checkErr != nil {
+			return checkErr
 		}
-		if size, ok := inventory[f.Name]; !ok || size != f.Size {
-			if _, statErr := fs.Lstat(f.Name); !errors.Is(statErr, os.ErrNotExist) {
-				return errors.New("qB文件清单包含本程序未登记的实际文件，不删除")
-			}
-		} else {
-			stat, statErr := fs.Lstat(f.Name)
-			if statErr != nil || !stat.Mode().IsRegular() || stat.Size() != size {
-				return errors.New("本地文件清单变化或存在符号链接，不删除")
-			}
+		if present {
+			anyLocalPresent = true
 		}
 		paths[path.Join(save, f.Name)] = true
 	}
@@ -331,18 +320,26 @@ func (e Engine) Cleanup(ctx context.Context, job jobs.Job) (result error) {
 			return errors.Join(jobs.ErrLeaseLost, jobs.ErrOperatorRequired)
 		}
 	}
-	if err = client.DeleteOwned(ctx, task.ID, true); err != nil {
+	deleteFiles := anyLocalPresent
+	allLocalMissing := !anyLocalPresent
+	if err = client.DeleteOwned(ctx, task.ID, deleteFiles); err != nil {
 		return errors.Join(jobs.ErrOperatorRequired, err)
 	}
 	if _, err = client.Inspect(ctx, task.ID); !errors.Is(err, qbittorrent.ErrNotFound) {
 		return errors.Join(jobs.ErrOperatorRequired, errors.New("删除响应后种子仍可见或状态未知，请只读核对，不重放删除"))
 	}
-	for _, f := range files {
-		if _, statErr := fs.Stat(f.Name); !errors.Is(statErr, os.ErrNotExist) {
-			return errors.Join(jobs.ErrOperatorRequired, errors.New("qB种子已移除，但本地文件删除尚未核实；不自动重放删除"))
+	if fs != nil {
+		for _, f := range files {
+			if _, statErr := fs.Lstat(f.Name); !errors.Is(statErr, os.ErrNotExist) {
+				return errors.Join(jobs.ErrOperatorRequired, errors.New("qB种子已移除，但本地文件删除尚未核实；不自动重放删除"))
+			}
 		}
 	}
-	return e.finishCleanupConfirmed(ctx, id)
+	return e.finishCleanupConfirmed(ctx, id, cleanupOutcome{
+		AllLocalMissing: allLocalMissing,
+		MissingFiles:    missingProofs,
+		DeleteFiles:     deleteFiles,
+	})
 }
 
 func (e Engine) ReconcileCleanup(ctx context.Context, id string) error {
@@ -379,14 +376,16 @@ func (e Engine) ReconcileCleanup(ctx context.Context, id string) error {
 	}
 	rows.Close()
 	fs, err := os.OpenRoot(details.LocalPath)
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	defer deferutil.Close(fs, "Read/descriptor teardown only; primary operations handle their own I/O result")
-	for _, p := range paths {
-		if _, err := fs.Stat(p); !errors.Is(err, os.ErrNotExist) {
-			return errors.New("本地仍有文件或不可核验，不宣称删除完成")
+	if fs != nil {
+		defer deferutil.Close(fs, "Read/descriptor teardown only; primary operations handle their own I/O result")
+		for _, p := range paths {
+			if _, err := fs.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+				return errors.New("本地仍有文件或不可核验，不宣称删除完成")
+			}
 		}
 	}
-	return e.finishCleanupConfirmed(ctx, id)
+	return e.finishCleanupConfirmed(ctx, id, cleanupOutcome{DeleteFiles: true})
 }

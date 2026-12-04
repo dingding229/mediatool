@@ -1,6 +1,10 @@
 package acquisition
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -97,6 +101,82 @@ func TestEvaluateCleanupSafetyReasons(t *testing.T) {
 		})
 		if got != "" {
 			t.Fatalf("expected empty safe result, got %q", got)
+		}
+	})
+}
+
+func TestInspectLocalFileForCleanup(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("cleanup-local-check")
+	sum := sha1.Sum(data)
+	sha := hex.EncodeToString(sum[:])
+
+	if err := os.WriteFile(filepath.Join(dir, "ok.mkv"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "nonexistent-target.mkv"), filepath.Join(dir, "dangling.mkv")); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	t.Run("missing_file_treated_as_cleaned", func(t *testing.T) {
+		missing, err := inspectLocalFileForCleanup(root, "gone.mkv", int64(len(data)), sha)
+		if err != nil || !missing {
+			t.Fatalf("expected missing=true err=nil, got missing=%v err=%v", missing, err)
+		}
+	})
+
+	t.Run("missing_root_treated_as_cleaned", func(t *testing.T) {
+		missing, err := inspectLocalFileForCleanup(nil, "sub/gone.mkv", int64(len(data)), sha)
+		if err != nil || !missing {
+			t.Fatalf("expected missing=true err=nil when root is nil, got missing=%v err=%v", missing, err)
+		}
+	})
+
+	t.Run("unsafe_path_blocked_even_when_root_nil", func(t *testing.T) {
+		if _, err := inspectLocalFileForCleanup(nil, "../escape.mkv", 10, sha); err == nil {
+			t.Fatal("expected unsafe path error")
+		}
+		if _, err := inspectLocalFileForCleanup(nil, "/abs.mkv", 10, sha); err == nil {
+			t.Fatal("expected absolute path error")
+		}
+	})
+
+	t.Run("dangling_symlink_blocked", func(t *testing.T) {
+		if _, err := inspectLocalFileForCleanup(root, "dangling.mkv", int64(len(data)), sha); err == nil {
+			t.Fatal("expected dangling symlink to be blocked via Lstat")
+		}
+		if _, err := inspectInventoryFileForCleanup(root, "dangling.mkv", int64(len(data)), true); err == nil {
+			t.Fatal("expected dangling symlink in inventory to be blocked via Lstat")
+		}
+	})
+
+	t.Run("present_file_verified", func(t *testing.T) {
+		missing, err := inspectLocalFileForCleanup(root, "ok.mkv", int64(len(data)), sha)
+		if err != nil || missing {
+			t.Fatalf("expected missing=false err=nil, got missing=%v err=%v", missing, err)
+		}
+		if _, err := inspectLocalFileForCleanup(root, "ok.mkv", int64(len(data)), "0000000000000000000000000000000000000000"); err == nil {
+			t.Fatal("expected sha1 mismatch to block")
+		}
+	})
+
+	t.Run("permission_error_blocked", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("running as root bypasses chmod 000")
+		}
+		locked := filepath.Join(dir, "locked.mkv")
+		if err := os.WriteFile(locked, data, 0000); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(locked, 0600)
+		if _, err := inspectLocalFileForCleanup(root, "locked.mkv", int64(len(data)), sha); err == nil {
+			t.Fatal("expected permission error to block")
 		}
 	})
 }
