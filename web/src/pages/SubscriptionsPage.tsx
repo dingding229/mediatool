@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useRouterState } from '@tanstack/react-router'
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import {
   CalendarClock,
   FlaskConical,
@@ -19,7 +19,6 @@ import { queryKeys } from '@/api/query-client'
 import { searchTmdbMedia, type MetadataItem } from '@/api/search'
 import {
   buildSubscriptionUpsertInput,
-  bytesToGbInput,
   createSubscription,
   deleteSubscription,
   evaluateSubscription,
@@ -33,7 +32,6 @@ import {
 } from '@/api/subscriptions'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
-import { CronScheduleField } from '@/components/common/CronScheduleField'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
 import { Badge } from '@/components/ui/badge'
@@ -102,19 +100,13 @@ export function SubscriptionsPage() {
   const [ruleKeyword, setRuleKeyword] = useState('')
   const [ruleResolution, setRuleResolution] = useState('any')
   const [ruleFreeOnly, setRuleFreeOnly] = useState(false)
+  const [ruleRegexKeywords, setRuleRegexKeywords] = useState(false)
   const [ruleSeason, setRuleSeason] = useState('1')
   const [ruleEpisodesText, setRuleEpisodesText] = useState('')
   const [ruleIncludeText, setRuleIncludeText] = useState('')
   const [ruleExcludeText, setRuleExcludeText] = useState('')
-  const [ruleMinSizeGb, setRuleMinSizeGb] = useState('')
-  const [ruleMaxSizeGb, setRuleMaxSizeGb] = useState('')
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([])
-  const [ruleMinSeeders, setRuleMinSeeders] = useState('1')
-  const [intervalMinutes, setIntervalMinutes] = useState('30')
   const [enabled, setEnabled] = useState(true)
-  const [cronPreviewExpr, setCronPreviewExpr] = useState('')
-  const [cronValid, setCronValid] = useState(true)
-  const [showCronHelper, setShowCronHelper] = useState(false)
 
   const listParams = useMemo(
     () => ({
@@ -182,19 +174,13 @@ export function SubscriptionsPage() {
     setRuleKeyword('')
     setRuleResolution('any')
     setRuleFreeOnly(false)
+    setRuleRegexKeywords(false)
     setRuleSeason('1')
     setRuleEpisodesText('')
     setRuleIncludeText('')
     setRuleExcludeText('')
-    setRuleMinSizeGb('')
-    setRuleMaxSizeGb('')
     setSelectedAccountIds(ptSites.map((s) => s.id))
-    setRuleMinSeeders('1')
-    setIntervalMinutes('30')
     setEnabled(true)
-    setCronPreviewExpr('')
-    setCronValid(true)
-    setShowCronHelper(false)
     setEditorOpen(true)
   }
 
@@ -208,24 +194,17 @@ export function SubscriptionsPage() {
     setRuleKeyword(rec.rules?.keyword ?? '')
     setRuleResolution(rec.rules?.resolution || 'any')
     setRuleFreeOnly(Boolean(rec.rules?.freeOnly))
+    setRuleRegexKeywords(Boolean(rec.rules?.regexKeywords))
     setRuleSeason(String(rec.rules?.season || 1))
     setRuleEpisodesText(formatEpisodeList(rec.rules?.episodes))
     setRuleIncludeText(formatKeywordList(rec.rules?.include))
     setRuleExcludeText(formatKeywordList(rec.rules?.exclude))
-    setRuleMinSizeGb(bytesToGbInput(rec.rules?.minSize))
-    setRuleMaxSizeGb(bytesToGbInput(rec.rules?.maxSize))
     setSelectedAccountIds(
       rec.rules?.accountIds && rec.rules.accountIds.length > 0
         ? rec.rules.accountIds
         : ptSites.map((s) => s.id),
     )
-    setRuleMinSeeders(String(rec.rules?.minSeeders ?? 0))
-    setIntervalMinutes(String(rec.intervalMinutes || 30))
     setEnabled(rec.enabled)
-    const savedCron = (rec.cron || rec.rules?.cron || '').trim()
-    setCronPreviewExpr(savedCron)
-    setCronValid(true)
-    setShowCronHelper(Boolean(savedCron))
     setEditorOpen(true)
   }
 
@@ -237,27 +216,21 @@ export function SubscriptionsPage() {
     mutationFn: async () => {
       const tmdbId = chosenMedia?.id ?? Number.parseInt(tmdbIdInput.trim(), 10)
       const mediaType: 'movie' | 'series' = (chosenMedia?.mediaType || tmdbType) === 'series' ? 'series' : 'movie'
-      const effectiveAccountIds =
-        selectedAccountIds.length > 0 ? selectedAccountIds : ptSites.length > 0 ? [] : []
       const built = buildSubscriptionUpsertInput({
         tmdbId,
         mediaType,
         titleFallback: chosenMedia?.title || tmdbQuery.trim(),
         enabled,
-        intervalMinutes: Number.parseInt(intervalMinutes, 10) || 30,
         source: editing?.source || 'search',
         revision: editing?.revision ?? 0,
-        cron: showCronHelper ? cronPreviewExpr : cronPreviewExpr,
-        accountIds: effectiveAccountIds,
+        accountIds: selectedAccountIds,
         availableAccountCount: ptSites.length,
         keyword: ruleKeyword,
         resolution: ruleResolution,
         freeOnly: ruleFreeOnly,
+        regexKeywords: ruleRegexKeywords,
         includeText: ruleIncludeText,
         excludeText: ruleExcludeText,
-        minSizeGb: ruleMinSizeGb,
-        maxSizeGb: ruleMaxSizeGb,
-        minSeeders: Number.parseInt(ruleMinSeeders, 10) || 0,
         season: Number.parseInt(ruleSeason, 10) || 1,
         episodesText: ruleEpisodesText,
         includeHistory: editing?.rules?.includeHistory ?? false,
@@ -284,7 +257,6 @@ export function SubscriptionsPage() {
         mediaType: rec.media.mediaType,
         enabled: !rec.enabled,
         intervalMinutes: rec.intervalMinutes || 30,
-        cron: rec.cron || rec.rules?.cron || undefined,
         source: rec.source || 'search',
         revision: rec.revision,
         rules: rec.rules,
@@ -444,13 +416,7 @@ export function SubscriptionsPage() {
                             )}
                             {rec.rules?.resolution && <span>{rec.rules.resolution}</span>}
                             {rec.rules?.freeOnly && <span>仅免费</span>}
-                            {rec.cron || rec.rules?.cron ? (
-                              <span className="font-mono text-foreground" data-testid={`sub-cron-${rec.id}`}>
-                                Cron {rec.cron || rec.rules?.cron}
-                              </span>
-                            ) : (
-                              <span>间隔 {rec.intervalMinutes || 30} 分钟</span>
-                            )}
+                            {rec.rules?.regexKeywords && <span>RE2 正则</span>}
                             <span>
                               下次执行：
                               {rec.nextRunAt === null
@@ -622,7 +588,7 @@ export function SubscriptionsPage() {
         <DialogContent className="max-w-[640px]">
           <DialogHeader>
             <DialogTitle>{editing ? '编辑订阅' : '新建订阅'}</DialogTitle>
-            <DialogDescription>指定 TMDB 作品身份与资源筛选规则，支持实时校验调度周期。</DialogDescription>
+            <DialogDescription>指定 TMDB 作品身份与资源筛选规则，自动跟进匹配的新资源。</DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-4">
             {saveMutation.error && <ErrorState title="保存订阅失败" error={saveMutation.error} />}
@@ -730,30 +696,6 @@ export function SubscriptionsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <label htmlFor="sub-interval" className="text-xs font-medium text-muted-foreground">
-                  检查间隔（分钟）
-                </label>
-                <Input
-                  id="sub-interval"
-                  type="number"
-                  min={5}
-                  value={intervalMinutes}
-                  onChange={(e) => setIntervalMinutes(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label htmlFor="sub-min-seeders" className="text-xs font-medium text-muted-foreground">
-                  最少做种人数
-                </label>
-                <Input
-                  id="sub-min-seeders"
-                  type="number"
-                  min={0}
-                  value={ruleMinSeeders}
-                  onChange={(e) => setRuleMinSeeders(e.target.value)}
-                />
-              </div>
               {(chosenMedia?.mediaType || tmdbType) === 'series' && (
                 <>
                   <div className="space-y-1.5">
@@ -801,34 +743,6 @@ export function SubscriptionsPage() {
                   value={ruleExcludeText}
                   onChange={(e) => setRuleExcludeText(e.target.value)}
                   placeholder="如 CAM, TC"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label htmlFor="sub-min-size" className="text-xs font-medium text-muted-foreground">
-                  最小体积（GB，留空不限）
-                </label>
-                <Input
-                  id="sub-min-size"
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  value={ruleMinSizeGb}
-                  onChange={(e) => setRuleMinSizeGb(e.target.value)}
-                  placeholder="如 2"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label htmlFor="sub-max-size" className="text-xs font-medium text-muted-foreground">
-                  最大体积（GB，留空不限）
-                </label>
-                <Input
-                  id="sub-max-size"
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  value={ruleMaxSizeGb}
-                  onChange={(e) => setRuleMaxSizeGb(e.target.value)}
-                  placeholder="如 60"
                 />
               </div>
             </div>
@@ -884,61 +798,46 @@ export function SubscriptionsPage() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/40 px-3 py-2.5 text-xs">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={ruleFreeOnly}
-                  onChange={(e) => setRuleFreeOnly(e.target.checked)}
-                  className="h-4 w-4 accent-primary"
-                />
-                <span>仅下载免费促销资源</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ruleFreeOnly}
+                    onChange={(e) => setRuleFreeOnly(e.target.checked)}
+                    className="h-4 w-4 accent-primary"
+                  />
+                  <span>仅下载免费促销资源</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ruleRegexKeywords}
+                    onChange={(e) => setRuleRegexKeywords(e.target.checked)}
+                    aria-label="包含/排除词使用 RE2 正则模式"
+                    className="h-4 w-4 accent-primary"
+                  />
+                  <span>RE2 正则模式</span>
+                </label>
+              </div>
               <div className="flex items-center gap-2">
                 <span>启用该订阅</span>
                 <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="启用该订阅" />
               </div>
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowCronHelper((v) => {
-                      const next = !v
-                      if (next && !cronPreviewExpr.trim()) {
-                        setCronPreviewExpr('*/30 * * * *')
-                      }
-                      return next
-                    })
-                  }}
-                  className="text-xs font-medium text-primary underline cursor-pointer"
-                >
-                  {showCronHelper ? '收起 Cron 调度时间校验' : '展开 Cron 调度时间预设与校验'}
-                </button>
-                {cronPreviewExpr.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCronPreviewExpr('')
-                      setCronValid(true)
-                      setShowCronHelper(false)
-                    }}
-                    className="text-xs text-muted-foreground underline cursor-pointer"
-                  >
-                    清除自定义 Cron（改用全局默认）
-                  </button>
-                )}
-              </div>
-              {showCronHelper && (
-                <CronScheduleField
-                  label="订阅调度时间"
-                  value={cronPreviewExpr}
-                  purpose="subscription"
-                  onChange={setCronPreviewExpr}
-                  onValidityChange={setCronValid}
-                />
-              )}
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/20 px-3 py-2 text-xs text-muted-foreground"
+              data-testid="subscription-global-schedule-hint"
+            >
+              <span>订阅检查间隔在 设置 → 搜索订阅 统一配置。</span>
+              <Link
+                to="/settings"
+                search={{ tab: 'automation' } as never}
+                onClick={() => setEditorOpen(false)}
+                className="font-medium text-primary underline"
+              >
+                前往 设置 → 搜索订阅
+              </Link>
             </div>
           </DialogBody>
           <DialogFooter>
@@ -949,7 +848,6 @@ export function SubscriptionsPage() {
               size="sm"
               pending={saveMutation.isPending}
               pendingLabel="保存中..."
-              disabled={showCronHelper && !cronValid}
               onClick={() => saveMutation.mutate()}
             >
               保存订阅

@@ -269,21 +269,21 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
         data: { items: subs, total: subs.length, page: 1, pageSize: 25 },
       })
     })
+    let createdBody: { rules?: Record<string, unknown> } | null = null
     await page.route('**/api/v1/subscriptions', (route) => {
       if (route.request().method() === 'POST') {
         const body = route.request().postDataJSON() as {
           enabled?: boolean
           intervalMinutes?: number
-          cron?: string
           tmdbId?: number
           rules: Record<string, unknown>
         }
+        createdBody = body
         const created = {
           id: 'sub-new-1',
           title: '新订阅电影',
           enabled: Boolean(body.enabled),
           intervalMinutes: Number(body.intervalMinutes ?? 30),
-          cron: body.cron ?? '',
           lastState: '',
           lastMessage: '',
           nextRunAt: '2026-12-02T05:00:00Z',
@@ -422,32 +422,21 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
     await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
     await page.getByRole('tab', { name: /订阅列表/ }).click()
 
-    // 新建订阅 + Cron 校验（最小间隔拒绝、计划已结束拒绝、每天 HH:mm 通过）
+    // 新建订阅：不提供单条 Cron/体积输入，展示统一调度说明链接，支持包含/排除词与 RE2 正则模式
     await page.getByRole('button', { name: '新建订阅' }).click()
     await page.getByLabel('或直接填写 TMDB ID').fill('693134')
     await page.getByLabel('资源匹配关键词').fill('沙丘2')
-    await page.getByRole('button', { name: '展开 Cron 调度时间预设与校验' }).click()
-
-    await page.getByRole('combobox', { name: '订阅调度时间预设' }).click()
-    await page.getByRole('option', { name: '自定义' }).click()
-    await page.getByLabel('订阅调度时间自定义 Cron').fill('0 */1 * * * * *')
-    await expect(page.getByText(/最小间隔/)).toBeVisible()
-    await expect(page.getByRole('button', { name: '保存订阅' })).toBeDisabled()
-
-    await page.getByLabel('订阅调度时间自定义 Cron').fill('0 0 0 1 1 * 2020')
-    await expect(page.getByText(/计划已结束（未来无可执行时间）/)).toBeVisible()
-    await expect(page.getByRole('button', { name: '保存订阅' })).toBeDisabled()
-
-    await page.getByRole('combobox', { name: '订阅调度时间预设' }).click()
-    await page.getByRole('option', { name: '每天某个时刻' }).click()
-    await page.getByLabel('订阅调度时间执行时刻').fill('10:35')
-    await expect(page.getByText(/下次执行时间/)).toBeVisible()
-    await expect(page.getByRole('button', { name: '保存订阅' })).toBeEnabled()
+    await page.getByLabel('包含关键词（逗号或换行分隔）').fill('HDR|DV')
+    await page.getByLabel('包含/排除词使用 RE2 正则模式').click()
+    await expect(page.getByTestId('subscription-global-schedule-hint')).toContainText('订阅检查间隔在 设置 → 搜索订阅 统一配置')
+    await expect(page.getByRole('link', { name: /前往 设置 → 搜索订阅/ })).toBeVisible()
 
     await page.getByRole('button', { name: '保存订阅' }).click()
     await expect(page.getByText('新订阅电影')).toBeVisible()
-    // S10: Cron 已随保存请求落库并回读显示
-    await expect(page.getByTestId('sub-cron-sub-new-1')).toContainText('35 10 * * *')
+    expect(createdBody?.rules?.regexKeywords).toBe(true)
+    expect(createdBody?.rules?.minSize).toBe(0)
+    expect(createdBody?.rules?.maxSize).toBe(0)
+    expect(createdBody?.rules?.minSeeders).toBe(0)
 
     // S10: 规则预演直接弹窗展示决策结果
     await page.getByRole('button', { name: '规则预演' }).first().click()

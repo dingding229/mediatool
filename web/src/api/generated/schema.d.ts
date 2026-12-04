@@ -9841,7 +9841,6 @@ export interface components {
         modules_subscriptionpolicy_Rules: {
             accountIds: string[] | null;
             codec?: string;
-            cron?: string;
             episodes: number[] | null;
             exclude: string[] | null;
             freeOnly: boolean;
@@ -9881,7 +9880,6 @@ export interface components {
             state: "pending" | "running" | "succeeded" | "failed" | "cancelled";
         };
         modules_subscriptions_Input: {
-            cron?: string;
             enabled: boolean;
             /** Format: int64 */
             intervalMinutes: number;
@@ -9895,7 +9893,6 @@ export interface components {
         };
         modules_subscriptions_Record: {
             archivedAt?: string | null;
-            cron?: string;
             enabled: boolean;
             id: string;
             /** Format: int64 */
@@ -33599,7 +33596,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    cron?: string;
                     enabled?: boolean;
                     /** Format: int64 */
                     intervalMinutes?: number;
@@ -33662,7 +33658,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    cron?: string;
                     enabled?: boolean;
                     /** Format: int64 */
                     intervalMinutes?: number;

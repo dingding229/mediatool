@@ -11,7 +11,6 @@ import (
 	"media-tool/internal/platform/outbox"
 	"media-tool/internal/platform/scheduling"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,7 +42,6 @@ type Record struct {
 	Enabled         bool          `json:"enabled"`
 	Source          string        `json:"source"`
 	IntervalMinutes int           `json:"intervalMinutes"`
-	Cron            string        `json:"cron,omitempty"`
 	Rules           Rules         `json:"rules"`
 	Revision        int64         `json:"revision"`
 	LastState       string        `json:"lastState"`
@@ -66,7 +64,6 @@ func scanRecord(row pgx.Row) (Record, error) {
 		return record, errors.New("invalid subscription record")
 	}
 	record.IntervalMinutes = interval / 60
-	record.Cron = strings.TrimSpace(record.Rules.Cron)
 	return record, nil
 }
 func (e Engine) Get(ctx context.Context, id string) (Record, error) {
@@ -111,13 +108,9 @@ func (e Engine) save(ctx context.Context, id string, in Input, ensure bool) (Rec
 		return Record{}, err
 	}
 	in.IntervalMinutes = prefs.Value.SubscriptionIntervalMinutes
+	in.Rules.MinSize = 0
+	in.Rules.MaxSize = 0
 	in.Rules.MinSeeders = 0
-	cronExpr := strings.TrimSpace(in.Cron)
-	if cronExpr == "" {
-		cronExpr = strings.TrimSpace(in.Rules.Cron)
-	}
-	in.Cron = cronExpr
-	in.Rules.Cron = cronExpr
 	if err := Validate(in); err != nil {
 		return Record{}, err
 	}
@@ -171,12 +164,10 @@ func (e Engine) save(ctx context.Context, id string, in Input, ensure bool) (Rec
 			return Record{}, ErrAlreadyOwned
 		}
 	}
-	cronExpression := strings.TrimSpace(in.Rules.Cron)
-	if cronExpression == "" {
-		// Serialize cron assignment with system-setting updates, including new rows.
-		if err = tx.QueryRow(ctx, `SELECT value->>'subscriptionCron' FROM application_settings WHERE singleton FOR SHARE`).Scan(&cronExpression); err != nil {
-			return Record{}, err
-		}
+	var cronExpression string
+	// Serialize cron assignment with system-setting updates, including new rows.
+	if err = tx.QueryRow(ctx, `SELECT value->>'subscriptionCron' FROM application_settings WHERE singleton FOR SHARE`).Scan(&cronExpression); err != nil {
+		return Record{}, err
 	}
 	if id == "" {
 		id = jobs.UUID()
@@ -257,11 +248,7 @@ func (e Engine) Queue(ctx context.Context, id string, preview bool) (string, err
 	if err != nil {
 		return "", err
 	}
-	cronExpr := strings.TrimSpace(record.Cron)
-	if cronExpr == "" {
-		cronExpr = prefs.Value.SubscriptionCron
-	}
-	next, err := scheduling.NextOptional(cronExpr, time.Now(), 5*time.Minute)
+	next, err := scheduling.NextOptional(prefs.Value.SubscriptionCron, time.Now(), 5*time.Minute)
 	if err != nil {
 		return "", err
 	}

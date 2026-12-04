@@ -129,8 +129,6 @@ export async function previewCron(
   return unwrap(res)
 }
 
-const BYTES_PER_GB = 1024 * 1024 * 1024
-
 export function parseKeywordList(raw: string): string[] {
   const seen = new Set<string>()
   const out: string[] = []
@@ -201,41 +199,21 @@ export function formatEpisodeList(episodes?: number[] | null): string {
   return parts.join(', ')
 }
 
-export function gbToBytes(gbText: string): { bytes: number; error: string | null } {
-  const trimmed = gbText.trim()
-  if (!trimmed) return { bytes: 0, error: null }
-  const val = Number(trimmed)
-  if (!Number.isFinite(val) || val < 0) {
-    return { bytes: 0, error: `体积数值无效：${trimmed}` }
-  }
-  return { bytes: Math.round(val * BYTES_PER_GB), error: null }
-}
-
-export function bytesToGbInput(bytes?: number | null): string {
-  if (!bytes || bytes <= 0) return ''
-  const gb = bytes / BYTES_PER_GB
-  return Number.isInteger(gb) ? String(gb) : Number(gb.toFixed(2)).toString()
-}
-
 export interface SubscriptionFormDraft {
   tmdbId: number
   mediaType: 'movie' | 'series'
   titleFallback: string
   enabled: boolean
-  intervalMinutes: number
   source: string
   revision: number
-  cron: string
   accountIds: string[]
   availableAccountCount: number
   keyword: string
   resolution: string
   freeOnly: boolean
+  regexKeywords: boolean
   includeText: string
   excludeText: string
-  minSizeGb: string
-  maxSizeGb: string
-  minSeeders: number
   season: number
   episodesText: string
   includeHistory: boolean
@@ -250,24 +228,14 @@ export function buildSubscriptionUpsertInput(
   if (draft.availableAccountCount > 0 && draft.accountIds.length === 0) {
     return { input: null, error: '请至少勾选 1 个已启用的 PT 站点' }
   }
-  const minSize = gbToBytes(draft.minSizeGb)
-  if (minSize.error) return { input: null, error: `最小${minSize.error}` }
-  const maxSize = gbToBytes(draft.maxSizeGb)
-  if (maxSize.error) return { input: null, error: `最大${maxSize.error}` }
-  if (maxSize.bytes > 0 && maxSize.bytes < minSize.bytes) {
-    return { input: null, error: '最大体积不能小于最小体积' }
-  }
   const episodesRes = draft.mediaType === 'series' ? parseEpisodeList(draft.episodesText) : { episodes: [], error: null }
   if (episodesRes.error) return { input: null, error: episodesRes.error }
 
-  const cronExpr = draft.cron.trim()
-  const mins = Math.max(5, Math.min(1440, Number.isFinite(draft.intervalMinutes) ? draft.intervalMinutes : 30))
   const input: SubscriptionUpsertInput = {
     tmdbId: draft.tmdbId,
     mediaType: draft.mediaType,
     enabled: draft.enabled,
-    intervalMinutes: mins,
-    cron: cronExpr || undefined,
+    intervalMinutes: 30,
     source: draft.source || 'search',
     revision: draft.revision,
     rules: {
@@ -275,15 +243,15 @@ export function buildSubscriptionUpsertInput(
       keyword: draft.keyword.trim() || draft.titleFallback.trim(),
       resolution: draft.resolution === 'any' ? '' : draft.resolution,
       freeOnly: draft.freeOnly,
+      regexKeywords: draft.regexKeywords,
       include: parseKeywordList(draft.includeText),
       exclude: parseKeywordList(draft.excludeText),
       includeHistory: draft.includeHistory,
-      minSize: minSize.bytes,
-      maxSize: maxSize.bytes,
-      minSeeders: Math.max(0, Number.isFinite(draft.minSeeders) ? draft.minSeeders : 0),
+      minSize: 0,
+      maxSize: 0,
+      minSeeders: 0,
       season: draft.mediaType === 'series' ? Math.max(1, Number.isFinite(draft.season) ? draft.season : 1) : 0,
       episodes: episodesRes.episodes,
-      cron: cronExpr || undefined,
     },
   }
   return { input, error: null }
