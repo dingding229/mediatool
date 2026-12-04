@@ -504,11 +504,16 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
   const detailQuery = useQuery({
     queryKey: queryKeys.plugins.detail(id),
     queryFn: () => inspect(id),
+    refetchInterval: (q) => {
+      const i = q.state.data?.instance
+      return i && i.desiredState === 'enabled' && i.state !== 'running' ? 800 : false
+    },
   })
 
   const inst = detailQuery.data?.instance
   const label = inst ? formatPluginInstanceLabel(inst) : '插件实例'
   const enabled = inst ? isInstanceEnabled(inst) : false
+  const workerReady = enabled && inst?.state === 'running'
   const pendingReview = inst ? isPermissionPending(inst) : false
   const fingerprint = detailQuery.data?.fingerprint
   const pluginForm = inst ? staticPluginForm(inst.pluginId) : null
@@ -518,7 +523,7 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
     if (!inst) return
     setConfigModel(buildPluginConfigModel(inst.pluginId, detailQuery.data?.config?.value))
     setConfigDirty(false)
-  }, [inst, detailQuery.data?.config?.value])
+  }, [inst?.id, inst?.pluginId, detailQuery.data?.config?.revision])
 
   const detailReviewQuery = useQuery({
     queryKey: ['plugins', 'review', id],
@@ -814,8 +819,14 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
                       <AsyncActionButton
                         size="sm"
                         variant="outline"
-                        disabled={!enabled}
-                        title={!enabled ? '请先启用插件后再手动执行' : undefined}
+                        disabled={!workerReady}
+                        title={
+                          !enabled
+                            ? '请先启用插件后再手动执行'
+                            : !workerReady
+                              ? '插件进程正在启动，请稍候…'
+                              : undefined
+                        }
                         pending={
                           runExtensionMutation.isPending &&
                           runExtensionMutation.variables?.extId === ext.id

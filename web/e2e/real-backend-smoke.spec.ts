@@ -218,9 +218,9 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
       await expect(page.getByText('插件已启用')).toBeVisible()
     }
     const runBtn = page.getByRole('button', { name: '立即执行' }).first()
-    await expect(runBtn).toBeEnabled()
+    await expect(runBtn).toBeEnabled({ timeout: 15_000 })
     await runBtn.click()
-    await expect(page.getByTestId('plugin-run-output')).toBeVisible()
+    await expect(page.getByTestId('plugin-run-output')).toBeVisible({ timeout: 15_000 })
     // S1-08: 卸载后自动跳回 /plugins?tab=installed，不进入 404
     await page.getByRole('button', { name: '卸载插件' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认卸载' }).click()
