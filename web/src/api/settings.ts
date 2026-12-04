@@ -236,7 +236,7 @@ export async function revealExternalApiKey(
 ): Promise<{ token: string }> {
   const res = await openapiClient.POST('/api/v1/external-api/keys/{id}/reveal', {
     params: { path: { id }, header: CSRF_HEADER },
-    body: { action, confirm: true },
+    body: { action },
   })
   const data = unwrap(res) as { token?: string }
   return { token: data.token ?? '' }

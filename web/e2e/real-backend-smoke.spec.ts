@@ -291,6 +291,8 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     // S11: 查看明文令牌（记入审计）
     await page.getByRole('button', { name: '查看明文' }).first().click()
     await expect(page.getByTestId('revealed-api-token')).toBeVisible()
+    await expect(page.getByTestId('revealed-api-token')).toHaveValue(/^eyJ/)
+    await page.getByRole('button', { name: '关闭并清空' }).click()
     await page.getByRole('button', { name: '撤销' }).first().click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认撤销' }).click()
     await expect(page.getByText('已撤销', { exact: true })).toBeVisible()
