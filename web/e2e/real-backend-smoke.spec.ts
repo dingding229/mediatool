@@ -108,9 +108,9 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
       await page.getByRole('button', { name: 'Subdirectory' }).click()
       await expect(page.getByText('目录读取失败')).toHaveCount(0)
     }
-    // S11: 已管理 STRM 与批量修复页签可达
-    await page.getByRole('tab', { name: '已管理 STRM' }).click()
-    await expect(page.getByText('已管理 STRM 目录')).toBeVisible()
+    // S11: STRM 工具与诊断（含已管理 STRM 目录与批量修复）页签可达
+    await page.getByRole('tab', { name: 'STRM 工具与诊断' }).click()
+    await expect(page.getByText('STRM 批量修复')).toBeVisible()
 
     // 9) 播放服务（/playback）— 真实读取服务设置、在线会话渲染、创建并删除真实媒体用户、添加并移除真实 IP 封禁
     await page.goto('/playback?tab=settings')
@@ -242,7 +242,8 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await expect(page.getByRole('heading', { level: 1, name: '运维' })).toBeVisible()
     await expect(page.getByTestId('ops-trends-grid')).toBeVisible()
     await expect(page.locator('[data-testid^="trend-chart-"]')).toHaveCount(9)
-    await page.getByRole('button', { name: '7 天' }).click()
+    await page.getByRole('combobox', { name: '趋势时间窗口' }).click()
+    await page.getByRole('option', { name: /168 小时/ }).click()
     await expect(page.locator('[data-testid^="trend-chart-"]')).toHaveCount(9)
 
     await page.goto('/ops?tab=maintenance')
@@ -253,11 +254,11 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await expect(page.getByText('网页备份恢复状态')).toBeVisible()
 
     // S11: 若测试库已有备份，验证固定状态切换后刷新回读一致并还原
-    await page.getByRole('button', { name: '备份与策略' }).click()
-    const firstPinBtn = page.getByRole('button', { name: /^(固定|取消固定)$/ }).first()
+    await page.getByRole('button', { name: '备份管理' }).click()
+    const firstPinBtn = page.getByRole('button', { name: /^(固定备份|取消固定)$/ }).first()
     if (await firstPinBtn.isVisible().catch(() => false)) {
-      const beforeLabel = (await firstPinBtn.textContent())?.trim() ?? '固定'
-      const expectedAfter = beforeLabel === '固定' ? '取消固定' : '固定'
+      const beforeLabel = (await firstPinBtn.textContent())?.trim() ?? '固定备份'
+      const expectedAfter = beforeLabel === '固定备份' ? '取消固定' : '固定备份'
       await firstPinBtn.click()
       await expect(page.getByRole('button', { name: expectedAfter }).first()).toBeVisible()
       await page.reload()

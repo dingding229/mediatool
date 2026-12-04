@@ -22,11 +22,11 @@ describe('Ops trends & backup lifecycle helpers (S11)', () => {
     ])
   })
 
-  it('normalizes trend rows and splits segments across missing/null samples without zero-fill', () => {
+  it('normalizes trend rows (both backend "at" and "createdAt") and splits segments without zero-fill', () => {
     const rows = normalizeTrendRows([
-      { createdAt: '2026-12-04T00:00:00Z', memoryPercent: 40, diskFreeGB: 120 },
-      { createdAt: '2026-12-04T00:05:00Z', memoryPercent: null, diskFreeGB: 118 },
-      { createdAt: '2026-12-04T00:10:00Z', memoryPercent: 45, diskFreeGB: 117 },
+      { at: '2026-12-04T00:00:00+08:00', memoryPercent: 40, diskFreeGB: 120 },
+      { at: '2026-12-04T00:05:00+08:00', memoryPercent: null, diskFreeGB: 118 },
+      { createdAt: '2026-12-04T00:10:00+08:00', memoryPercent: 45, diskFreeGB: 117 },
     ])
     expect(rows).toHaveLength(3)
     expect(rows[1].memoryPercent).toBeNull()

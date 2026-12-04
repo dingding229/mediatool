@@ -393,7 +393,7 @@ export function normalizeTrendRows(
     const total = succ !== null && fail !== null ? succ + fail : 0
     const processBytes = num('processBytes')
     out.push({
-      createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
+      createdAt: typeof r.at === 'string' ? r.at : typeof r.createdAt === 'string' ? r.createdAt : '',
       memoryPercent: num('memoryPercent'),
       diskFreeGB: num('diskFreeGB'),
       load1: num('load1'),
