@@ -59,16 +59,16 @@ func TestDashboardSummaryOnboardingAndCounts(t *testing.T) {
 
 	// Insert enabled healthy connections for storage, downloader, tmdb, and ptsite
 	for _, row := range []struct {
-		kind, name, state string
+		id, kind, name, state string
 	}{
-		{"open115", "s12-dash-115", "ready"},
-		{"qbittorrent", "s12-dash-qb", "unchecked"},
-		{"tmdb", "s12-dash-tmdb", "ready"},
-		{"ptsite", "s12-dash-pt", "ready"},
+		{"11111111-1111-4111-8111-111111111111", "open115", "s12-dash-115", "ready"},
+		{"22222222-2222-4222-8222-222222222222", "qbittorrent", "s12-dash-qb", "unchecked"},
+		{"33333333-3333-4333-8333-333333333333", "tmdb", "s12-dash-tmdb", "ready"},
+		{"44444444-4444-4444-8444-444444444444", "ptsite", "s12-dash-pt", "ready"},
 	} {
 		if _, err = db.Exec(ctx,
-			`INSERT INTO integrations(kind,name,enabled,settings,credentials_ciphertext,last_check_state) VALUES($1,$2,true,'{}'::jsonb,E'\\x00',$3)`,
-			row.kind, row.name, row.state,
+			`INSERT INTO integrations(id,kind,name,enabled,settings,credentials_ciphertext,last_check_state) VALUES($1::uuid,$2,$3,true,'{}'::jsonb,E'\\x00',$4)`,
+			row.id, row.kind, row.name, row.state,
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +97,7 @@ func TestDashboardSummaryOnboardingAndCounts(t *testing.T) {
 		if steps["sites"] {
 			t.Fatalf("expected sites=false when no site_definitions loaded, got %+v", steps)
 		}
-		if _, err = db.Exec(ctx, `INSERT INTO site_definitions(id,name,domain,definition) VALUES('s12_dash_site','S12 Site','s12.example','{}'::jsonb)`); err != nil {
+		if _, err = db.Exec(ctx, `INSERT INTO site_definitions(id,name,schema_name,source_commit,definition) VALUES('s12_dash_site','S12 Site','','test','{}'::jsonb)`); err != nil {
 			t.Fatal(err)
 		}
 		steps = fetchSteps()
