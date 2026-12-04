@@ -100,7 +100,7 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
       await expect(page.getByText('Owned Film.zh-CN.srt')).toBeVisible()
       // S11: 文件批量操作预检
       await page.getByLabel('选择 Owned Film.mkv').check()
-      await expect(page.getByTestId('files-batch-bar')).toBeVisible()
+      await expect(page.getByTestId('files-batch-toolbar')).toBeVisible()
       await page.getByRole('button', { name: '预检批量操作' }).click()
       await expect(page.getByTestId('files-batch-preview')).toBeVisible()
       await page.getByRole('button', { name: '清空选择' }).click()

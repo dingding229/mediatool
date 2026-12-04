@@ -1053,7 +1053,8 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     await expect(page.getByTestId('subtitle-entry-row')).toHaveCount(1)
     await expect(page.getByTestId('subtitle-entry-row').first()).toContainText('简体中文')
 
-    // 元数据恢复为刮削值
+    // 元数据恢复为刮削值（位于「编辑元数据」弹窗内）
+    await page.getByRole('button', { name: '编辑元数据' }).click()
     await page.getByRole('button', { name: '恢复为刮削值' }).click()
     await expect.poll(() => resetPayload).toMatchObject({ restore: ['title', 'overview', 'year'] })
   })
