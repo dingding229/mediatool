@@ -12,18 +12,32 @@ import {
   List,
   Pencil,
   RefreshCw,
+  ScanSearch,
   Trash2,
   Wrench,
 } from 'lucide-react'
 import {
+  approveFileBatch,
+  approveStrmRepair,
+  buildFileBatchPreviewItems,
   executeFileOperation,
   getPlaybackPreflight,
+  getStrmRepair,
+  identifyFile,
   listFileRoots,
   listFiles,
+  listManagedStrmOutputs,
+  previewFileBatch,
   previewFileOperation,
   previewStrm,
+  previewStrmRepair,
+  reconcileFileBatch,
+  retryStrmRepair,
+  type FileBatchRecord,
   type FileEntry,
+  type FileIdentifyResult,
   type StrmPreviewResult,
+  type StrmRepairBatch,
 } from '@/api/files'
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
@@ -83,6 +97,16 @@ export function FilesPage() {
 
   const [strmPath, setStrmPath] = useState('/115/Movies/Dune.Part.Two.2024.mkv')
   const [strmPreview, setStrmPreview] = useState<StrmPreviewResult | null>(null)
+  const [strmQueryText, setStrmQueryText] = useState('')
+
+  // S11: Batch file operations, identify, and STRM batch repair state
+  const [batchOp, setBatchOp] = useState<'delete' | 'move' | 'import'>('delete')
+  const [batchDestDir, setBatchDestDir] = useState('')
+  const [batchTmdbId, setBatchTmdbId] = useState('')
+  const [batchMediaType, setBatchMediaType] = useState<'movie' | 'series'>('movie')
+  const [activeBatch, setActiveBatch] = useState<FileBatchRecord | null>(null)
+  const [identifyResult, setIdentifyResult] = useState<{ name: string; data: FileIdentifyResult } | null>(null)
+  const [activeRepair, setActiveRepair] = useState<StrmRepairBatch | null>(null)
 
   const rootsQuery = useQuery({
     queryKey: queryKeys.files.roots,
@@ -107,6 +131,117 @@ export function FilesPage() {
     queryKey: queryKeys.files.preflight,
     queryFn: getPlaybackPreflight,
     enabled: tab === 'tools',
+  })
+
+  const managedStrmQuery = useQuery({
+    queryKey: ['files', 'managed-strm', strmQueryText.trim()],
+    queryFn: () => listManagedStrmOutputs({ page: 1, pageSize: 25, q: strmQueryText.trim() || undefined }),
+    enabled: tab === 'strm',
+  })
+
+  const batchPreviewMutation = useMutation({
+    mutationFn: () => {
+      const built = buildFileBatchPreviewItems({
+        connectionId: activeConnId,
+        operation: batchOp,
+        paths: selectedPaths,
+        destinationDir: batchDestDir,
+        tmdbId: Number.parseInt(batchTmdbId.trim(), 10) || undefined,
+        mediaType: batchMediaType,
+      })
+      if (built.error) throw new Error(built.error)
+      return previewFileBatch({ items: built.items })
+    },
+    onSuccess: (res) => {
+      setActiveBatch(res)
+      toast.success('批量操作预检已生成，请核对后批准执行')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '批量操作预检失败')
+    },
+  })
+
+  const batchApproveMutation = useMutation({
+    mutationFn: () => {
+      if (!activeBatch) throw new Error('无待批准批次')
+      return approveFileBatch(activeBatch.id, activeBatch.digest)
+    },
+    onSuccess: (res) => {
+      setActiveBatch(res)
+      setSelectedPaths([])
+      void queryClient.invalidateQueries({ queryKey: ['files'] })
+      toast.success('批量操作已批准执行')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '批准批量操作失败')
+    },
+  })
+
+  const batchReconcileMutation = useMutation({
+    mutationFn: (id: string) => reconcileFileBatch(id),
+    onSuccess: (res) => {
+      setActiveBatch(res)
+      void queryClient.invalidateQueries({ queryKey: ['files'] })
+      toast.success('已核对批量任务状态')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '核对批量任务失败')
+    },
+  })
+
+  const identifyMutation = useMutation({
+    mutationFn: async (entry: FileEntry) => {
+      const data = await identifyFile({ name: entry.name })
+      return { name: entry.name, data }
+    },
+    onSuccess: (res) => {
+      setIdentifyResult(res)
+      toast.success(`已完成「${res.name}」媒体识别`)
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '文件媒体识别失败')
+    },
+  })
+
+  const repairPreviewMutation = useMutation({
+    mutationFn: () => previewStrmRepair([]),
+    onSuccess: (res) => {
+      setActiveRepair(res)
+      toast.success('STRM 批量修复预检已生成')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '生成 STRM 修复预检失败')
+    },
+  })
+
+  const repairApproveMutation = useMutation({
+    mutationFn: () => {
+      if (!activeRepair) throw new Error('无待批准修复批次')
+      return approveStrmRepair(activeRepair.id, activeRepair.digest)
+    },
+    onSuccess: (res) => {
+      setActiveRepair(res)
+      toast.success('已批准 STRM 批量修复')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '批准 STRM 修复失败')
+    },
+  })
+
+  const repairRetryMutation = useMutation({
+    mutationFn: (id: string) => retryStrmRepair(id),
+    onSuccess: (res) => {
+      setActiveRepair(res)
+      toast.success('已重试失败的 STRM 修复项')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '重试 STRM 修复失败')
+    },
+  })
+
+  const repairRefreshMutation = useMutation({
+    mutationFn: (id: string) => getStrmRepair(id),
+    onSuccess: (res) => setActiveRepair(res),
   })
 
   const renameMutation = useMutation({
@@ -336,6 +471,15 @@ export function FilesPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          disabled={identifyMutation.isPending}
+                          onClick={() => identifyMutation.mutate(entry)}
+                        >
+                          <ScanSearch className="h-3.5 w-3.5" />
+                          识别
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
                           onClick={() => {
                             setRenameTarget(entry)
                             setRenameDest(entry.path)
@@ -393,6 +537,122 @@ export function FilesPage() {
                 </div>
               )}
 
+              {selectedPaths.length > 0 && (
+                <div
+                  data-testid="files-batch-toolbar"
+                  className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-[var(--accent-soft)] p-3 text-xs"
+                >
+                  <Badge variant="default">已选 {selectedPaths.length} 项</Badge>
+                  <Select value={batchOp} onValueChange={(v) => setBatchOp(v as 'delete' | 'move' | 'import')}>
+                    <SelectTrigger aria-label="批量文件操作类型" className="h-8 w-32 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="delete">批量删除</SelectItem>
+                      <SelectItem value="move">批量移动</SelectItem>
+                      <SelectItem value="import">选中入库</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {batchOp === 'move' && (
+                    <Input
+                      aria-label="批量移动目标目录"
+                      value={batchDestDir}
+                      onChange={(e) => setBatchDestDir(e.target.value)}
+                      placeholder="目标目录相对路径"
+                      className="h-8 w-48 text-xs"
+                    />
+                  )}
+                  {batchOp === 'import' && (
+                    <>
+                      <Select value={batchMediaType} onValueChange={(v) => setBatchMediaType(v as 'movie' | 'series')}>
+                        <SelectTrigger aria-label="入库媒体类型" className="h-8 w-24 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="movie">电影</SelectItem>
+                          <SelectItem value="series">剧集</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Input
+                        aria-label="入库 TMDB ID"
+                        inputMode="numeric"
+                        value={batchTmdbId}
+                        onChange={(e) => setBatchTmdbId(e.target.value.replace(/\D/g, ''))}
+                        placeholder="TMDB ID"
+                        className="h-8 w-28 text-xs"
+                      />
+                    </>
+                  )}
+                  <AsyncActionButton
+                    size="sm"
+                    pending={batchPreviewMutation.isPending}
+                    onClick={() => batchPreviewMutation.mutate()}
+                  >
+                    预检批量操作
+                  </AsyncActionButton>
+                  <Button size="sm" variant="ghost" onClick={() => setSelectedPaths([])}>
+                    清空选择
+                  </Button>
+                </div>
+              )}
+
+              {activeBatch && (
+                <div
+                  data-testid="files-batch-preview"
+                  className="space-y-2 rounded-xl border border-border bg-secondary/40 p-3.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-foreground">批量操作预检</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">{activeBatch.id}</span>
+                      <Badge variant="info">{activeBatch.state}</Badge>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {activeBatch.state === 'preview' && (
+                        <AsyncActionButton
+                          size="sm"
+                          pending={batchApproveMutation.isPending}
+                          onClick={() => batchApproveMutation.mutate()}
+                        >
+                          批准执行
+                        </AsyncActionButton>
+                      )}
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        pending={batchReconcileMutation.isPending}
+                        onClick={() => batchReconcileMutation.mutate(activeBatch.id)}
+                      >
+                        核对状态
+                      </AsyncActionButton>
+                      <Button size="sm" variant="ghost" onClick={() => setActiveBatch(null)}>
+                        关闭
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="text-muted-foreground tabular-nums">
+                    共 {(activeBatch.items ?? []).length} 项 · 摘要 {activeBatch.digest.slice(0, 12)}…
+                  </div>
+                </div>
+              )}
+
+              {identifyResult && (
+                <div
+                  data-testid="files-identify-result"
+                  className="space-y-1.5 rounded-xl border border-border bg-secondary/35 p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">文件识别结果：{identifyResult.name}</span>
+                    <Button size="sm" variant="ghost" onClick={() => setIdentifyResult(null)}>
+                      关闭
+                    </Button>
+                  </div>
+                  <pre className="max-h-32 overflow-auto rounded bg-card p-2 font-mono text-[11px]">
+                    {JSON.stringify(identifyResult.data, null, 2)}
+                  </pre>
+                </div>
+              )}
+
               {total > PAGE_SIZE && (
                 <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
                   <span className="tabular-nums">第 {page} 页 · 共 {total} 项</span>
@@ -422,10 +682,61 @@ export function FilesPage() {
               )}
             </CardContent>
           </Card>
+
         </TabsContent>
 
-        {/* 2. STRM 生成预览 */}
+        {/* 2. STRM 目录与生成预览 */}
         <TabsContent value="strm" className="space-y-4">
+          <Card data-testid="managed-strm-card">
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <div>
+                <CardTitle>受管 STRM 目录浏览</CardTitle>
+                <CardDescription>查看已入库资产生成的受管 STRM 输出文件（只读浏览，不改写原始 STRM 正文格式）</CardDescription>
+              </div>
+              <Input
+                aria-label="筛选受管 STRM"
+                value={strmQueryText}
+                onChange={(e) => setStrmQueryText(e.target.value)}
+                placeholder="按标题或路径筛选"
+                className="h-8 w-52 text-xs"
+              />
+            </CardHeader>
+            <CardContent>
+              {managedStrmQuery.isLoading ? (
+                <LoadingSkeleton rows={3} cards={0} />
+              ) : managedStrmQuery.isError ? (
+                <ErrorState title="受管 STRM 列表加载失败" error={managedStrmQuery.error} />
+              ) : (managedStrmQuery.data ?? []).length === 0 ? (
+                <EmptyState icon={FileText} title="暂无受管 STRM 输出" description="完成媒体入库后，受管 STRM 文件将展示在此处。" />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(managedStrmQuery.data ?? []).map((item) => (
+                    <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-medium text-foreground">{item.title}</div>
+                        <div className="truncate font-mono text-[11px] text-muted-foreground">
+                          {item.strmPath || '—'}
+                        </div>
+                      </div>
+                      {item.strmPath && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setStrmPath(item.strmPath)
+                            strmPreviewMutation.mutate()
+                          }}
+                        >
+                          预览 STRM
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle>原始 STRM 地址预览</CardTitle>
@@ -473,6 +784,7 @@ export function FilesPage() {
               )}
             </CardContent>
           </Card>
+
         </TabsContent>
 
         {/* 3. STRM 工具与 302 诊断 */}
@@ -524,6 +836,72 @@ export function FilesPage() {
                   </div>
                 </div>
               ) : null}
+            </CardContent>
+          </Card>
+
+          <Card data-testid="strm-repair-card">
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <div>
+                <CardTitle>STRM 批量修复</CardTitle>
+                <CardDescription>
+                  仅校验并修复缺失或异常的受管 STRM 文件，严格保留稳定解析入口与 302 直链语义（绝不引入中转、HLS 或转码）。
+                </CardDescription>
+              </div>
+              <AsyncActionButton
+                size="sm"
+                variant="outline"
+                pending={repairPreviewMutation.isPending}
+                onClick={() => repairPreviewMutation.mutate()}
+              >
+                <Wrench className="h-3.5 w-3.5" />
+                扫描并预检 STRM 修复
+              </AsyncActionButton>
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              {!activeRepair ? (
+                <div className="rounded-xl border border-border bg-secondary/35 p-4 text-muted-foreground">
+                  点击右上角「扫描并预检 STRM 修复」检查待修复的受管 STRM 条目。
+                </div>
+              ) : (
+                <div className="space-y-2.5 rounded-xl border border-border p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-medium">{activeRepair.id}</span>
+                      <Badge variant="info">{activeRepair.state}</Badge>
+                      <span className="text-muted-foreground tabular-nums">
+                        共 {(activeRepair.items ?? []).length} 项
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {activeRepair.state === 'preview' && (
+                        <AsyncActionButton
+                          size="sm"
+                          pending={repairApproveMutation.isPending}
+                          onClick={() => repairApproveMutation.mutate()}
+                        >
+                          批准修复
+                        </AsyncActionButton>
+                      )}
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        pending={repairRetryMutation.isPending}
+                        onClick={() => repairRetryMutation.mutate(activeRepair.id)}
+                      >
+                        重试失败项
+                      </AsyncActionButton>
+                      <AsyncActionButton
+                        size="sm"
+                        variant="ghost"
+                        pending={repairRefreshMutation.isPending}
+                        onClick={() => repairRefreshMutation.mutate(activeRepair.id)}
+                      >
+                        刷新状态
+                      </AsyncActionButton>
+                    </div>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

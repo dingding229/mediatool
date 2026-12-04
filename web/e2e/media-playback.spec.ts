@@ -872,4 +872,189 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
   })
+
+  test('5. S11 媒体库字幕上传/编辑/删除 + 图片编辑面板 + 元数据恢复为刮削值', async ({ page }) => {
+    await ensureLoggedIn(page)
+
+    let uploadedSubs: Array<{
+      id: string
+      title: string
+      language: string
+      format: string
+      source: string
+      isDefault: boolean
+      isForced: boolean
+      canEdit: boolean
+      canDelete: boolean
+    }> = []
+    let resetPayload: Record<string, unknown> | null = null
+
+    await page.route('**/api/v1/media/library?*', (route) =>
+      fulfillTyped(route, '/api/v1/media/library', 'get', {
+        data: {
+          source: 'managed',
+          page: 1,
+          pageSize: 24,
+          total: 1,
+          workTotal: 1,
+          categories: [],
+          items: [
+            {
+              id: 'movie-s11',
+              title: '星际穿越',
+              year: '2014',
+              mediaType: 'movie',
+              type: 'movie',
+              poster: '',
+              overview: '穿越虫洞寻找新家园。',
+              source: 'managed',
+              resolution: '2160p',
+            },
+          ],
+        },
+      }),
+    )
+
+    await page.route('**/api/v1/media/library/managed/movie-s11', (route) =>
+      fulfillTyped(route, '/api/v1/media/library/managed/{id}', 'get', {
+        data: {
+          id: 'movie-s11',
+          title: '星际穿越',
+          year: '2014',
+          mediaType: 'movie',
+          type: 'movie',
+          filePath: '/115/Movies/Interstellar (2014)/Interstellar.2014.2160p.mkv',
+          fileSize: 24 * 1024 ** 3,
+          size: 24 * 1024 ** 3,
+          assetCount: 1,
+          source: 'managed',
+          poster: '',
+          overview: '穿越虫洞寻找新家园。',
+          mediaFiles: [
+            {
+              assetId: 'asset-s11',
+              fileName: 'Interstellar.2014.2160p.mkv',
+              filePath: '/115/Movies/Interstellar (2014)/Interstellar.2014.2160p.mkv',
+              size: 24 * 1024 ** 3,
+              resolution: '2160p',
+            },
+          ],
+        } as never,
+      }),
+    )
+
+    await page.route('**/api/v1/media/library/managed/movie-s11/metadata', async (route) => {
+      if (route.request().method() === 'PATCH') {
+        resetPayload = route.request().postDataJSON() as Record<string, unknown>
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { revision: 2, title: '星际穿越', year: '2014', overview: '穿越虫洞寻找新家园。' } }),
+        })
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            revision: 1,
+            targetKey: 'movie',
+            title: '星际穿越（手动修改）',
+            year: '2014',
+            overview: '手动简介',
+            overrides: { title: true },
+          },
+        }),
+      })
+    })
+
+    await page.route('**/api/v1/media/library/managed/movie-s11/subtitles', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            selectedAssetId: 'asset-s11',
+            versions: [{ id: 'asset-s11', name: 'Interstellar.2014.2160p.mkv' }],
+            groups: [
+              {
+                assetId: 'asset-s11',
+                fileName: 'Interstellar.2014.2160p.mkv',
+                items: uploadedSubs,
+              },
+            ],
+          },
+        }),
+      }),
+    )
+
+    await page.route('**/api/v1/media/subtitles/identify', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { language: 'zh-Hans', encoding: 'utf-8', confidence: 0.98 } }),
+      }),
+    )
+
+    await page.route('**/api/v1/media/assets/asset-s11/subtitles', (route) => {
+      if (route.request().method() === 'POST') {
+        uploadedSubs = [
+          {
+            id: 'sub-1',
+            title: '简体中文',
+            language: 'zh-Hans',
+            format: 'srt',
+            source: 'uploaded',
+            isDefault: true,
+            isForced: false,
+            canEdit: true,
+            canDelete: true,
+          },
+        ]
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: uploadedSubs[0] }),
+        })
+      }
+      return route.continue()
+    })
+
+    await page.route('**/api/v1/media/library/managed/movie-s11/images', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            revision: 1,
+            targetKey: 'movie',
+            images: [
+              { kind: 'Primary', url: '', source: 'tmdb', hasOverride: false },
+              { kind: 'Backdrop', url: '', source: 'tmdb', hasOverride: false },
+              { kind: 'Logo', url: '', source: 'tmdb', hasOverride: false },
+            ],
+          },
+        }),
+      }),
+    )
+
+    await page.goto('/library')
+    await page.getByText('星际穿越').first().click()
+    await expect(page.getByTestId('media-subtitles-panel')).toBeVisible()
+    await expect(page.getByTestId('media-images-panel')).toBeVisible()
+
+    // 上传 .srt 字幕 -> 出现在列表中
+    await page.getByLabel('选择字幕文件').setInputFiles({
+      name: 'interstellar.zh.srt',
+      mimeType: 'application/x-subrip',
+      buffer: Buffer.from('1\n00:00:01,000 --> 00:00:03,000\n你好，星际穿越。\n'),
+    })
+    await page.getByRole('button', { name: '上传字幕' }).click()
+    await expect(page.getByTestId('subtitle-entry-row')).toHaveCount(1)
+    await expect(page.getByTestId('subtitle-entry-row').first()).toContainText('简体中文')
+
+    // 元数据恢复为刮削值
+    await page.getByRole('button', { name: '恢复为刮削值' }).click()
+    await expect.poll(() => resetPayload).toMatchObject({ restore: ['title', 'overview', 'year'] })
+  })
 })

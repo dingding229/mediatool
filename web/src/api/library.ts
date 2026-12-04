@@ -1,4 +1,4 @@
-import { CSRF_HEADER, openapiClient, unwrap, type components, type paths } from './client'
+import { APIError, CSRF_HEADER, openapiClient, unwrap, type components, type paths } from './client'
 
 export type CatalogPage = components['schemas']['modules_catalog_Page']
 export type CatalogItem = components['schemas']['modules_catalog_Item']
@@ -108,4 +108,149 @@ export async function updateAssetIdentity(
   })
   const data = unwrap(res)
   return { corrected: Boolean(data.corrected) }
+}
+
+export type SubtitleEntry = components['schemas']['modules_subtitles_Entry']
+export type SubtitleDetection = components['schemas']['modules_subtitles_LanguageDetection']
+export type SubtitleMetadataInput = components['schemas']['modules_subtitles_Metadata']
+export type MediaImagesRecord =
+  paths['/api/v1/media/library/managed/{id}/images']['get']['responses'][200]['content']['application/json']['data']
+export type MediaImageCandidates =
+  paths['/api/v1/media/library/managed/{id}/images/candidates']['get']['responses'][200]['content']['application/json']['data']
+
+async function parseMultipartResponse<T>(res: Response): Promise<T> {
+  const text = await res.text()
+  let parsed: { data?: T; error?: { code?: string; message?: string } } = {}
+  try {
+    parsed = text ? (JSON.parse(text) as typeof parsed) : {}
+  } catch {
+    // non-json
+  }
+  if (!res.ok) {
+    throw new APIError(
+      res.status,
+      parsed.error?.code || 'request_failed',
+      parsed.error?.message || `请求失败（HTTP ${res.status}）`,
+    )
+  }
+  return parsed.data as T
+}
+
+export const SUBTITLE_MAX_BYTES = 5 * 1024 * 1024
+export const SUBTITLE_ALLOWED_EXTS = ['.srt', '.ass', '.ssa', '.vtt'] as const
+
+export function validateSubtitleFile(file: Pick<File, 'name' | 'size'>): string | null {
+  const lower = file.name.toLowerCase()
+  if (!SUBTITLE_ALLOWED_EXTS.some((ext) => lower.endsWith(ext))) {
+    return '仅支持 .srt、.ass、.ssa、.vtt 格式的字幕文件'
+  }
+  if (file.size <= 0) return '字幕文件不能为空'
+  if (file.size > SUBTITLE_MAX_BYTES) return '字幕文件大小不能超过 5 MiB'
+  return null
+}
+
+export async function identifySubtitleFile(
+  file: File,
+  encoding = 'auto',
+): Promise<SubtitleDetection> {
+  const err = validateSubtitleFile(file)
+  if (err) throw new Error(err)
+  const form = new FormData()
+  form.append('file', file, file.name)
+  if (encoding) form.append('encoding', encoding)
+  const res = await fetch('/api/v1/media/subtitles/identify', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'X-Requested-With': 'media-tool' },
+    body: form,
+  })
+  return parseMultipartResponse<SubtitleDetection>(res)
+}
+
+export async function uploadAssetSubtitle(
+  assetId: string,
+  params: {
+    file: File
+    uploadId: string
+    encoding?: string
+    language?: string
+  },
+): Promise<SubtitleEntry> {
+  const err = validateSubtitleFile(params.file)
+  if (err) throw new Error(err)
+  const form = new FormData()
+  form.append('file', params.file, params.file.name)
+  form.append('uploadId', params.uploadId)
+  if (params.encoding) form.append('encoding', params.encoding)
+  if (params.language?.trim()) form.append('language', params.language.trim())
+  const res = await fetch(`/api/v1/media/assets/${encodeURIComponent(assetId)}/subtitles`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'X-Requested-With': 'media-tool' },
+    body: form,
+  })
+  return parseMultipartResponse<SubtitleEntry>(res)
+}
+
+export async function patchAssetSubtitle(
+  assetId: string,
+  subtitleId: string,
+  body: SubtitleMetadataInput,
+): Promise<SubtitleEntry> {
+  const res = await openapiClient.PUT('/api/v1/media/assets/{id}/subtitles/{subtitleId}', {
+    params: { path: { id: assetId, subtitleId }, header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export async function deleteAssetSubtitle(assetId: string, subtitleId: string): Promise<void> {
+  const res = await openapiClient.DELETE('/api/v1/media/assets/{id}/subtitles/{subtitleId}', {
+    params: { path: { id: assetId, subtitleId }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  unwrap(res)
+}
+
+export async function getManagedImages(id: string): Promise<MediaImagesRecord> {
+  const res = await openapiClient.GET('/api/v1/media/library/managed/{id}/images', {
+    params: { path: { id } },
+  })
+  return unwrap(res)
+}
+
+export async function getManagedImageCandidates(id: string): Promise<MediaImageCandidates> {
+  const res = await openapiClient.GET('/api/v1/media/library/managed/{id}/images/candidates', {
+    params: { path: { id } },
+  })
+  return unwrap(res)
+}
+
+export async function uploadManagedImage(
+  id: string,
+  params: { file: File; kind: 'Primary' | 'Backdrop' | 'Logo'; targetKey: string; revision: number },
+): Promise<MediaImagesRecord> {
+  const form = new FormData()
+  form.append('file', params.file, params.file.name)
+  form.append('kind', params.kind)
+  form.append('targetKey', params.targetKey)
+  form.append('revision', String(params.revision))
+  const res = await fetch(`/api/v1/media/library/managed/${encodeURIComponent(id)}/images`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'X-Requested-With': 'media-tool' },
+    body: form,
+  })
+  return parseMultipartResponse<MediaImagesRecord>(res)
+}
+
+export async function patchManagedImage(
+  id: string,
+  body: { kind: 'Primary' | 'Backdrop' | 'Logo'; targetKey: string; revision: number; path?: string; reset?: boolean },
+): Promise<MediaImagesRecord> {
+  const res = await openapiClient.PATCH('/api/v1/media/library/managed/{id}/images', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
 }

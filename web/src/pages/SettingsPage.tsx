@@ -16,18 +16,25 @@ import {
 } from 'lucide-react'
 import {
   changeAdminPassword,
+  controlOnlineUpdate,
   createExternalApiKey,
   deleteExternalApiKey,
+  executeOnlineUpdate,
+  EXTERNAL_API_SCOPES,
   getAccessSettings,
   getIdleUpdateStatus,
   getOnlineUpdateStatus,
   getSystemVersion,
   getUpdateStatus,
   insertNamingField,
+  listAdminSessions,
+  listExternalApiCalls,
   listExternalApiKeys,
   NAMING_FIELD_LABELS,
   NAMING_FIELDS,
   previewNamingTemplates,
+  revealExternalApiKey,
+  revokeAdminSession,
   revokeExternalApiKey,
   saveAccessSettings,
   saveApplicationSettings,
@@ -101,12 +108,19 @@ export function SettingsPage() {
   const seriesInputRef = useRef<HTMLInputElement | null>(null)
   const namingCursorRef = useRef<{ start: number; end: number }>({ start: 9999, end: 9999 })
 
-  // External API keys state (S1-09: 纯 mutation，永不锁页)
+  // External API keys state (S1-09 + S11 scopes/reveal/calls)
   const [createKeyOpen, setCreateKeyOpen] = useState(false)
   const [newKeyName, setNewKeyName] = useState('')
+  const [newKeyScopes, setNewKeyScopes] = useState<string[]>(['status.read'])
   const [createdToken, setCreatedToken] = useState<string | null>(null)
+  const [revealedKeyToken, setRevealedKeyToken] = useState<{ name: string; token: string } | null>(null)
+  const [callsKeyTarget, setCallsKeyTarget] = useState<ExternalApiKeyItem | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<ExternalApiKeyItem | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ExternalApiKeyItem | null>(null)
+
+  // Online update execution state (F8b)
+  const [updatePassword, setUpdatePassword] = useState('')
+  const [updateRiskConfirmed, setUpdateRiskConfirmed] = useState(false)
 
   // Security password change state (S1-30)
   const [currentPassword, setCurrentPassword] = useState('')
@@ -151,6 +165,18 @@ export function SettingsPage() {
     queryKey: queryKeys.settings.apiKeys,
     queryFn: listExternalApiKeys,
     enabled: tab === 'api',
+  })
+
+  const apiCallsQuery = useQuery({
+    queryKey: ['settings', 'external-calls', callsKeyTarget?.id ?? ''],
+    queryFn: () => listExternalApiCalls(callsKeyTarget?.id),
+    enabled: Boolean(callsKeyTarget),
+  })
+
+  const adminSessionsQuery = useQuery({
+    queryKey: ['settings', 'admin-sessions'],
+    queryFn: listAdminSessions,
+    enabled: tab === 'security',
   })
 
   const versionQuery = useQuery({
@@ -292,15 +318,73 @@ export function SettingsPage() {
     mutationFn: () =>
       createExternalApiKey({
         name: newKeyName.trim(),
-        scopes: ['status.read', 'library.read'],
+        scopes: newKeyScopes.length > 0 ? newKeyScopes : ['status.read'],
         confirm: true,
       }),
     onSuccess: (created) => {
       toast.success('外部 API 凭据已创建')
       setCreatedToken(created.token || null)
       setNewKeyName('')
+      setNewKeyScopes(['status.read'])
       setCreateKeyOpen(false)
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings.apiKeys })
+    },
+  })
+
+  const revealKeyMutation = useMutation({
+    mutationFn: (key: ExternalApiKeyItem) => revealExternalApiKey(key.id),
+    onSuccess: (res, key) => {
+      toast.success(`已读取「${key.name}」令牌明文（已记入审计日志）`)
+      setRevealedKeyToken({ name: key.name, token: res.token })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '查看明文令牌失败')
+    },
+  })
+
+  const revokeSessionMutation = useMutation({
+    mutationFn: (sessionId: string) => revokeAdminSession(sessionId),
+    onSuccess: () => {
+      toast.success('管理员会话已撤销')
+      void queryClient.invalidateQueries({ queryKey: ['settings', 'admin-sessions'] })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '撤销会话失败')
+    },
+  })
+
+  const triggerOnlineUpdateMutation = useMutation({
+    mutationFn: () =>
+      executeOnlineUpdate({
+        password: updatePassword,
+        confirm: updateRiskConfirmed,
+        version: updatesQuery.data?.noticeVersion || updatesQuery.data?.result?.latest?.version || undefined,
+      }),
+    onSuccess: () => {
+      toast.success('在线更新任务已启动')
+      setUpdatePassword('')
+      setUpdateRiskConfirmed(false)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings.onlineUpdate })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '启动在线更新失败')
+    },
+  })
+
+  const confirmRecoveryMutation = useMutation({
+    mutationFn: (taskId: string) =>
+      controlOnlineUpdate({
+        jobId: taskId,
+        action: 'confirm_recovery',
+        confirm: true,
+        password: updatePassword || undefined,
+      }),
+    onSuccess: () => {
+      toast.success('已解除人工恢复互锁')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings.onlineUpdate })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '解除人工恢复互锁失败')
     },
   })
 
@@ -885,7 +969,20 @@ export function SettingsPage() {
                         </div>
                         <div className="text-muted-foreground">创建于 {k.createdAt}</div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!k.revokedAt && (
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={revealKeyMutation.isPending && revealKeyMutation.variables?.id === k.id}
+                            onClick={() => revealKeyMutation.mutate(k)}
+                          >
+                            查看明文
+                          </AsyncActionButton>
+                        )}
+                        <Button size="sm" variant="outline" onClick={() => setCallsKeyTarget(k)}>
+                          调用记录
+                        </Button>
                         {!k.revokedAt && (
                           <Button size="sm" variant="outline" onClick={() => setRevokeTarget(k)}>
                             撤销
@@ -998,6 +1095,53 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
+          <Card data-testid="admin-sessions-card">
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle>管理员登录会话</CardTitle>
+                <CardDescription>查看当前活跃的管理端浏览器会话，可随时撤销其他设备的登录态。</CardDescription>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => void adminSessionsQuery.refetch()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                刷新会话
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {adminSessionsQuery.isLoading ? (
+                <LoadingSkeleton rows={2} cards={0} />
+              ) : adminSessionsQuery.isError ? (
+                <ErrorState title="读取管理员会话失败" error={adminSessionsQuery.error} />
+              ) : (adminSessionsQuery.data ?? []).length === 0 ? (
+                <div className="text-xs text-muted-foreground">暂无活跃管理员会话记录。</div>
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(adminSessionsQuery.data ?? []).map((sess) => (
+                    <div key={sess.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-medium text-foreground">{sess.id.slice(0, 12)}…</span>
+                          {sess.current && <Badge variant="success">当前会话</Badge>}
+                        </div>
+                        <div className="text-muted-foreground">
+                          IP {sess.ip || '—'} · 创建于 {sess.createdAt}
+                        </div>
+                      </div>
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        disabled={Boolean(sess.current)}
+                        pending={revokeSessionMutation.isPending && revokeSessionMutation.variables === sess.id}
+                        onClick={() => revokeSessionMutation.mutate(sess.id)}
+                      >
+                        撤销会话
+                      </AsyncActionButton>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle>首页配置引导</CardTitle>
@@ -1076,6 +1220,60 @@ export function SettingsPage() {
                   onCheckedChange={(checked) => toggleIdleUpdateMutation.mutate(checked)}
                 />
               </div>
+
+              {/* F8b 一键在线更新触发（需当前密码复核与风险确认；环境缺失时禁用） */}
+              <div className="space-y-3 rounded-xl border border-border p-4 text-xs" data-testid="online-update-trigger-panel">
+                <div className="font-semibold text-foreground">一键在线更新（F8b 受控更新器）</div>
+                <p className="text-muted-foreground">
+                  仅使用官方不可变 Docker Hub Digest 执行受控临时更新容器；更新前自动备份 Compose 与数据库，失败时保留原容器并按需回滚。
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <Input
+                    type="password"
+                    aria-label="在线更新当前管理员密码"
+                    disabled={!onlineAvailable}
+                    value={updatePassword}
+                    onChange={(e) => setUpdatePassword(e.target.value)}
+                    placeholder="输入当前管理员密码复核"
+                    className="sm:w-64 text-xs"
+                  />
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={!onlineAvailable}
+                      checked={updateRiskConfirmed}
+                      onChange={(e) => setUpdateRiskConfirmed(e.target.checked)}
+                    />
+                    <span>我已确认备份并了解重启风险</span>
+                  </label>
+                  <AsyncActionButton
+                    size="sm"
+                    disabled={!onlineAvailable || !updatePassword || !updateRiskConfirmed}
+                    pending={triggerOnlineUpdateMutation.isPending}
+                    onClick={() => triggerOnlineUpdateMutation.mutate()}
+                  >
+                    立即执行在线更新
+                  </AsyncActionButton>
+                </div>
+                {onlineUpdateQuery.data?.job?.phase === 'manual_recovery' && onlineUpdateQuery.data.job.id && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
+                    <span className="text-amber-800 dark:text-amber-300">
+                      上次更新处于人工恢复锁定状态（任务 {onlineUpdateQuery.data.job.id}），核查宿主机状态后可手动解除互锁。
+                    </span>
+                    <AsyncActionButton
+                      size="sm"
+                      variant="outline"
+                      pending={confirmRecoveryMutation.isPending}
+                      onClick={() => {
+                        const jid = onlineUpdateQuery.data?.job?.id
+                        if (jid) confirmRecoveryMutation.mutate(jid)
+                      }}
+                    >
+                      任务已完成人工确认
+                    </AsyncActionButton>
+                  </div>
+                )}
+              </div>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1101,17 +1299,98 @@ export function SettingsPage() {
                 placeholder="如 自动化脚本"
               />
             </div>
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium text-muted-foreground">权限范围（至少选择 1 项）</div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {EXTERNAL_API_SCOPES.map((sc) => {
+                  const checked = newKeyScopes.includes(sc.id)
+                  return (
+                    <label
+                      key={sc.id}
+                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer ${
+                        checked ? 'border-primary bg-[var(--accent-soft)]' : 'border-border'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        aria-label={`权限 ${sc.id}`}
+                        onChange={() =>
+                          setNewKeyScopes((prev) =>
+                            prev.includes(sc.id) ? prev.filter((x) => x !== sc.id) : [...prev, sc.id],
+                          )
+                        }
+                      />
+                      <span>{sc.label}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
           </DialogBody>
           <DialogFooter>
             <Button size="sm" variant="outline" onClick={() => setCreateKeyOpen(false)}>取消</Button>
             <AsyncActionButton
               size="sm"
               pending={createKeyMutation.isPending}
-              disabled={!newKeyName.trim()}
+              disabled={!newKeyName.trim() || newKeyScopes.length === 0}
               onClick={() => createKeyMutation.mutate()}
             >
               创建凭据
             </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 查看 API 凭据明文弹窗（关闭即清空） */}
+      <Dialog open={Boolean(revealedKeyToken)} onOpenChange={(o) => !o && setRevealedKeyToken(null)}>
+        <DialogContent className="max-w-[540px]">
+          <DialogHeader>
+            <DialogTitle>API 凭据明文：{revealedKeyToken?.name}</DialogTitle>
+            <DialogDescription>本次披露已记录审计日志；关闭后将清空当前页面明文。</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-2">
+            <Input
+              readOnly
+              data-testid="revealed-api-token"
+              aria-label="已披露 API 令牌"
+              value={revealedKeyToken?.token ?? ''}
+              className="font-mono text-xs"
+            />
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" onClick={() => setRevealedKeyToken(null)}>
+              关闭并清空
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* API 调用记录弹窗 */}
+      <Dialog open={Boolean(callsKeyTarget)} onOpenChange={(o) => !o && setCallsKeyTarget(null)}>
+        <DialogContent className="max-w-[580px]">
+          <DialogHeader>
+            <DialogTitle>凭据调用记录：{callsKeyTarget?.name}</DialogTitle>
+            <DialogDescription>展示最近 50 条调用记录（IP 异步写入，保留最多 30 天）。</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="text-xs">
+            {apiCallsQuery.isLoading ? (
+              <LoadingSkeleton rows={3} cards={0} />
+            ) : (apiCallsQuery.data ?? []).length === 0 ? (
+              <div className="py-4 text-center text-muted-foreground">暂无调用记录。</div>
+            ) : (
+              <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-xl border border-border">
+                {(apiCallsQuery.data ?? []).map((c, idx) => (
+                  <div key={idx} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <span className="font-mono">{c.method} {c.path}</span>
+                    <span className="text-muted-foreground">{c.clientIP || '未知 IP'} · {c.status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" onClick={() => setCallsKeyTarget(null)}>关闭</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -221,6 +221,246 @@ export async function listOpsRestores(): Promise<WebRestoreRecord[]> {
   return unwrap(res) ?? []
 }
 
+export async function pinOpsBackup(id: string, pinned: boolean) {
+  const res = await openapiClient.POST('/api/v1/ops/backups/{id}/pin', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { pinned, confirm: true },
+  })
+  return unwrap(res)
+}
+
+export async function drillOpsBackup(id: string) {
+  const res = await openapiClient.POST('/api/v1/ops/backups/{id}/drill', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  return unwrap(res)
+}
+
+export async function deleteOpsBackup(id: string) {
+  const res = await openapiClient.POST('/api/v1/ops/backups/{id}/delete', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  return unwrap(res)
+}
+
+export type OpsPolicySaveInput =
+  paths['/api/v1/ops/policy']['put']['requestBody']['content']['application/json']
+
+export async function saveOpsPolicy(input: OpsPolicySaveInput) {
+  const res = await openapiClient.PUT('/api/v1/ops/policy', {
+    params: { header: CSRF_HEADER },
+    body: input,
+  })
+  return unwrap(res)
+}
+
+export interface OpsWebRestorePreview {
+  id: string
+  digest: string
+  confirmText: string
+}
+
+export async function previewWebRestore(backupId: string): Promise<OpsWebRestorePreview> {
+  const res = await openapiClient.POST('/api/v1/ops/restores/preview', {
+    params: { header: CSRF_HEADER },
+    body: { backupId },
+  })
+  const data = unwrap(res) as {
+    id?: string
+    digest?: string
+    confirmText?: string
+    request?: { id?: string; digest?: string }
+  }
+  return {
+    id: data.id || data.request?.id || '',
+    digest: data.digest || data.request?.digest || '',
+    confirmText: data.confirmText || '',
+  }
+}
+
+export async function executeWebRestore(id: string, digest: string, text: string) {
+  const res = await openapiClient.POST('/api/v1/ops/restores/{id}/execute', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { digest, text },
+  })
+  return unwrap(res)
+}
+
+export async function reconcileWebRestore(id: string) {
+  const res = await openapiClient.POST('/api/v1/ops/restores/{id}/reconcile', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  return unwrap(res)
+}
+
+export interface OpsRequestPreview {
+  id: string
+  digest: string
+  confirmText: string
+  command?: string
+}
+
+export async function previewOpsRequest(kind: string, id: string): Promise<OpsRequestPreview> {
+  const res = await openapiClient.POST('/api/v1/ops/requests/preview', {
+    params: { header: CSRF_HEADER },
+    body: { kind, id },
+  })
+  const data = unwrap(res) as {
+    request?: { id?: string; digest?: string }
+    confirmText?: string
+    command?: string
+  }
+  return {
+    id: data.request?.id || '',
+    digest: data.request?.digest || '',
+    confirmText: data.confirmText || '',
+    command: data.command,
+  }
+}
+
+export async function approveOpsRequest(id: string, digest: string, text: string) {
+  const res = await openapiClient.POST('/api/v1/ops/requests/{id}/approve', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { digest, text, confirm: true },
+  })
+  return unwrap(res)
+}
+
+export async function cancelOpsRequest(id: string) {
+  const res = await openapiClient.POST('/api/v1/ops/requests/{id}/cancel', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  return unwrap(res)
+}
+
+export async function verifyOpsRequest(id: string) {
+  const res = await openapiClient.POST('/api/v1/ops/requests/{id}/verify', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  return unwrap(res)
+}
+
+export interface TrendMetricPoint {
+  ts: number
+  value: number
+}
+
+export interface NormalizedTrendRow {
+  createdAt: string
+  memoryPercent: number | null
+  diskFreeGB: number | null
+  load1: number | null
+  loadPerCPU: number | null
+  jobSeconds: number | null
+  pendingJobs: number | null
+  processMiB: number | null
+  failedJobs10m: number | null
+  successRate: number | null
+}
+
+export type TrendMetricKey = Exclude<keyof NormalizedTrendRow, 'createdAt'>
+
+export const TREND_METRIC_DEFS: ReadonlyArray<{
+  key: TrendMetricKey
+  title: string
+  unit: string
+}> = [
+  { key: 'memoryPercent', title: '内存使用率', unit: '%' },
+  { key: 'diskFreeGB', title: '剩余空间', unit: 'GiB' },
+  { key: 'load1', title: '系统负载（1 分钟平均）', unit: '' },
+  { key: 'loadPerCPU', title: '每 CPU 负载', unit: '' },
+  { key: 'jobSeconds', title: '任务执行耗时', unit: '秒' },
+  { key: 'pendingJobs', title: '待处理任务', unit: '条' },
+  { key: 'processMiB', title: '应用堆内存', unit: 'MiB' },
+  { key: 'failedJobs10m', title: '十分钟失败任务', unit: '条' },
+  { key: 'successRate', title: '十分钟任务成功率', unit: '%' },
+]
+
+export function normalizeTrendRows(
+  rows: ReadonlyArray<Record<string, unknown> | null | undefined>,
+): NormalizedTrendRow[] {
+  const out: NormalizedTrendRow[] = []
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue
+    const num = (k: string): number | null => (typeof r[k] === 'number' && Number.isFinite(r[k]) ? (r[k] as number) : null)
+    const succ = num('succeededJobs10m')
+    const fail = num('failedJobs10m')
+    const total = succ !== null && fail !== null ? succ + fail : 0
+    const processBytes = num('processBytes')
+    out.push({
+      createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
+      memoryPercent: num('memoryPercent'),
+      diskFreeGB: num('diskFreeGB'),
+      load1: num('load1'),
+      loadPerCPU: num('loadPerCPU'),
+      jobSeconds: num('jobSeconds'),
+      pendingJobs: num('pendingJobs'),
+      processMiB: processBytes !== null ? processBytes / 1048576 : null,
+      failedJobs10m: fail,
+      successRate: total > 0 && succ !== null ? (succ / total) * 100 : null,
+    })
+  }
+  return out
+}
+
+export function splitTrendSegments(
+  rows: NormalizedTrendRow[],
+  metric: TrendMetricKey,
+  gapMs: number,
+): TrendMetricPoint[][] {
+  const segments: TrendMetricPoint[][] = []
+  let current: TrendMetricPoint[] = []
+  let prevTs: number | null = null
+  for (const row of rows) {
+    const ts = Date.parse(row.createdAt)
+    const val = row[metric]
+    if (!Number.isFinite(ts) || typeof val !== 'number' || !Number.isFinite(val)) {
+      if (current.length > 0) {
+        segments.push(current)
+        current = []
+      }
+      prevTs = null
+      continue
+    }
+    if (prevTs !== null && ts - prevTs > gapMs && current.length > 0) {
+      segments.push(current)
+      current = []
+    }
+    current.push({ ts, value: val })
+    prevTs = ts
+  }
+  if (current.length > 0) segments.push(current)
+  return segments
+}
+
+/**
+ * Protects pinned backups and the latest verified rollback backup from deletion.
+ */
+export function backupDeleteGuard(
+  target: { id: string; pinned?: boolean; state?: string; createdAt?: string },
+  allBackups: Array<{ id: string; pinned?: boolean; state?: string; createdAt?: string }>,
+): { allowed: boolean; reason: string } {
+  if (target.pinned) {
+    return { allowed: false, reason: '已固定（Pin）的备份受保护，请先取消固定后再删除' }
+  }
+  const verified = allBackups
+    .filter((b) => b.state === 'succeeded' || b.state === 'verified')
+    .sort((a, b) => Date.parse(b.createdAt ?? '') - Date.parse(a.createdAt ?? ''))
+  if (verified.length > 0 && verified[0].id === target.id) {
+    return { allowed: false, reason: '最近的已校验回滚备份不可删除，以保留安全回滚基线' }
+  }
+  return { allowed: true, reason: '' }
+}
+
+export function matchesConfirmPhrase(expected: string, typed: string): boolean {
+  return expected.trim().length > 0 && typed.trim() === expected.trim()
+}
+
 export async function queryLogs(params?: {
   level?: string
   module?: string

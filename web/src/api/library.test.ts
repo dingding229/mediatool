@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computePosterWallColumns, POSTER_WALL_GRID_CLASS } from './library'
+import { computePosterWallColumns, POSTER_WALL_GRID_CLASS, validateSubtitleFile } from './library'
 import { isDrillableSeries } from '@/pages/LibraryPage'
 
 describe('Library poster wall & series hierarchy navigation (S1-14 / S7 #1)', () => {
@@ -16,5 +16,15 @@ describe('Library poster wall & series hierarchy navigation (S1-14 / S7 #1)', ()
     expect(isDrillableSeries({ mediaType: 'series', type: 'season', season: 1, episode: null })).toBe(true)
     expect(isDrillableSeries({ mediaType: 'series', type: 'episode', season: 1, episode: 3 })).toBe(false)
     expect(isDrillableSeries({ mediaType: 'movie', type: 'movie', season: null, episode: null })).toBe(false)
+  })
+
+  it('validates subtitle upload extension and 5MiB size limit (S11)', () => {
+    expect(validateSubtitleFile({ name: 'movie.zh.srt', size: 1024 })).toBeNull()
+    expect(validateSubtitleFile({ name: 'movie.ass', size: 5 * 1024 * 1024 })).toBeNull()
+    expect(validateSubtitleFile({ name: 'movie.ssa', size: 512 })).toBeNull()
+    expect(validateSubtitleFile({ name: 'movie.vtt', size: 512 })).toBeNull()
+    expect(validateSubtitleFile({ name: 'movie.txt', size: 100 })).toBeTruthy()
+    expect(validateSubtitleFile({ name: 'movie.srt', size: 0 })).toBeTruthy()
+    expect(validateSubtitleFile({ name: 'movie.srt', size: 5 * 1024 * 1024 + 1 })).toBeTruthy()
   })
 })

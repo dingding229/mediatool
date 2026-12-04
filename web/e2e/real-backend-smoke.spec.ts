@@ -98,9 +98,19 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     if (process.env.E2E_FILE_ROOT) {
       await expect(page.getByText('Owned Film.mkv')).toBeVisible()
       await expect(page.getByText('Owned Film.zh-CN.srt')).toBeVisible()
+      // S11: 文件批量操作预检
+      await page.getByLabel('选择 Owned Film.mkv').check()
+      await expect(page.getByTestId('files-batch-bar')).toBeVisible()
+      await page.getByRole('button', { name: '预检批量操作' }).click()
+      await expect(page.getByTestId('files-batch-preview')).toBeVisible()
+      await page.getByRole('button', { name: '清空选择' }).click()
+
       await page.getByRole('button', { name: 'Subdirectory' }).click()
       await expect(page.getByText('目录读取失败')).toHaveCount(0)
     }
+    // S11: 已管理 STRM 与批量修复页签可达
+    await page.getByRole('tab', { name: '已管理 STRM' }).click()
+    await expect(page.getByText('已管理 STRM 目录')).toBeVisible()
 
     // 9) 播放服务（/playback）— 真实读取服务设置、在线会话渲染、创建并删除真实媒体用户、添加并移除真实 IP 封禁
     await page.goto('/playback?tab=settings')
@@ -176,6 +186,7 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     }
     try {
       await page.goto('/sites?tab=accounts')
+      await expect(page.getByTestId('site-metrics-schedule-card')).toBeVisible()
       if (siteAccId) {
         await expect(page.getByTestId('site-account-table')).toBeVisible()
         await expect(page.getByTestId('site-account-row').first()).toBeVisible()
@@ -226,14 +237,35 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await page.getByRole('alertdialog').getByRole('button', { name: '确认卸载' }).click()
     await expect(page).toHaveURL(/\/plugins\?tab=installed/)
 
-    // 12) 运维（/ops）— 6 标签真后端直连 + A3 日志设置不含播放统计保留天数输入 + S1-24 子分区 URL 持久
-    await page.goto('/ops?tab=maintenance')
+    // 12) 运维（/ops）— S11 9 项趋势图 + 维护子分区 URL 持久 + 备份 pin 回读 + A3 日志设置
+    await page.goto('/ops?tab=trends')
     await expect(page.getByRole('heading', { level: 1, name: '运维' })).toBeVisible()
+    await expect(page.getByTestId('ops-trends-grid')).toBeVisible()
+    await expect(page.locator('[data-testid^="trend-chart-"]')).toHaveCount(9)
+    await page.getByRole('button', { name: '7 天' }).click()
+    await expect(page.locator('[data-testid^="trend-chart-"]')).toHaveCount(9)
+
+    await page.goto('/ops?tab=maintenance')
     await page.getByRole('button', { name: '恢复与回滚' }).click()
     await expect(page).toHaveURL(/sub=restore/)
     await page.reload()
     await expect(page).toHaveURL(/sub=restore/)
     await expect(page.getByText('网页备份恢复状态')).toBeVisible()
+
+    // S11: 若测试库已有备份，验证固定状态切换后刷新回读一致并还原
+    await page.getByRole('button', { name: '备份与策略' }).click()
+    const firstPinBtn = page.getByRole('button', { name: /^(固定|取消固定)$/ }).first()
+    if (await firstPinBtn.isVisible().catch(() => false)) {
+      const beforeLabel = (await firstPinBtn.textContent())?.trim() ?? '固定'
+      const expectedAfter = beforeLabel === '固定' ? '取消固定' : '固定'
+      await firstPinBtn.click()
+      await expect(page.getByRole('button', { name: expectedAfter }).first()).toBeVisible()
+      await page.reload()
+      await expect(page.getByRole('button', { name: expectedAfter }).first()).toBeVisible()
+      // 还原状态保持可重复运行
+      await page.getByRole('button', { name: expectedAfter }).first().click()
+      await expect(page.getByRole('button', { name: beforeLabel }).first()).toBeVisible()
+    }
 
     await page.getByRole('tab', { name: '日志' }).click()
     // S7 #4: 真后端日志列表必须渲染时间、级别、模块与真实消息/HTTP 访问正文
@@ -247,13 +279,17 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await expect(logDlg.getByRole('button', { name: /前往播放服务设置/ })).toBeVisible()
     await logDlg.getByRole('button', { name: '取消' }).click()
 
-    // 13) 设置（/settings）— 外部 API 创建/撤销/删除不锁页（S1-09）+ 未挂 docker.sock 禁用闲时自动更新（S1-23）
+    // 13) 设置（/settings）— 外部 API 多权限创建/查看明文/撤销/删除不锁页（S1-09 / S11）+ 未挂 docker.sock 禁用闲时自动更新（S1-23）
     await page.goto('/settings?tab=api')
     await expect(page.getByRole('heading', { level: 1, name: '设置' })).toBeVisible()
     await page.getByRole('button', { name: '新建 API 凭据' }).first().click()
     await page.getByLabel('凭据名称').fill('smoke-key')
+    await page.getByLabel('权限 library.read').check()
     await page.getByRole('dialog').getByRole('button', { name: '创建凭据' }).click()
     await expect(page.getByText('smoke-key')).toBeVisible()
+    // S11: 查看明文令牌（记入审计）
+    await page.getByRole('button', { name: '查看明文' }).first().click()
+    await expect(page.getByTestId('revealed-api-token')).toBeVisible()
     await page.getByRole('button', { name: '撤销' }).first().click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认撤销' }).click()
     await expect(page.getByText('已撤销', { exact: true })).toBeVisible()

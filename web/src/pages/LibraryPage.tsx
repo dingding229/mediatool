@@ -27,6 +27,7 @@ import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
+import { MediaSubtitlesAndImages } from '@/components/library/MediaSubtitlesAndImages'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -170,6 +171,26 @@ export function LibraryPage() {
     }
     setDetailId(item.id)
   }
+
+  const resetMetaMutation = useMutation({
+    mutationFn: async () => {
+      if (!detailId) throw new Error('未选择媒体项')
+      const current = metadataQuery.data ?? (await getManagedMetadata(detailId))
+      return patchManagedMetadata(detailId, {
+        revision: current.revision,
+        targetKey: current.targetKey,
+        restore: ['title', 'overview', 'year'],
+      })
+    },
+    onSuccess: () => {
+      setMetaEditOpen(false)
+      void queryClient.invalidateQueries({ queryKey: ['library'] })
+      toast.success('已恢复为刮削元数据')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '恢复元数据失败')
+    },
+  })
 
   const openMetadataEditor = () => {
     const d = detailQuery.data
@@ -504,28 +525,17 @@ export function LibraryPage() {
                   </div>
                 </div>
 
-                {/* 外挂与内嵌字幕轨道（h3a-subtitles） */}
-                {(() => {
-                  const subItems = (subtitlesQuery.data?.groups ?? []).flatMap((g) => g.items ?? [])
-                  if (subItems.length === 0) return null
-                  return (
-                    <div className="space-y-2 rounded-xl border border-border bg-secondary/35 p-3.5 text-xs">
-                      <div className="font-medium text-foreground">字幕轨道（{subItems.length}）</div>
-                      <ul className="space-y-1.5">
-                        {subItems.map((sub) => (
-                          <li key={sub.id} className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-mono text-[11px] text-foreground break-all">{sub.filename}</span>
-                            <div className="flex items-center gap-1.5">
-                              {sub.language && <Badge variant="outline">{sub.language}</Badge>}
-                              {sub.default && <Badge variant="secondary">默认</Badge>}
-                              {sub.forced && <Badge variant="secondary">强制</Badge>}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )
-                })()}
+                {/* 字幕管理（上传/自动识别/编辑/删除）与海报/背景图编辑（ImageEditor） */}
+                {detailId && (
+                  <MediaSubtitlesAndImages
+                    mediaId={detailId}
+                    subtitlesPage={subtitlesQuery.data}
+                    onRefresh={() => {
+                      void queryClient.invalidateQueries({ queryKey: ['library'] })
+                      void subtitlesQuery.refetch()
+                    }}
+                  />
+                )}
 
                 {metaEditOpen && (
                   <div className="space-y-3 rounded-xl border border-amber-500/25 bg-[var(--accent-soft)] p-3.5">
@@ -555,7 +565,7 @@ export function LibraryPage() {
                       </label>
                       <Input id="meta-overview" value={editOverview} onChange={(e) => setEditOverview(e.target.value)} />
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <AsyncActionButton
                         size="sm"
                         pending={saveMetaMutation.isPending}
@@ -563,6 +573,14 @@ export function LibraryPage() {
                         onClick={() => saveMetaMutation.mutate()}
                       >
                         保存元数据
+                      </AsyncActionButton>
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        pending={resetMetaMutation.isPending}
+                        onClick={() => resetMetaMutation.mutate()}
+                      >
+                        恢复为刮削值
                       </AsyncActionButton>
                       <Button size="sm" variant="ghost" onClick={() => setMetaEditOpen(false)}>
                         取消编辑

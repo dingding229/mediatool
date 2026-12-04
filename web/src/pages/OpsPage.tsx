@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import {
@@ -7,22 +7,33 @@ import {
   Archive,
   CheckCircle2,
   Database,
+  Download,
   ExternalLink,
   FileText,
+  FlaskConical,
   HardDrive,
+  Pin,
+  PinOff,
   RefreshCw,
+  RotateCcw,
   Settings,
   ShieldCheck,
   Trash2,
 } from 'lucide-react'
 import {
   acknowledgeOpsAlert,
+  approveOpsRequest,
+  backupDeleteGuard,
+  cancelOpsRequest,
   clearCacheKind,
   clearLogs,
   controlTask,
   createOpsBackup,
   deleteCacheItem,
+  deleteOpsBackup,
   describeRestoreState,
+  drillOpsBackup,
+  executeWebRestore,
   getCacheItemDetail,
   getJobDetail,
   getLogsSummary,
@@ -33,14 +44,24 @@ import {
   listJobs,
   listOpsRestores,
   mapLogEntry,
+  matchesConfirmPhrase,
+  normalizeTrendRows,
+  pinOpsBackup,
+  previewOpsRequest,
+  previewWebRestore,
   queryLogs,
+  reconcileWebRestore,
+  saveOpsPolicy,
   setLogLevel,
+  TREND_METRIC_DEFS,
+  verifyOpsRequest,
 } from '@/api/ops'
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
+import { TrendLineChart } from '@/components/ops/TrendLineChart'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -103,6 +124,30 @@ export function OpsPage() {
 
   // Trends state
   const [trendHours, setTrendHours] = useState('24')
+
+  // Backup / Policy / Web Restore / Maintenance Requests state (S11)
+  const [deleteBackupTarget, setDeleteBackupTarget] = useState<string | null>(null)
+  const [policyBackupCron, setPolicyBackupCron] = useState('0 3 * * *')
+  const [policyKeepCount, setPolicyKeepCount] = useState('7')
+  const [policyDiskWarnGb, setPolicyDiskWarnGb] = useState('10')
+  const [policyMemWarnPct, setPolicyMemWarnPct] = useState('85')
+  const [restoreBackupId, setRestoreBackupId] = useState('')
+  const [restorePreview, setRestorePreview] = useState<{
+    id: string
+    digest: string
+    confirmText: string
+    backupId: string
+  } | null>(null)
+  const [restoreConfirmInput, setRestoreConfirmInput] = useState('')
+  const [reqKind, setReqKind] = useState('restore')
+  const [reqTargetId, setReqTargetId] = useState('')
+  const [reqPreview, setReqPreview] = useState<{
+    id: string
+    digest: string
+    confirmText: string
+    command?: string
+  } | null>(null)
+  const [reqConfirmInput, setReqConfirmInput] = useState('')
 
   // Logs state (A3 / S1-25)
   const [logLevelFilter, setLogLevelFilter] = useState('all')
@@ -189,7 +234,183 @@ export function OpsPage() {
       toast.success('已发起数据库备份任务')
       void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
     },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '创建备份失败')
+    },
   })
+
+  const pinBackupMutation = useMutation({
+    mutationFn: ({ id, pinned }: { id: string; pinned: boolean }) => pinOpsBackup(id, pinned),
+    onSuccess: (_data, vars) => {
+      toast.success(vars.pinned ? '已固定备份（防清理保护）' : '已取消固定备份')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '更新备份固定状态失败')
+    },
+  })
+
+  const drillBackupMutation = useMutation({
+    mutationFn: (id: string) => drillOpsBackup(id),
+    onSuccess: () => {
+      toast.success('已发起备份恢复演练任务')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '发起恢复演练失败')
+    },
+  })
+
+  const deleteBackupMutation = useMutation({
+    mutationFn: (id: string) => deleteOpsBackup(id),
+    onSuccess: () => {
+      setDeleteBackupTarget(null)
+      toast.success('备份已删除')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '删除备份失败')
+    },
+  })
+
+  const savePolicyMutation = useMutation({
+    mutationFn: () =>
+      saveOpsPolicy({
+        revision: overviewQuery.data?.policy?.revision ?? 1,
+        value: {
+          alertsEnabled: overviewQuery.data?.policy?.value?.alertsEnabled ?? true,
+          backupEnabled: overviewQuery.data?.policy?.value?.backupEnabled ?? true,
+          consecutive: overviewQuery.data?.policy?.value?.consecutive ?? 3,
+          cooldownMinutes: overviewQuery.data?.policy?.value?.cooldownMinutes ?? 30,
+          failedJobs: overviewQuery.data?.policy?.value?.failedJobs ?? 5,
+          keepDays: overviewQuery.data?.policy?.value?.keepDays ?? 14,
+          loadPerCPU: overviewQuery.data?.policy?.value?.loadPerCPU ?? 2,
+          sampleDays: overviewQuery.data?.policy?.value?.sampleDays ?? 30,
+          ...(overviewQuery.data?.policy?.value ?? {}),
+          backupCron: policyBackupCron.trim(),
+          keepCount: Math.max(1, Number.parseInt(policyKeepCount, 10) || 7),
+          diskFreeGB: Math.max(1, Number(policyDiskWarnGb) || 10),
+          memoryPercent: Math.max(10, Math.min(99, Number(policyMemWarnPct) || 85)),
+        },
+      }),
+    onSuccess: () => {
+      toast.success('维护策略已保存')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '保存维护策略失败')
+    },
+  })
+
+  const previewRestoreMutation = useMutation({
+    mutationFn: (backupId: string) => previewWebRestore(backupId),
+    onSuccess: (res, backupId) => {
+      setRestorePreview({
+        id: res.id,
+        digest: res.digest,
+        confirmText: res.confirmText,
+        backupId,
+      })
+      setRestoreConfirmInput('')
+      toast.success('网页恢复预检已通过，请核对摘要并输入确认词')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.restores })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '网页恢复预检失败')
+    },
+  })
+
+  const executeRestoreMutation = useMutation({
+    mutationFn: () => {
+      if (!restorePreview) throw new Error('请先完成恢复预检')
+      return executeWebRestore(restorePreview.id, restorePreview.digest, restoreConfirmInput.trim())
+    },
+    onSuccess: () => {
+      setRestorePreview(null)
+      setRestoreConfirmInput('')
+      toast.success('已提交网页恢复任务（先创建预快照再原子导入）')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.restores })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '执行网页恢复失败')
+    },
+  })
+
+  const reconcileRestoreMutation = useMutation({
+    mutationFn: (id: string) => reconcileWebRestore(id),
+    onSuccess: () => {
+      toast.success('已核对网页恢复状态')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.restores })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '核对恢复状态失败')
+    },
+  })
+
+  const previewRequestMutation = useMutation({
+    mutationFn: () => previewOpsRequest(reqKind, reqTargetId.trim()),
+    onSuccess: (res) => {
+      setReqPreview({
+        id: res.id,
+        digest: res.digest,
+        confirmText: res.confirmText,
+        command: res.command,
+      })
+      setReqConfirmInput('')
+      toast.success('已生成维护请求预检')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '生成维护请求预检失败')
+    },
+  })
+
+  const approveRequestMutation = useMutation({
+    mutationFn: () => {
+      if (!reqPreview) throw new Error('请先生成维护请求预检')
+      return approveOpsRequest(reqPreview.id, reqPreview.digest, reqConfirmInput.trim())
+    },
+    onSuccess: () => {
+      setReqPreview(null)
+      setReqConfirmInput('')
+      toast.success('维护请求已审批')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '审批维护请求失败')
+    },
+  })
+
+  const cancelRequestMutation = useMutation({
+    mutationFn: (id: string) => cancelOpsRequest(id),
+    onSuccess: () => {
+      toast.success('维护请求已取消')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '取消维护请求失败')
+    },
+  })
+
+  const verifyRequestMutation = useMutation({
+    mutationFn: (id: string) => verifyOpsRequest(id),
+    onSuccess: () => {
+      toast.success('已完成维护执行核验')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '核验维护执行失败')
+    },
+  })
+
+  useEffect(() => {
+    const pv = overviewQuery.data?.policy?.value
+    if (!pv) return
+    if (typeof pv.backupCron === 'string') setPolicyBackupCron(pv.backupCron)
+    if (typeof pv.keepCount === 'number') setPolicyKeepCount(String(pv.keepCount))
+    if (typeof pv.diskFreeGB === 'number') setPolicyDiskWarnGb(String(pv.diskFreeGB))
+    if (typeof pv.memoryPercent === 'number') setPolicyMemWarnPct(String(pv.memoryPercent))
+  }, [overviewQuery.data?.policy?.revision])
 
   const ackAlertMutation = useMutation({
     mutationFn: (code: string) => acknowledgeOpsAlert(code),
@@ -251,10 +472,14 @@ export function OpsPage() {
   const jobsItems = jobsQuery.data?.items ?? []
   const backups = overviewQuery.data?.backups ?? []
   const alerts = overviewQuery.data?.alerts ?? []
+  const opsRequests = overviewQuery.data?.requests ?? []
   const restores = restoresQuery.data ?? []
   const logEntries = (logsQuery.data?.items ?? []).map((item) => mapLogEntry(item))
   const cacheItems = cacheQuery.data?.items ?? []
   const trendPoints = trendsQuery.data ?? []
+  const normalizedTrends = normalizeTrendRows(trendPoints)
+  const trendHoursNum = Number(trendHours) || 24
+  const trendGapMs = Math.max(1, Math.ceil((trendHoursNum * 60) / 500)) * 60000
 
   return (
     <div className="space-y-5">
@@ -432,34 +657,47 @@ export function OpsPage() {
           )}
         </TabsContent>
 
-        {/* 3. 运行趋势 */}
+        {/* 3. 运行趋势（9 项时序折线图，缺失采样不补零） */}
         <TabsContent value="trends" className="space-y-4">
-          <div className="flex items-center justify-between">
-            <Select value={trendHours} onValueChange={setTrendHours}>
-              <SelectTrigger aria-label="趋势时间窗口" className="h-8 w-36 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="6">近 6 小时</SelectItem>
-                <SelectItem value="24">近 24 小时</SelectItem>
-                <SelectItem value="72">近 72 小时</SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Select value={trendHours} onValueChange={setTrendHours}>
+                <SelectTrigger aria-label="趋势时间窗口" className="h-8 w-40 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">最近 1 小时</SelectItem>
+                  <SelectItem value="24">最近 24 小时</SelectItem>
+                  <SelectItem value="168">最近 168 小时（7 天）</SelectItem>
+                  <SelectItem value="720">最近 720 小时（30 天）</SelectItem>
+                </SelectContent>
+              </Select>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                采样点：{normalizedTrends.length} 个（缺失采样不补零）
+              </span>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => void trendsQuery.refetch()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              刷新趋势
+            </Button>
           </div>
           {trendsQuery.isLoading ? (
-            <LoadingSkeleton rows={4} cards={0} />
+            <LoadingSkeleton rows={4} cards={2} />
           ) : trendsQuery.isError ? (
-            <ErrorState title="运行趋势加载失败" error={trendsQuery.error} />
+            <ErrorState title="运行趋势加载失败" error={trendsQuery.error} onRetry={() => void trendsQuery.refetch()} />
           ) : (
-            <Card>
-              <CardHeader>
-                <CardTitle>系统运行采样趋势</CardTitle>
-                <CardDescription>近 {trendHours} 小时宿主机资源与请求延迟采样汇总</CardDescription>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                采样点总数：{trendPoints.length} 个
-              </CardContent>
-            </Card>
+            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2" data-testid="ops-trends-grid">
+              {TREND_METRIC_DEFS.map((m) => (
+                <TrendLineChart
+                  key={m.key}
+                  title={m.title}
+                  unit={m.unit}
+                  metric={m.key}
+                  rows={normalizedTrends}
+                  gapMs={trendGapMs}
+                />
+              ))}
+            </div>
           )}
         </TabsContent>
 
@@ -485,59 +723,234 @@ export function OpsPage() {
           </div>
 
           {maintenanceSub === 'backups' && (
-            <Card>
-              <CardHeader className="flex-row items-center justify-between space-y-0">
-                <div>
-                  <CardTitle>数据库快照备份</CardTitle>
-                  <CardDescription>备份所有加密业务数据（不含磁盘媒体/STRM 正文与主密钥）</CardDescription>
-                </div>
-                <AsyncActionButton
-                  size="sm"
-                  pending={backupMutation.isPending}
-                  onClick={() => backupMutation.mutate()}
-                >
-                  <Archive className="h-3.5 w-3.5" />
-                  立即创建备份
-                </AsyncActionButton>
-              </CardHeader>
-              <CardContent>
-                {overviewQuery.isLoading ? (
-                  <LoadingSkeleton rows={3} cards={0} />
-                ) : overviewQuery.isError ? (
-                  <ErrorState title="备份列表加载失败" error={overviewQuery.error} />
-                ) : backups.length === 0 ? (
-                  <EmptyState icon={Archive} title="尚无数据库备份" description="建议在重大配置变更前创建一份验证备份。" />
-                ) : (
-                  <div className="divide-y divide-border rounded-xl border border-border">
-                    {backups.map((b) => (
-                      <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                        <div className="space-y-0.5">
-                          <div className="font-mono font-medium text-foreground">{b.id}</div>
-                          <div className="text-muted-foreground tabular-nums">
-                            {formatBytes(b.bytes)} · {b.createdAt}
-                          </div>
-                        </div>
-                        <Badge variant={b.completedAt ? 'success' : 'warning'}>
-                          {b.completedAt ? '已校验归档' : '生成中'}
-                        </Badge>
-                      </div>
-                    ))}
+            <div className="space-y-4">
+              <Card>
+                <CardHeader className="flex-row items-center justify-between space-y-0">
+                  <div>
+                    <CardTitle>数据库快照备份</CardTitle>
+                    <CardDescription>备份所有加密业务数据（不含磁盘媒体/STRM 正文与主密钥）；固定备份与最近回滚备份受删除保护。</CardDescription>
                   </div>
-                )}
-              </CardContent>
-            </Card>
+                  <AsyncActionButton
+                    size="sm"
+                    pending={backupMutation.isPending}
+                    onClick={() => backupMutation.mutate()}
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    立即创建备份
+                  </AsyncActionButton>
+                </CardHeader>
+                <CardContent>
+                  {overviewQuery.isLoading ? (
+                    <LoadingSkeleton rows={3} cards={0} />
+                  ) : overviewQuery.isError ? (
+                    <ErrorState title="备份列表加载失败" error={overviewQuery.error} />
+                  ) : backups.length === 0 ? (
+                    <EmptyState icon={Archive} title="尚无数据库备份" description="建议在重大配置变更前创建一份验证备份。" />
+                  ) : (
+                    <div className="divide-y divide-border rounded-xl border border-border" data-testid="ops-backups-list">
+                      {backups.map((b) => {
+                        const delGuard = backupDeleteGuard(b, backups)
+                        return (
+                          <div key={b.id} data-testid="ops-backup-row" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                            <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-medium text-foreground">{b.id}</span>
+                                <Badge variant={b.completedAt ? 'success' : 'warning'}>
+                                  {b.completedAt ? '已校验归档' : b.state || '生成中'}
+                                </Badge>
+                                {b.pinned && <Badge variant="info">已固定</Badge>}
+                              </div>
+                              <div className="text-muted-foreground tabular-nums">
+                                {formatBytes(b.bytes)} · {b.createdAt}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <AsyncActionButton
+                                size="sm"
+                                variant="outline"
+                                pending={pinBackupMutation.isPending && pinBackupMutation.variables?.id === b.id}
+                                onClick={() => pinBackupMutation.mutate({ id: b.id, pinned: !b.pinned })}
+                              >
+                                {b.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                                {b.pinned ? '取消固定' : '固定备份'}
+                              </AsyncActionButton>
+                              <AsyncActionButton
+                                size="sm"
+                                variant="outline"
+                                pending={drillBackupMutation.isPending && drillBackupMutation.variables === b.id}
+                                onClick={() => drillBackupMutation.mutate(b.id)}
+                              >
+                                <FlaskConical className="h-3.5 w-3.5" />
+                                演练校验
+                              </AsyncActionButton>
+                              <a
+                                href={`/api/v1/ops/backups/${encodeURIComponent(b.id)}/download`}
+                                className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-secondary"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                下载
+                              </a>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-rose-600 dark:text-rose-400"
+                                disabled={!delGuard.allowed}
+                                title={delGuard.reason || '删除备份'}
+                                onClick={() => setDeleteBackupTarget(b.id)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                删除
+                              </Button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card data-testid="ops-policy-card">
+                <CardHeader className="flex-row items-center justify-between space-y-0">
+                  <div>
+                    <CardTitle>备份与监控维护策略</CardTitle>
+                    <CardDescription>配置自动备份计划、保留份数与资源告警阈值。</CardDescription>
+                  </div>
+                  <AsyncActionButton
+                    size="sm"
+                    pending={savePolicyMutation.isPending}
+                    onClick={() => savePolicyMutation.mutate()}
+                  >
+                    保存维护策略
+                  </AsyncActionButton>
+                </CardHeader>
+                <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="space-y-1">
+                    <label htmlFor="ops-policy-cron" className="text-xs font-medium text-muted-foreground">
+                      自动备份 Cron
+                    </label>
+                    <Input
+                      id="ops-policy-cron"
+                      value={policyBackupCron}
+                      onChange={(e) => setPolicyBackupCron(e.target.value)}
+                      placeholder="0 3 * * *"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="ops-policy-keep" className="text-xs font-medium text-muted-foreground">
+                      备份保留份数
+                    </label>
+                    <Input
+                      id="ops-policy-keep"
+                      type="number"
+                      min={1}
+                      value={policyKeepCount}
+                      onChange={(e) => setPolicyKeepCount(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="ops-policy-disk" className="text-xs font-medium text-muted-foreground">
+                      磁盘告警阈值（GiB）
+                    </label>
+                    <Input
+                      id="ops-policy-disk"
+                      type="number"
+                      min={1}
+                      value={policyDiskWarnGb}
+                      onChange={(e) => setPolicyDiskWarnGb(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="ops-policy-mem" className="text-xs font-medium text-muted-foreground">
+                      内存告警阈值（%）
+                    </label>
+                    <Input
+                      id="ops-policy-mem"
+                      type="number"
+                      min={10}
+                      max={99}
+                      value={policyMemWarnPct}
+                      onChange={(e) => setPolicyMemWarnPct(e.target.value)}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
           )}
 
           {maintenanceSub === 'restore' && (
             <div className="space-y-4">
-              <Card>
+              <Card data-testid="ops-web-restore-card">
                 <CardHeader>
-                  <CardTitle>网页备份恢复状态</CardTitle>
+                  <CardTitle>网页备份恢复（2026-10-22 安全恢复流程）</CardTitle>
                   <CardDescription>
-                    按安全恢复流程执行：恢复前自动创建预快照、以当前独立主密钥校验密文、原子导入并在失败时自动补偿回滚；不改动磁盘媒体/STRM 文件。
+                    恢复前先创建预快照、以当前独立主密钥校验密文、原子导入并在失败时自动补偿回滚；不改动磁盘媒体/STRM 正文或主密钥。需要 10 分钟内新近登录并输入确认词。
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <Select value={restoreBackupId} onValueChange={setRestoreBackupId}>
+                      <SelectTrigger aria-label="选择待恢复备份" className="sm:w-80 text-xs">
+                        <SelectValue placeholder="选择已校验归档的备份" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {backups.map((b) => (
+                          <SelectItem key={b.id} value={b.id}>
+                            {b.id} · {formatBytes(b.bytes)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <AsyncActionButton
+                      size="sm"
+                      variant="outline"
+                      disabled={!restoreBackupId}
+                      pending={previewRestoreMutation.isPending}
+                      onClick={() => previewRestoreMutation.mutate(restoreBackupId)}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      预检网页恢复
+                    </AsyncActionButton>
+                  </div>
+
+                  {restorePreview && (
+                    <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3.5 text-xs">
+                      <div className="font-semibold text-amber-800 dark:text-amber-300">
+                        已通过主密钥密文与校验和预检（备份 {restorePreview.backupId}）
+                      </div>
+                      <div className="font-mono text-[11px] text-muted-foreground break-all">
+                        请求编号：{restorePreview.id} · 摘要：{restorePreview.digest}
+                      </div>
+                      <div className="space-y-1">
+                        <label htmlFor="ops-restore-confirm-word" className="font-medium text-foreground">
+                          请输入完整确认词以解锁执行：<code className="rounded bg-secondary px-1.5 py-0.5">{restorePreview.confirmText}</code>
+                        </label>
+                        <Input
+                          id="ops-restore-confirm-word"
+                          value={restoreConfirmInput}
+                          onChange={(e) => setRestoreConfirmInput(e.target.value)}
+                          placeholder={restorePreview.confirmText}
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <AsyncActionButton
+                          size="sm"
+                          variant="destructive"
+                          disabled={!matchesConfirmPhrase(restorePreview.confirmText, restoreConfirmInput)}
+                          pending={executeRestoreMutation.isPending}
+                          onClick={() => executeRestoreMutation.mutate()}
+                        >
+                          确认执行网页恢复
+                        </AsyncActionButton>
+                        <Button size="sm" variant="ghost" onClick={() => setRestorePreview(null)}>
+                          取消预检
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="text-xs font-medium text-foreground">网页备份恢复状态</div>
                   {restoresQuery.isLoading ? (
                     <LoadingSkeleton rows={3} cards={0} />
                   ) : restoresQuery.isError ? (
@@ -563,20 +976,117 @@ export function OpsPage() {
                               </div>
                               {r.message && <div className="text-foreground">{r.message}</div>}
                             </div>
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={reconcileRestoreMutation.isPending && reconcileRestoreMutation.variables === r.id}
+                              onClick={() => reconcileRestoreMutation.mutate(r.id)}
+                            >
+                              核对恢复状态
+                            </AsyncActionButton>
                           </div>
                         )
                       })}
                     </div>
                   )}
 
-                  {/* S1-24: 命令行维护折叠进高级区，避免与网页恢复同屏混淆 */}
-                  <details className="rounded-xl border border-border bg-secondary/30 p-3 text-xs">
+                  {/* S1-24: 命令行维护与审批流折叠进高级区 */}
+                  <details className="rounded-xl border border-border bg-secondary/30 p-3 text-xs space-y-3">
                     <summary className="cursor-pointer font-medium text-muted-foreground">
-                      高级：离线命令行维护指引
+                      高级：维护请求审批与离线命令行指引
                     </summary>
                     <p className="mt-2 leading-relaxed text-muted-foreground">
-                      仅在 Web 管理界面无法访问时，在宿主机通过官方镜像执行受控命令行恢复；请务必先保留恢复前数据库快照与独立主密钥。
+                      仅在 Web 管理界面无法访问或需要宿主机受控执行时，创建维护请求并走「预检 → 审批 → 核验」流程。
                     </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Select value={reqKind} onValueChange={setReqKind}>
+                        <SelectTrigger aria-label="维护请求类型" className="h-8 w-36 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="restore">备份恢复</SelectItem>
+                          <SelectItem value="rollback">版本回滚</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Input
+                        aria-label="维护目标编号"
+                        value={reqTargetId}
+                        onChange={(e) => setReqTargetId(e.target.value)}
+                        placeholder="输入备份或版本编号"
+                        className="h-8 w-56 text-xs"
+                      />
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        disabled={!reqTargetId.trim()}
+                        pending={previewRequestMutation.isPending}
+                        onClick={() => previewRequestMutation.mutate()}
+                      >
+                        生成请求预检
+                      </AsyncActionButton>
+                    </div>
+                    {reqPreview && (
+                      <div className="space-y-2 rounded-lg border border-border bg-card p-3">
+                        <div className="font-mono text-[11px] text-muted-foreground">
+                          请求：{reqPreview.id} · 确认词：{reqPreview.confirmText}
+                        </div>
+                        {reqPreview.command && (
+                          <pre className="overflow-auto rounded bg-secondary/50 p-2 font-mono text-[11px]">
+                            {reqPreview.command}
+                          </pre>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Input
+                            aria-label="维护审批确认词"
+                            value={reqConfirmInput}
+                            onChange={(e) => setReqConfirmInput(e.target.value)}
+                            placeholder={reqPreview.confirmText}
+                            className="h-8 w-64 text-xs"
+                          />
+                          <AsyncActionButton
+                            size="sm"
+                            disabled={!matchesConfirmPhrase(reqPreview.confirmText, reqConfirmInput)}
+                            pending={approveRequestMutation.isPending}
+                            onClick={() => approveRequestMutation.mutate()}
+                          >
+                            审批请求
+                          </AsyncActionButton>
+                        </div>
+                      </div>
+                    )}
+                    {opsRequests.length > 0 && (
+                      <div className="divide-y divide-border rounded-lg border border-border bg-card">
+                        {opsRequests.map((req) => (
+                          <div key={req.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                            <div className="space-y-0.5">
+                              <span className="font-mono font-medium">{req.id}</span>
+                              <span className="ml-2 text-muted-foreground">{req.kind} · {req.state}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <AsyncActionButton
+                                size="sm"
+                                variant="outline"
+                                pending={verifyRequestMutation.isPending && verifyRequestMutation.variables === req.id}
+                                onClick={() => verifyRequestMutation.mutate(req.id)}
+                              >
+                                核验
+                              </AsyncActionButton>
+                              {(req.state === 'preview' || req.state === 'approved') && (
+                                <AsyncActionButton
+                                  size="sm"
+                                  variant="ghost"
+                                  className="text-rose-600 dark:text-rose-400"
+                                  pending={cancelRequestMutation.isPending && cancelRequestMutation.variables === req.id}
+                                  onClick={() => cancelRequestMutation.mutate(req.id)}
+                                >
+                                  取消
+                                </AsyncActionButton>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </details>
                 </CardContent>
               </Card>
@@ -937,6 +1447,19 @@ export function OpsPage() {
         destructive
         pending={clearLogsMutation.isPending}
         onConfirm={() => clearLogsMutation.mutate()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteBackupTarget)}
+        onOpenChange={(o) => !o && setDeleteBackupTarget(null)}
+        title="确认删除该数据库备份？"
+        description={`将永久删除归档备份 ${deleteBackupTarget ?? ''}，此操作不可撤销（已固定备份和最近回滚备份受保护）。`}
+        confirmLabel="确认删除备份"
+        destructive
+        pending={deleteBackupMutation.isPending}
+        onConfirm={() => {
+          if (deleteBackupTarget) deleteBackupMutation.mutate(deleteBackupTarget)
+        }}
       />
 
       <ConfirmDialog

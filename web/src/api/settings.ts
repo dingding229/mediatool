@@ -221,8 +221,98 @@ export async function deleteExternalApiKey(id: string): Promise<void> {
   unwrap(res)
 }
 
-export async function listExternalApiCalls() {
-  const res = await openapiClient.GET('/api/v1/external-api/calls')
+export const EXTERNAL_API_SCOPES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'status.read', label: '版本与状态只读' },
+  { id: 'library.read', label: '媒体与播放文件只读' },
+  { id: 'layout.preview', label: '分类与命名预览' },
+  { id: 'tasks.read', label: '下载与上传状态只读' },
+  { id: 'search.run', label: '创建站点搜索与读取结果' },
+  { id: 'downloads.run', label: '创建真实下载任务（写入）' },
+]
+
+export async function revealExternalApiKey(
+  id: string,
+  action: 'view' | 'copy' = 'view',
+): Promise<{ token: string }> {
+  const res = await openapiClient.POST('/api/v1/external-api/keys/{id}/reveal', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { action, confirm: true },
+  })
+  const data = unwrap(res) as { token?: string }
+  return { token: data.token ?? '' }
+}
+
+export interface ExternalApiCallItem {
+  method: string
+  path: string
+  status: number
+  clientIP: string
+  createdAt?: string
+}
+
+export async function listExternalApiCalls(keyId?: string): Promise<ExternalApiCallItem[]> {
+  const res = await openapiClient.GET('/api/v1/external-api/calls', {
+    params: { query: { keyId: keyId || undefined, limit: '50' } },
+  })
+  const raw = unwrap(res)
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+      ? (raw as { items: unknown[] }).items
+      : []
+  const out: ExternalApiCallItem[] = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    out.push({
+      method: typeof rec.method === 'string' ? rec.method : 'GET',
+      path: typeof rec.path === 'string' ? rec.path : '',
+      status: typeof rec.status === 'number' ? rec.status : 0,
+      clientIP: typeof rec.clientIP === 'string' ? rec.clientIP : typeof rec.ip === 'string' ? rec.ip : '',
+      createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
+    })
+  }
+  return out
+}
+
+export type AdminSessionItem = NonNullable<
+  NonNullable<
+    paths['/api/v1/auth/sessions']['get']['responses'][200]['content']['application/json']['data']
+  >['items']
+>[number]
+
+export async function listAdminSessions(): Promise<AdminSessionItem[]> {
+  const res = await openapiClient.GET('/api/v1/auth/sessions')
+  return unwrap(res)?.items ?? []
+}
+
+export async function revokeAdminSession(id: string): Promise<void> {
+  const res = await openapiClient.POST('/api/v1/auth/sessions/{id}/revoke', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  unwrap(res)
+}
+
+export type OnlineUpdateExecuteInput =
+  paths['/api/v1/system/online-update']['post']['requestBody']['content']['application/json']
+
+export async function executeOnlineUpdate(body: OnlineUpdateExecuteInput) {
+  const res = await openapiClient.POST('/api/v1/system/online-update', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export type OnlineUpdateControlInput =
+  paths['/api/v1/system/online-update/control']['post']['requestBody']['content']['application/json']
+
+export async function controlOnlineUpdate(body: OnlineUpdateControlInput) {
+  const res = await openapiClient.POST('/api/v1/system/online-update/control', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
   return unwrap(res)
 }
 

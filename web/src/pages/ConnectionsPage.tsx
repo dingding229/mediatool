@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Cloud,
   Download,
+  Eye,
   Film,
   Pencil,
   Plus,
@@ -19,6 +20,9 @@ import {
   deleteConnection,
   getCloudAccountInfo,
   listConnections,
+  listNotificationHistory,
+  retryNotificationDelivery,
+  revealConnectionSecrets,
   splitConnectErrorDisplay,
   testConnection,
   updateConnection,
@@ -76,6 +80,7 @@ const KIND_META: Record<ConnectionKind, { title: string; defaultName: string; fi
     fields: [
       { key: 'endpoint', label: '原生 gRPC 地址', placeholder: '例如 http://192.168.1.10:19798' },
       { key: 'cloudRoot', label: '允许的网盘根目录', placeholder: '例如 /115' },
+      { key: 'caFile', label: '自定义 TLS CA 证书路径（可选）', placeholder: '例如 /data/certs/cd2-ca.pem' },
       { key: 'token', label: 'API Token', secret: true },
       { key: 'username', label: '用户名（可选）', secret: true },
       { key: 'password', label: '密码（可选）', secret: true },
@@ -148,8 +153,13 @@ export function ConnectionsPage() {
   const [settingsValues, setSettingsValues] = useState<Record<string, string>>({})
   const [secretValues, setSecretValues] = useState<Record<string, string>>({})
 
-  // Delete dialog state
+  // Delete & Secret Reveal dialog state
   const [deleteTarget, setDeleteTarget] = useState<ConnectionRecord | null>(null)
+  const [revealConfirmTarget, setRevealConfirmTarget] = useState<ConnectionRecord | null>(null)
+  const [revealedSecrets, setRevealedSecrets] = useState<{
+    name: string
+    values: Record<string, string>
+  } | null>(null)
 
   // 115 QR dialog state
   const [qrIntegrationId, setQrIntegrationId] = useState<string | null>(null)
@@ -223,6 +233,39 @@ export function ConnectionsPage() {
       setEditorOpen(false)
       invalidateAll()
       toast.success(editingRecord ? '连接配置已更新' : '连接已创建并默认启用')
+    },
+  })
+
+  const notificationsQuery = useQuery({
+    queryKey: ['connections', 'notifications'],
+    queryFn: () => listNotificationHistory(1, 25),
+    enabled: activeTab === 'notifications',
+  })
+
+  const revealSecretsMutation = useMutation({
+    mutationFn: (conn: ConnectionRecord) => {
+      const kind = resolveConnectionKind(conn.kind)
+      const secretFields = KIND_META[kind].fields.filter((f) => f.secret).map((f) => f.key)
+      return revealConnectionSecrets(conn.id, conn.revision, secretFields)
+    },
+    onSuccess: (values, conn) => {
+      setRevealConfirmTarget(null)
+      setRevealedSecrets({ name: conn.name, values })
+      toast.success('已读取保存的凭据原值（本次读取已写入审计日志）')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '读取连接凭据失败')
+    },
+  })
+
+  const retryDeliveryMutation = useMutation({
+    mutationFn: (deliveryId: string) => retryNotificationDelivery(deliveryId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['connections', 'notifications'] })
+      toast.success('已重新排队通知投递')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '重试通知投递失败')
     },
   })
 
@@ -370,6 +413,10 @@ export function ConnectionsPage() {
                 测试连接
               </AsyncActionButton>
             )}
+            <Button size="sm" variant="ghost" onClick={() => setRevealConfirmTarget(conn)}>
+              <Eye className="h-3.5 w-3.5" />
+              查看凭据
+            </Button>
             <Button size="sm" variant="ghost" onClick={() => openEditDialog(conn)}>
               <Pencil className="h-3.5 w-3.5" />
               编辑
@@ -515,6 +562,56 @@ export function ConnectionsPage() {
                 {notificationConns.map((c) => renderConnectionCard(c, { allowTest: true }))}
               </div>
             )}
+
+            <Card data-testid="notification-history-card">
+              <CardHeader className="flex-row items-center justify-between space-y-0">
+                <div>
+                  <CardTitle className="text-sm">通知投递历史与重试</CardTitle>
+                  <CardDescription>查看最近通知消息的投递状态，失败项可手动重试。</CardDescription>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => void notificationsQuery.refetch()}>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  刷新记录
+                </Button>
+              </CardHeader>
+              <CardContent>
+                {notificationsQuery.isLoading ? (
+                  <LoadingSkeleton rows={3} cards={0} />
+                ) : notificationsQuery.isError ? (
+                  <ErrorState title="加载通知历史失败" error={notificationsQuery.error} />
+                ) : (notificationsQuery.data ?? []).length === 0 ? (
+                  <div className="rounded-xl border border-border bg-secondary/35 p-4 text-center text-xs text-muted-foreground">
+                    暂无通知投递记录。
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border rounded-xl border border-border">
+                    {(notificationsQuery.data ?? []).map((n) => (
+                      <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-foreground">{n.title}</span>
+                            <Badge variant={n.state === 'failed' ? 'destructive' : n.state === 'sent' || n.state === 'succeeded' ? 'success' : 'secondary'}>
+                              {n.state}
+                            </Badge>
+                          </div>
+                          {n.error && <div className="text-[11px] text-rose-600 dark:text-rose-400">{n.error}</div>}
+                        </div>
+                        {n.deliveryId && n.state === 'failed' && (
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={retryDeliveryMutation.isPending && retryDeliveryMutation.variables === n.deliveryId}
+                            onClick={() => retryDeliveryMutation.mutate(n.deliveryId!)}
+                          >
+                            重试投递
+                          </AsyncActionButton>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           </TabsContent>
 
           {/* 4. TMDB / 网络代理 */}
@@ -630,6 +727,46 @@ export function ConnectionsPage() {
           toast.success('115 官方授权成功，已自动刷新网盘与空间状态')
         }}
       />
+
+      {/* 秘密显式查看二次确认（2026-10-12 管理员审计规则） */}
+      <ConfirmDialog
+        open={Boolean(revealConfirmTarget)}
+        onOpenChange={(o) => !o && setRevealConfirmTarget(null)}
+        title="确认显式查看已保存的连接凭据？"
+        description={`将读取「${revealConfirmTarget?.name ?? ''}」的原始密钥明文，本次读取操作会立即写入管理员审计日志。公网访问请确认已启用 HTTPS。`}
+        confirmLabel="确认查看凭据"
+        pending={revealSecretsMutation.isPending}
+        onConfirm={() => {
+          if (revealConfirmTarget) revealSecretsMutation.mutate(revealConfirmTarget)
+        }}
+      />
+
+      {/* 凭据明文弹窗（关闭即清空） */}
+      <Dialog open={Boolean(revealedSecrets)} onOpenChange={(o) => !o && setRevealedSecrets(null)}>
+        <DialogContent className="max-w-[560px]">
+          <DialogHeader>
+            <DialogTitle>已保存的连接凭据：{revealedSecrets?.name}</DialogTitle>
+            <DialogDescription>本次披露已记录审计日志；关闭弹窗后立即清空页面中的明文。</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-2.5 text-xs">
+            {revealedSecrets && Object.keys(revealedSecrets.values).length === 0 ? (
+              <div className="text-muted-foreground">该连接尚未保存密钥字段。</div>
+            ) : (
+              Object.entries(revealedSecrets?.values ?? {}).map(([k, v]) => (
+                <div key={k} className="space-y-1">
+                  <div className="font-medium text-muted-foreground">{k}</div>
+                  <Input readOnly value={v} className="font-mono text-xs" />
+                </div>
+              ))
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" onClick={() => setRevealedSecrets(null)}>
+              关闭并清空
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 删除确认弹窗 */}
       <ConfirmDialog

@@ -295,3 +295,66 @@ export async function testNetworkProxy(input: ProxyTestInput = {}): Promise<Prox
   })
   return mapProxyTestResult(unwrap(res))
 }
+
+export async function revealConnectionSecrets(
+  id: string,
+  revision: number,
+  fields: string[],
+): Promise<Record<string, string>> {
+  const res = await openapiClient.POST('/api/v1/integrations/{id}/secrets/reveal', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { revision, fields, confirm: true },
+  })
+  const data = unwrap(res) as { values?: Record<string, string> } | Record<string, string>
+  if (data && typeof data === 'object' && 'values' in data && data.values && typeof data.values === 'object') {
+    return data.values
+  }
+  return data && typeof data === 'object' ? (data as Record<string, string>) : {}
+}
+
+export interface NotificationDeliveryRow {
+  id: string
+  deliveryId?: string
+  title: string
+  body?: string
+  state: string
+  error?: string
+  createdAt?: string
+}
+
+export async function listNotificationHistory(page = 1, pageSize = 25): Promise<NotificationDeliveryRow[]> {
+  const res = await openapiClient.GET('/api/v1/notifications', {
+    params: { query: { page, pageSize } },
+  })
+  const data = unwrap(res)
+  const rawList = Array.isArray(data)
+    ? data
+    : data && typeof data === 'object' && Array.isArray((data as { items?: unknown[] }).items)
+      ? (data as { items: unknown[] }).items
+      : []
+  const out: NotificationDeliveryRow[] = []
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const deliveries = Array.isArray(rec.deliveries) ? (rec.deliveries as Array<Record<string, unknown>>) : []
+    const firstDel = deliveries[0]
+    out.push({
+      id: typeof rec.id === 'string' ? rec.id : String(out.length),
+      deliveryId: typeof firstDel?.id === 'string' ? firstDel.id : undefined,
+      title: typeof rec.title === 'string' ? rec.title : typeof rec.event === 'string' ? rec.event : '系统通知',
+      body: typeof rec.body === 'string' ? rec.body : typeof rec.message === 'string' ? rec.message : undefined,
+      state: typeof firstDel?.state === 'string' ? firstDel.state : typeof rec.state === 'string' ? rec.state : 'sent',
+      error: typeof firstDel?.lastError === 'string' ? firstDel.lastError : typeof rec.lastError === 'string' ? rec.lastError : undefined,
+      createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
+    })
+  }
+  return out
+}
+
+export async function retryNotificationDelivery(deliveryId: string) {
+  const res = await openapiClient.POST('/api/v1/notification-deliveries/{id}/retry', {
+    params: { path: { id: deliveryId }, header: CSRF_HEADER },
+    body: { acceptDuplicateRisk: true },
+  })
+  return unwrap(res)
+}

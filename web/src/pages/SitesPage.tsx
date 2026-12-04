@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   CheckCircle2,
+  Clock,
   Download,
   Globe,
   MoreHorizontal,
@@ -17,12 +18,14 @@ import {
   deleteSiteAccount,
   extractSiteAccountSettings,
   getSiteMetrics,
+  getSiteMetricsSchedule,
   listLoadedSiteDefinitions,
   listPtTemplates,
   listSiteAccounts,
   loadPtTemplates,
   mapPtTemplates,
   mapSiteMetricRecord,
+  saveSiteMetricsSchedule,
   siteStatusMeta,
   syncSiteMetrics,
   testSiteAccount,
@@ -33,6 +36,7 @@ import {
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { CronScheduleField } from '@/components/common/CronScheduleField'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
 import { Badge } from '@/components/ui/badge'
@@ -123,6 +127,41 @@ export function SitesPage() {
     queryKey: queryKeys.sites.metrics,
     queryFn: getSiteMetrics,
     enabled: tab === 'accounts',
+  })
+
+  // S11: 站点指标定时采集计划
+  const [scheduleEnabled, setScheduleEnabled] = useState(false)
+  const [scheduleCron, setScheduleCron] = useState('0 */6 * * *')
+  const [scheduleCronValid, setScheduleCronValid] = useState(true)
+
+  const metricsScheduleQuery = useQuery({
+    queryKey: queryKeys.sites.schedule,
+    queryFn: getSiteMetricsSchedule,
+    enabled: tab === 'accounts',
+  })
+
+  useEffect(() => {
+    const cfg = metricsScheduleQuery.data
+    if (!cfg) return
+    setScheduleEnabled(Boolean(cfg.enabled))
+    if (cfg.cron) setScheduleCron(cfg.cron)
+  }, [metricsScheduleQuery.data])
+
+  const saveScheduleMutation = useMutation({
+    mutationFn: () =>
+      saveSiteMetricsSchedule({
+        enabled: scheduleEnabled,
+        cron: scheduleCron.trim(),
+        revision: metricsScheduleQuery.data?.revision ?? 0,
+      }),
+    onSuccess: (saved) => {
+      toast.success('站点指标定时采集计划已保存')
+      queryClient.setQueryData(queryKeys.sites.schedule, saved)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sites.schedule })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '保存站点指标定时采集计划失败')
+    },
   })
 
   const loadedDefs = definitionsQuery.data ?? []
@@ -649,6 +688,52 @@ export function SitesPage() {
               </div>
             </div>
           )}
+
+          {/* S11: 站点指标定时采集计划 */}
+          <Card data-testid="site-metrics-schedule-card">
+            <CardHeader className="flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <Clock className="h-4 w-4 text-primary" />
+                  站点指标定时采集
+                </CardTitle>
+                <CardDescription>
+                  按计划定时刷新已启用站点的上传、下载、魔力与做种数据（时区：{metricsScheduleQuery.data?.timezone || 'UTC'}）。
+                </CardDescription>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">{scheduleEnabled ? '已启用' : '已停用'}</span>
+                <Switch
+                  aria-label="启用站点指标定时采集"
+                  checked={scheduleEnabled}
+                  onCheckedChange={setScheduleEnabled}
+                />
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <CronScheduleField
+                label="采集周期（Cron）"
+                value={scheduleCron}
+                purpose="site-metrics"
+                onChange={setScheduleCron}
+                onValidityChange={setScheduleCronValid}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>
+                  上次触发：{formatCollectedAt(metricsScheduleQuery.data?.lastDispatchedAt)} · 下次预计：
+                  {formatCollectedAt(metricsScheduleQuery.data?.nextRunAt)}
+                </span>
+                <AsyncActionButton
+                  size="sm"
+                  disabled={!scheduleCron.trim() || !scheduleCronValid}
+                  pending={saveScheduleMutation.isPending}
+                  onClick={() => saveScheduleMutation.mutate()}
+                >
+                  保存采集计划
+                </AsyncActionButton>
+              </div>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="templates" className="space-y-4">

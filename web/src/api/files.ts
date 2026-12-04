@@ -127,3 +127,169 @@ export async function getPlaybackPreflight(): Promise<PlaybackPreflightResult> {
   const res = await openapiClient.GET('/api/v1/diagnostics/playback/preflight')
   return unwrap(res)
 }
+
+export type FileBatchPreviewInput =
+  paths['/api/v1/files/batches/preview']['post']['requestBody']['content']['application/json']
+export type FileBatchRecord =
+  paths['/api/v1/files/batches/preview']['post']['responses'][200]['content']['application/json']['data']
+export type FileIdentifyInput =
+  paths['/api/v1/files/identify']['post']['requestBody']['content']['application/json']
+export type FileIdentifyResult =
+  paths['/api/v1/files/identify']['post']['responses'][200]['content']['application/json']['data']
+export type StrmRepairBatch = components['schemas']['modules_library_STRMRepairBatch']
+
+export async function previewFileBatch(body: FileBatchPreviewInput): Promise<FileBatchRecord> {
+  const res = await openapiClient.POST('/api/v1/files/batches/preview', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export async function getFileBatch(id: string): Promise<FileBatchRecord> {
+  const res = await openapiClient.GET('/api/v1/files/batches/{id}', {
+    params: { path: { id } },
+  })
+  return unwrap(res)
+}
+
+export async function approveFileBatch(id: string, digest: string): Promise<FileBatchRecord> {
+  const res = await openapiClient.POST('/api/v1/files/batches/{id}/approve', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true, digest },
+  })
+  return unwrap(res)
+}
+
+export async function reconcileFileBatch(id: string): Promise<FileBatchRecord> {
+  const res = await openapiClient.POST('/api/v1/files/batches/{id}/reconcile', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: {},
+  })
+  return unwrap(res)
+}
+
+export async function identifyFile(body: FileIdentifyInput): Promise<FileIdentifyResult> {
+  const res = await openapiClient.POST('/api/v1/files/identify', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export interface ManagedStrmOutputRow {
+  id: string
+  title: string
+  strmPath: string
+}
+
+export async function listManagedStrmOutputs(params?: {
+  page?: number
+  pageSize?: number
+  q?: string
+  mediaType?: string
+}): Promise<ManagedStrmOutputRow[]> {
+  const res = await openapiClient.GET('/api/v1/library/outputs', {
+    params: {
+      query: {
+        kind: 'strm',
+        page: params?.page ?? 1,
+        pageSize: params?.pageSize ?? 25,
+        q: params?.q || undefined,
+        mediaType: params?.mediaType || undefined,
+      },
+    },
+  })
+  const data = unwrap(res)
+  const rawList = Array.isArray(data)
+    ? data
+    : data && typeof data === 'object' && Array.isArray((data as { items?: unknown[] }).items)
+      ? (data as { items: unknown[] }).items
+      : []
+  const rows: ManagedStrmOutputRow[] = []
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as { id?: string; title?: string; outputs?: Array<{ path?: string; kind?: string }> }
+    const strmOut = (rec.outputs ?? []).find((o) => o.kind === 'strm')
+    rows.push({
+      id: rec.id ?? strmOut?.path ?? String(rows.length),
+      title: rec.title || rec.id || '受管媒体',
+      strmPath: strmOut?.path ?? '',
+    })
+  }
+  return rows
+}
+
+export async function previewStrmRepair(assetIds?: string[]): Promise<StrmRepairBatch> {
+  const res = await openapiClient.POST('/api/v1/strm/repairs/preview', {
+    params: { header: CSRF_HEADER },
+    body: { assetIds: assetIds ?? [] },
+  })
+  return unwrap(res)
+}
+
+export async function getStrmRepair(id: string): Promise<StrmRepairBatch> {
+  const res = await openapiClient.GET('/api/v1/strm/repairs/{id}', {
+    params: { path: { id } },
+  })
+  return unwrap(res)
+}
+
+export async function approveStrmRepair(id: string, digest: string): Promise<StrmRepairBatch> {
+  const res = await openapiClient.POST('/api/v1/strm/repairs/{id}/approve', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true, digest },
+  })
+  return unwrap(res)
+}
+
+export async function retryStrmRepair(id: string): Promise<StrmRepairBatch> {
+  const res = await openapiClient.POST('/api/v1/strm/repairs/{id}/retry', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  return unwrap(res)
+}
+
+export function buildFileBatchPreviewItems(params: {
+  connectionId: string
+  operation: 'delete' | 'move' | 'import'
+  paths: string[]
+  destinationDir?: string
+  tmdbId?: number
+  mediaType?: 'movie' | 'series'
+}): { items: NonNullable<FileBatchPreviewInput['items']>; error: string | null } {
+  if (params.paths.length === 0) {
+    return { items: [], error: '请先勾选至少 1 个文件或目录' }
+  }
+  if (params.operation === 'move' && !(params.destinationDir ?? '').trim()) {
+    return { items: [], error: '批量移动请先填写目标目录路径' }
+  }
+  if (params.operation === 'import' && (!params.tmdbId || params.tmdbId <= 0)) {
+    return { items: [], error: '选中文件入库请先填写有效的 TMDB ID' }
+  }
+  const dir = normalizeRelativeBrowsePath(params.destinationDir)
+  const items: NonNullable<FileBatchPreviewInput['items']> = params.paths.map((source) => {
+    const baseName = source.split('/').filter(Boolean).pop() ?? source
+    return {
+      category: '',
+      connectionId: params.connectionId,
+      destination: params.operation === 'move' ? (dir ? `${dir}/${baseName}` : baseName) : '',
+      episode: 0,
+      expectedFileId: '',
+      expectedSize: null,
+      includeSidecars: true,
+      mediaType: params.operation === 'import' ? params.mediaType ?? 'movie' : '',
+      name: baseName,
+      operation: params.operation,
+      resolution: '',
+      season: 0,
+      source,
+      template: '',
+      title: '',
+      tmdbId: params.operation === 'import' ? params.tmdbId : undefined,
+      year: '',
+    }
+  })
+  return { items, error: null }
+}
