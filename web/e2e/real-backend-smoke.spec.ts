@@ -291,6 +291,15 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await expect(movieInput).toHaveCount(0)
     void origMovie
 
+    expect(pageErrors).toEqual([])
+  })
+
+  test('4. 全部 13 页 375px 零横向溢出 + 深色模式', async ({ page }) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (e) => pageErrors.push(e.message))
+
+    await ensureLoggedIn(page)
+
     // 全部 13 页 375px 零横向溢出巡检
     await page.setViewportSize({ width: 375, height: 812 })
     const all13Paths = [

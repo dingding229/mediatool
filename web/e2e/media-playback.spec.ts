@@ -355,6 +355,7 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     await page.getByLabel('选择 Dune.Part.Two.2024.2160p.mkv').click()
     await expect(page.getByRole('button', { name: /批量确认入库/ })).toBeEnabled()
     await page.getByRole('button', { name: /批量确认入库/ }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '确认批量入库' }).click()
     await expect.poll(() => batchConfirmBody?.items?.[0]?.confirmation?.tmdbId).toBe(693134)
 
     // S1-03: 连续两次修正身份均成功，无 storage 锁
