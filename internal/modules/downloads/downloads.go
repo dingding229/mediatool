@@ -21,6 +21,7 @@ type Task struct {
 	Ratio                                                    float64
 	Complete                                                 bool
 	Seeding                                                  bool
+	MissingFiles                                             bool
 }
 type Downloader interface {
 	Add(context.Context, Request) (string, error)

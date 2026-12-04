@@ -239,7 +239,7 @@ func (e Engine) Cleanup(ctx context.Context, job jobs.Job) (result error) {
 	if err != nil {
 		return err
 	}
-	if !task.Complete || path.Clean(task.SavePath) != path.Clean(details.DownloadPath) {
+	if path.Clean(task.SavePath) != path.Clean(details.DownloadPath) {
 		return errors.New("qB完成状态或保存目录与任务不匹配")
 	}
 	tags, save, err := client.CleanupInfo(ctx, task.ID)
@@ -292,6 +292,10 @@ func (e Engine) Cleanup(ctx context.Context, job jobs.Job) (result error) {
 		}
 		paths[path.Join(save, f.Name)] = true
 	}
+	allLocalMissing := !anyLocalPresent && missingProofs == len(proofs)
+	if !task.Complete && !(allLocalMissing && task.MissingFiles) {
+		return errors.New("qB完成状态或保存目录与任务不匹配")
+	}
 	hashes, err := client.AllHashes(ctx)
 	if err != nil {
 		return err
@@ -324,7 +328,9 @@ func (e Engine) Cleanup(ctx context.Context, job jobs.Job) (result error) {
 		}
 	}
 	deleteFiles := anyLocalPresent
-	allLocalMissing := !anyLocalPresent
+	if allLocalMissing {
+		deleteFiles = false
+	}
 	if err = client.DeleteOwned(ctx, task.ID, deleteFiles); err != nil {
 		return errors.Join(jobs.ErrOperatorRequired, err)
 	}

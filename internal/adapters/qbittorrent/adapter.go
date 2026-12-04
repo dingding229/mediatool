@@ -23,6 +23,8 @@ import (
 var ErrUnavailable = errors.New("qBittorrent request failed; check credentials and connectivity")
 var ErrNotFound = errors.New("torrent not found in qBittorrent")
 
+const StateMissingFiles = "missingFiles"
+
 type Adapter struct {
 	Endpoint, Username, Password string
 	mu                           sync.Mutex
@@ -208,7 +210,7 @@ func (a *Adapter) Inspect(ctx context.Context, id string) (downloads.Task, error
 	if it.Progress == nil || math.IsNaN(*it.Progress) || *it.Progress < 0 || *it.Progress > 1 || it.State == "" {
 		return downloads.Task{}, ErrUnavailable
 	}
-	return downloads.Task{DownloadLimit: it.DownloadLimit, UploadLimit: it.UploadLimit, RatioLimit: it.RatioLimit, EffectiveRatioLimit: it.EffectiveRatioLimit, EffectiveSeedingMinutes: it.EffectiveSeedingMinutes, SeedingMinutes: it.SeedingMinutes, InactiveMinutes: it.InactiveMinutes, AutoManaged: it.AutoManaged, ID: it.Hash, State: it.State, Name: it.Name, Category: it.Category, Progress: *it.Progress, DownloadSpeed: it.DownloadSpeed, UploadSpeed: it.UploadSpeed, Seeds: it.Seeds, Peers: it.Peers, SavePath: it.SavePath, ContentPath: it.ContentPath, Size: it.Size, Ratio: it.Ratio, SeedingTime: it.SeedingTime, Complete: *it.Progress >= 1 && it.AmountLeft == 0 && it.CompletionOn > 0, Seeding: it.State == "stalledUP" || it.State == "forcedUP" || it.State == "uploading"}, nil
+	return downloads.Task{DownloadLimit: it.DownloadLimit, UploadLimit: it.UploadLimit, RatioLimit: it.RatioLimit, EffectiveRatioLimit: it.EffectiveRatioLimit, EffectiveSeedingMinutes: it.EffectiveSeedingMinutes, SeedingMinutes: it.SeedingMinutes, InactiveMinutes: it.InactiveMinutes, AutoManaged: it.AutoManaged, ID: it.Hash, State: it.State, Name: it.Name, Category: it.Category, Progress: *it.Progress, DownloadSpeed: it.DownloadSpeed, UploadSpeed: it.UploadSpeed, Seeds: it.Seeds, Peers: it.Peers, SavePath: it.SavePath, ContentPath: it.ContentPath, Size: it.Size, Ratio: it.Ratio, SeedingTime: it.SeedingTime, Complete: *it.Progress >= 1 && it.AmountLeft == 0 && it.CompletionOn > 0, Seeding: it.State == "stalledUP" || it.State == "forcedUP" || it.State == "uploading", MissingFiles: it.State == StateMissingFiles}, nil
 }
 func (a *Adapter) Files(ctx context.Context, id string) ([]downloads.File, error) {
 	raw, err := a.request(ctx, "GET", "torrents/files?"+url.Values{"hash": {id}}.Encode(), "", nil)

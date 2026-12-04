@@ -148,7 +148,18 @@ func TestProgressTelemetryAndMissingProgress(t *testing.T) {
 	}))
 	defer server.Close()
 	task, err := (&Adapter{Endpoint: server.URL}).Inspect(context.Background(), "wanted")
-	if err != nil || task.Progress != 0 || task.State != "stalledDL" || task.UploadSpeed != 1024 || task.Peers != 2 {
+	if err != nil || task.Progress != 0 || task.State != "stalledDL" || task.UploadSpeed != 1024 || task.Peers != 2 || task.MissingFiles {
 		t.Fatal(task, err)
+	}
+}
+
+func TestInspectMissingFilesState(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[{"hash":"wanted","state":"missingFiles","progress":0,"save_path":"/downloads","amount_left":100,"completion_on":0}]`)
+	}))
+	defer server.Close()
+	task, err := (&Adapter{Endpoint: server.URL}).Inspect(context.Background(), "wanted")
+	if err != nil || !task.MissingFiles || task.Complete || task.State != StateMissingFiles {
+		t.Fatalf("unexpected task for missingFiles: %+v err=%v", task, err)
 	}
 }

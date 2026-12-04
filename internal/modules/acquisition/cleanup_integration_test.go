@@ -439,3 +439,231 @@ func TestCleanupMissingLocalFilesScenarios(t *testing.T) {
 		}
 	})
 }
+
+func TestCleanupMissingFilesGateScenarios(t *testing.T) {
+	type fileSpec struct {
+		name       string
+		data       []byte
+		writeLocal bool
+	}
+	type qbSpec struct {
+		state        string
+		progress     float64
+		amountLeft   int64
+		completionOn int64
+		savePath     string
+		tagsOverride string
+	}
+	runScenario := func(t *testing.T, filesSpec []fileSpec, qbCfg qbSpec) (*sourceFixture, *int, *string, error) {
+		t.Helper()
+		f := newSourceFixture(t)
+		ctx := f.ctx
+		local := t.TempDir()
+		qbFiles := []map[string]any{}
+		cloudMap := map[string]*pb.CloudDriveFile{}
+		cloudPaths := []string{}
+		for idx, spec := range filesSpec {
+			h := sha1.Sum(spec.data)
+			sha := hex.EncodeToString(h[:])
+			if spec.writeLocal {
+				if err := os.WriteFile(filepath.Join(local, spec.name), spec.data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			qbFiles = append(qbFiles, map[string]any{"index": idx, "name": spec.name, "size": len(spec.data), "progress": qbCfg.progress, "priority": 1})
+			cp := fmt.Sprintf("/115/Owned/s15-file-%d.mkv", idx)
+			cloudPaths = append(cloudPaths, cp)
+			cloudMap[cp] = &pb.CloudDriveFile{
+				Id: fmt.Sprintf("cloud-s15-%d", idx), FullPathName: cp, Name: fmt.Sprintf("s15-file-%d.mkv", idx),
+				Size: int64(len(spec.data)), FileType: pb.CloudDriveFile_File, FileHashes: map[uint32]string{2: sha},
+			}
+		}
+
+		var qbMu sync.Mutex
+		present := true
+		deletes := 0
+		lastDeleteFiles := ""
+		tags := f.taskID
+		if qbCfg.tagsOverride != "" {
+			tags = qbCfg.tagsOverride
+		}
+		savePath := "/downloads"
+		if qbCfg.savePath != "" {
+			savePath = qbCfg.savePath
+		}
+		qb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			qbMu.Lock()
+			defer qbMu.Unlock()
+			switch r.URL.Path {
+			case "/api/v2/torrents/info":
+				if !present {
+					fmt.Fprint(w, "[]")
+					return
+				}
+				json.NewEncoder(w).Encode([]map[string]any{{
+					"hash":          f.hash,
+					"state":         qbCfg.state,
+					"progress":      qbCfg.progress,
+					"save_path":     savePath,
+					"amount_left":   qbCfg.amountLeft,
+					"completion_on": qbCfg.completionOn,
+					"tags":          tags,
+				}})
+			case "/api/v2/torrents/files":
+				json.NewEncoder(w).Encode(qbFiles)
+			case "/api/v2/torrents/delete":
+				r.ParseForm()
+				lastDeleteFiles = r.Form.Get("deleteFiles")
+				deletes++
+				present = false
+			default:
+				w.WriteHeader(404)
+			}
+		}))
+		t.Cleanup(qb.Close)
+
+		qbRecord, err := f.engine.Connections.Repository.Save(ctx, "", integrations.Input{
+			Kind: "qbittorrent", Name: "S15 cleanup", Enabled: true,
+			Settings: map[string]any{"endpoint": qb.URL, "downloadPath": "/downloads", "localPath": local},
+			Secrets:  map[string]string{"username": "fixture", "password": "fixture"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cloud := &pipelineCloud{files: cloudMap}
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := grpc.NewServer()
+		pb.RegisterCloudDriveFileSrvServer(server, cloud)
+		go server.Serve(listener)
+		t.Cleanup(func() { server.Stop(); listener.Close() })
+
+		c, err := f.engine.Connections.Repository.Save(ctx, "", integrations.Input{
+			Kind: "clouddrive2", Name: "S15 cloud", Enabled: true,
+			Settings: map[string]any{"endpoint": "http://" + listener.Addr().String(), "cloudRoot": "/115/Owned"},
+			Secrets:  map[string]string{"token": "fixture"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		raw := map[string]any{"endpoint": qb.URL, "downloadPath": "/downloads", "localPath": local, "category": "media-tool", "media": map[string]any{"id": 1, "title": "S15 Movie", "mediaType": "movie", "year": "2026"}}
+		details, _ := json.Marshal(raw)
+		if _, err = f.engine.DB.Exec(ctx, `UPDATE download_tasks SET integration_id=$2,info_hash=$3,details=$4,download_state='imported'WHERE id=$1`, f.taskID, qbRecord.ID, f.hash, details); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.engine.DB.Exec(ctx, `UPDATE resources SET public_metadata=public_metadata||'{"hr":false}'WHERE id=$1`, f.resourceID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.engine.DB.Exec(ctx, `INSERT INTO storage_connections(id,name,provider)VALUES($1,'S15','clouddrive2')`, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		media := jobs.UUID()
+		if _, err = f.engine.DB.Exec(ctx, `INSERT INTO media_items(id,media_type,tmdb_id,title,metadata)VALUES($1,'movie',1,'S15 Movie','{}')`, media); err != nil {
+			t.Fatal(err)
+		}
+		for idx, spec := range filesSpec {
+			h := sha1.Sum(spec.data)
+			sha := hex.EncodeToString(h[:])
+			fileID, transferID := jobs.UUID(), jobs.UUID()
+			cp := cloudPaths[idx]
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO download_files(id,task_id,file_index,relative_path,size_bytes,local_path,media_state)VALUES($1,$2,$3,$4,$5,$6,'imported')`, []any{fileID, f.taskID, idx, spec.name, len(spec.data), filepath.Join(local, spec.name)}},
+				{`INSERT INTO transfer_tasks(id,download_file_id,integration_id,destination,device_id,source_sha1,state)VALUES($1,$2,$3,$4,'fixture',$5,'imported')`, []any{transferID, fileID, c.ID, cp, sha}},
+				{`INSERT INTO cloud_files(id,storage_id,provider_file_id,full_path,size_bytes)VALUES($1,$2,$3,$4,$5)`, []any{fileID, c.ID, fmt.Sprintf("cloud-s15-%d", idx), cp, len(spec.data)}},
+				{`INSERT INTO media_assets(id,cloud_file_id)VALUES($1,$1)`, []any{fileID}},
+				{`INSERT INTO media_asset_bindings(asset_id,media_id,download_file_id)VALUES($1,$2,$1)`, []any{fileID, media}},
+			} {
+				if _, err = f.engine.DB.Exec(ctx, q.sql, q.args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err = f.engine.ApproveCleanup(ctx, f.taskID, true, true); err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(map[string]string{"taskId": f.taskID})
+		cleanupErr := f.engine.Cleanup(ctx, jobs.Job{Payload: payload})
+		return f, &deletes, &lastDeleteFiles, cleanupErr
+	}
+
+	t.Run("all_missing_with_qb_missingFiles_succeeds_without_deleting_files", func(t *testing.T) {
+		f, deletes, deleteFiles, err := runScenario(t,
+			[]fileSpec{{name: "MissingFiles.2026.mkv", data: []byte("s15-missingfiles"), writeLocal: false}},
+			qbSpec{state: "missingFiles", progress: 0, amountLeft: 16, completionOn: 0},
+		)
+		if err != nil {
+			t.Fatalf("expected cleanup to succeed for all-missing + missingFiles, got %v", err)
+		}
+		if *deletes != 1 || *deleteFiles != "false" {
+			t.Fatalf("expected 1 delete with deleteFiles=false, got deletes=%d deleteFiles=%q", *deletes, *deleteFiles)
+		}
+		var state, msg string
+		if err := f.engine.DB.QueryRow(f.ctx, `SELECT state,message FROM download_cleanup_requests WHERE task_id=$1`, f.taskID).Scan(&state, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if state != "succeeded" || !strings.Contains(msg, "本地源文件已不存在，已视为清理，仅移除下载器任务") {
+			t.Fatalf("unexpected cleanup result: state=%q msg=%q", state, msg)
+		}
+	})
+
+	t.Run("all_missing_with_qb_downloading_incomplete_blocked", func(t *testing.T) {
+		_, deletes, _, err := runScenario(t,
+			[]fileSpec{{name: "Downloading.2026.mkv", data: []byte("s15-downloading"), writeLocal: false}},
+			qbSpec{state: "downloading", progress: 0.5, amountLeft: 8, completionOn: 0},
+		)
+		if err == nil {
+			t.Fatal("expected cleanup to block when qB state is downloading (not missingFiles)")
+		}
+		if *deletes != 0 {
+			t.Fatalf("qB must not be called when incomplete non-missingFiles, got deletes=%d", *deletes)
+		}
+	})
+
+	t.Run("partial_missing_with_qb_missingFiles_blocked", func(t *testing.T) {
+		_, deletes, _, err := runScenario(t,
+			[]fileSpec{
+				{name: "Part1.Missing.mkv", data: []byte("s15-part1"), writeLocal: false},
+				{name: "Part2.Present.mkv", data: []byte("s15-part2"), writeLocal: true},
+			},
+			qbSpec{state: "missingFiles", progress: 0, amountLeft: 18, completionOn: 0},
+		)
+		if err == nil {
+			t.Fatal("expected cleanup to block when only part of local files are missing under missingFiles")
+		}
+		if *deletes != 0 {
+			t.Fatalf("qB must not be called for partial-missing + missingFiles, got deletes=%d", *deletes)
+		}
+	})
+
+	t.Run("all_missing_with_qb_missingFiles_and_wrong_save_path_blocked", func(t *testing.T) {
+		_, deletes, _, err := runScenario(t,
+			[]fileSpec{{name: "WrongSavePath.mkv", data: []byte("s15-savepath"), writeLocal: false}},
+			qbSpec{state: "missingFiles", progress: 0, amountLeft: 12, completionOn: 0, savePath: "/other-downloads"},
+		)
+		if err == nil {
+			t.Fatal("expected cleanup to block when save_path mismatches")
+		}
+		if *deletes != 0 {
+			t.Fatalf("qB must not be called when save_path mismatches, got deletes=%d", *deletes)
+		}
+	})
+
+	t.Run("all_missing_with_qb_missingFiles_and_unowned_tag_blocked", func(t *testing.T) {
+		_, deletes, _, err := runScenario(t,
+			[]fileSpec{{name: "UnownedTag.mkv", data: []byte("s15-tag"), writeLocal: false}},
+			qbSpec{state: "missingFiles", progress: 0, amountLeft: 7, completionOn: 0, tagsOverride: "unrelated-task-tag"},
+		)
+		if err == nil {
+			t.Fatal("expected cleanup to block when task tag is not owned")
+		}
+		if *deletes != 0 {
+			t.Fatalf("qB must not be called when tag is not owned, got deletes=%d", *deletes)
+		}
+	})
+}
