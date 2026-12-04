@@ -14,6 +14,122 @@ export type PluginUISurface = components['schemas']['modules_plugins_v2_UISurfac
 export type PluginOperation =
   paths['/api/v1/plugins/operations']['post']['requestBody']['content']['application/json']
 
+export type PluginRunInput =
+  paths['/api/v1/plugins/{id}/run']['post']['requestBody']['content']['application/json']
+
+export type PluginRunRecord = NonNullable<
+  paths['/api/v1/plugins/{id}/runs']['get']['responses']['200']['content']['application/json']['data']
+>[number]
+
+export interface PluginWorkflowItem {
+  id: string
+  name: string
+  enabled: boolean
+  state?: string
+  description?: string
+}
+
+export interface RunnablePluginExtension {
+  kind: 'command' | 'service' | 'action'
+  id: string
+}
+
+export type PluginWorkflowOperationInput =
+  paths['/api/v1/plugins/workflows']['post']['requestBody']['content']['application/json']
+
+export interface PluginFormSelectItem {
+  title?: string
+  label?: string
+  value: string | number
+}
+
+export interface PluginFormNode {
+  component?: string
+  model?: string
+  props?: {
+    label?: string
+    title?: string
+    hint?: string
+    placeholder?: string
+    type?: string
+    required?: boolean
+    min?: number
+    max?: number
+    items?: Array<string | PluginFormSelectItem>
+  }
+  children?: PluginFormNode[]
+}
+
+export interface StaticPluginForm {
+  content: PluginFormNode[]
+  defaults: Record<string, unknown>
+}
+
+export function staticPluginForm(pluginId: string): StaticPluginForm | null {
+  const forms = inventory.forms as Record<string, StaticPluginForm | undefined> | undefined
+  const form = forms?.[pluginId]
+  if (!form || !Array.isArray(form.content)) return null
+  return {
+    content: form.content,
+    defaults: form.defaults && typeof form.defaults === 'object' ? form.defaults : {},
+  }
+}
+
+export function buildPluginConfigModel(
+  pluginId: string,
+  savedValue: unknown,
+): Record<string, unknown> {
+  const form = staticPluginForm(pluginId)
+  const base: Record<string, unknown> = { ...(form?.defaults ?? {}) }
+  if (savedValue && typeof savedValue === 'object' && !Array.isArray(savedValue)) {
+    for (const [k, v] of Object.entries(savedValue)) {
+      base[k] = v
+    }
+  }
+  return base
+}
+
+export function validatePluginConfigForm(
+  pluginId: string,
+  model: Record<string, unknown>,
+): string {
+  const form = staticPluginForm(pluginId)
+  if (!form) return ''
+  const walk = (nodes: PluginFormNode[]): string => {
+    for (const node of nodes) {
+      if (node.model) {
+        const val = model[node.model]
+        const label = node.props?.label || node.props?.title || node.model
+        if (node.props?.required && (val === undefined || val === null || String(val).trim() === '')) {
+          return `请填写「${label}」`
+        }
+        if (node.component === 'VNumberInput' && val !== undefined && val !== null && String(val).trim() !== '') {
+          const n = Number(val)
+          if (!Number.isFinite(n)) return `「${label}」须为有效数字`
+          if (typeof node.props?.min === 'number' && n < node.props.min) {
+            return `「${label}」不能小于 ${node.props.min}`
+          }
+          if (typeof node.props?.max === 'number' && n > node.props.max) {
+            return `「${label}」不能大于 ${node.props.max}`
+          }
+        }
+        if (node.component === 'VCronInput' && typeof val === 'string' && val.trim() !== '') {
+          const parts = val.trim().split(/\s+/).filter(Boolean)
+          if (parts.length !== 5) {
+            return `「${label}」须为 5 段 Cron 表达式`
+          }
+        }
+      }
+      if (node.children?.length) {
+        const childErr = walk(node.children)
+        if (childErr) return childErr
+      }
+    }
+    return ''
+  }
+  return walk(form.content)
+}
+
 export const dangerousScope = (scope: string) =>
   inventory.hostMethods.some((m) => m.scope === scope && m.level === 'D') ||
   /^(auth\.provider$|agent\.tools$|system\.exec|downloads\.add$|sites\.request$|sites\.templates\.select$|sites\.content\.raw$|network|fs\.media|ui\.trusted|api\.public|settings\.write|events\.chain\.|module\.)/.test(
@@ -106,4 +222,83 @@ export async function operate(input: PluginOperation): Promise<PluginInstance> {
 export async function uiSurfaces(): Promise<PluginUISurface[]> {
   const res = await openapiClient.GET('/api/v1/plugins/ui-surfaces')
   return unwrap(res) ?? []
+}
+
+export async function runPluginExtension(id: string, input: PluginRunInput) {
+  const operationKey =
+    input.operationKey && input.operationKey.length >= 8
+      ? input.operationKey
+      : `run-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  const res = await openapiClient.POST('/api/v1/plugins/{id}/run', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { ...input, operationKey },
+  })
+  return unwrap(res)
+}
+
+export function staticPluginRunnableExtensions(pluginId: string): RunnablePluginExtension[] {
+  const manifest = inventory.manifests.find((m) => m.id === pluginId)
+  if (!manifest?.extensions) return []
+  const out: RunnablePluginExtension[] = []
+  const ext = manifest.extensions as {
+    commands?: string[]
+    services?: string[]
+    actions?: string[]
+  }
+  for (const id of ext.commands ?? []) {
+    out.push({ kind: 'command', id })
+  }
+  for (const id of ext.services ?? []) {
+    out.push({ kind: 'service', id })
+  }
+  for (const id of ext.actions ?? []) {
+    out.push({ kind: 'action', id })
+  }
+  return out
+}
+
+export async function listPluginRuns(id: string): Promise<PluginRunRecord[]> {
+  const res = await openapiClient.GET('/api/v1/plugins/{id}/runs', {
+    params: { path: { id } },
+  })
+  return unwrap(res) ?? []
+}
+
+export async function listPluginWorkflows(): Promise<PluginWorkflowItem[]> {
+  const res = await openapiClient.GET('/api/v1/plugins/workflows')
+  const raw = unwrap(res)
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { workflows?: unknown[] }).workflows)
+      ? (raw as { workflows: unknown[] }).workflows
+      : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+        ? (raw as { items: unknown[] }).items
+        : []
+  const out: PluginWorkflowItem[] = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    const id = typeof rec.id === 'string' ? rec.id : ''
+    if (!id) continue
+    out.push({
+      id,
+      name: typeof rec.name === 'string' && rec.name ? rec.name : id,
+      enabled: rec.enabled !== false,
+      state: typeof rec.state === 'string' ? rec.state : undefined,
+      description: typeof rec.description === 'string' ? rec.description : undefined,
+    })
+  }
+  return out
+}
+
+export async function operatePluginWorkflow(input: PluginWorkflowOperationInput) {
+  const operationKey =
+    input.operationKey && input.operationKey.length >= 8
+      ? input.operationKey
+      : `wf-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  const res = await openapiClient.POST('/api/v1/plugins/workflows', {
+    params: { header: CSRF_HEADER },
+    body: { ...input, operationKey },
+  })
+  return unwrap(res)
 }

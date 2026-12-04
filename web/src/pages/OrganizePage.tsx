@@ -3,26 +3,43 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import {
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
   FolderSearch,
   History,
+  KeyRound,
   Layers,
+  Pause,
   Pencil,
   Play,
   RefreshCw,
+  RotateCcw,
   ScanSearch,
+  Sparkles,
+  Square,
+  Trash2,
 } from 'lucide-react'
 import { updateAssetIdentity } from '@/api/library'
 import {
   batchConfirmCandidates,
+  buildBatchConfirmPlan,
   classifyScanSubmitError,
   confirmCandidate,
+  controlLibraryScan,
   listCandidates,
   listLibraryActivity,
   listLibraryScans,
   listMediaAssets,
+  listScanSchedules,
+  recognizeCandidate,
+  removeLibraryActivity,
+  retryArtifactRepair,
+  revokeAssetGrant,
+  rotateAssetGrant,
+  saveScanSchedule,
   startLibraryScan,
   type LibraryCandidate,
+  type LibraryRecognition,
   type MediaAssetRow,
   type ScanSubmitFailure,
 } from '@/api/organize'
@@ -67,6 +84,7 @@ export function OrganizePage() {
   const page = Math.max(1, Number(searchParams.page) || 1)
 
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([])
+  const [recognizedById, setRecognizedById] = useState<Record<string, LibraryRecognition>>({})
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false)
 
   // S1-03: Pure mutation IdentityEditor state (zero localStorage/sessionStorage locks)
@@ -79,6 +97,8 @@ export function OrganizePage() {
   const [scanRoot, setScanRoot] = useState('/115/Media')
   const [scanFailure, setScanFailure] = useState<ScanSubmitFailure | null>(null)
   const [lastScanId, setLastScanId] = useState<string | null>(null)
+  const [scheduleRoot, setScheduleRoot] = useState('/115/Media')
+  const [scheduleCron, setScheduleCron] = useState('0 */6 * * *')
 
   const [historyQueryText, setHistoryQueryText] = useState('')
 
@@ -110,6 +130,12 @@ export function OrganizePage() {
     enabled: tab === 'scans',
   })
 
+  const scanSchedulesQuery = useQuery({
+    queryKey: ['organize', 'scan-schedules'],
+    queryFn: listScanSchedules,
+    enabled: tab === 'scans',
+  })
+
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ['organize'] })
     void queryClient.invalidateQueries({ queryKey: ['library'] })
@@ -120,11 +146,15 @@ export function OrganizePage() {
     setIdentityTarget(target)
     if (target.kind === 'asset') {
       setIdMediaType(target.item.mediaType === 'series' ? 'series' : 'movie')
+      setIdTmdbId('')
+      setIdSeason('1')
     } else {
-      setIdMediaType('movie')
+      const rec = recognizedById[target.item.id]
+      const match = rec?.selected ?? rec?.matches?.[0]
+      setIdMediaType(match?.mediaType === 'series' ? 'series' : 'movie')
+      setIdTmdbId(match?.id && match.id > 0 ? String(match.id) : '')
+      setIdSeason(rec?.hint?.season ? String(rec.hint.season) : '1')
     }
-    setIdTmdbId('')
-    setIdSeason('1')
     identityMutation.reset()
   }
 
@@ -160,22 +190,31 @@ export function OrganizePage() {
     },
   })
 
+  const recognizeMutation = useMutation({
+    mutationFn: (id: string) => recognizeCandidate(id),
+    onSuccess: (rec, id) => {
+      setRecognizedById((prev) => ({ ...prev, [id]: rec }))
+      const match = rec.selected ?? rec.matches?.[0]
+      if (match?.id && match.id > 0) {
+        toast.success(`已识别：${match.title || '作品'}（TMDB ${match.id}）`)
+      } else {
+        toast.warning('未能自动匹配到 TMDB 作品，请点击「修正并确认」手动指定')
+      }
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '候选识别失败')
+    },
+  })
+
+  const selectedCandidates = (candidatesQuery.data?.items ?? []).filter((c) => selectedCandidateIds.includes(c.id))
+  const batchPlan = buildBatchConfirmPlan(selectedCandidates, recognizedById)
+
   const batchConfirmMutation = useMutation({
     mutationFn: async () => {
-      const rows = (candidatesQuery.data?.items ?? []).filter((c) => selectedCandidateIds.includes(c.id))
-      return batchConfirmCandidates(
-        rows.map((c) => ({
-          id: c.id,
-          confirmation: {
-            revision: c.revision,
-            tmdbId: 0,
-            mediaType: 'movie',
-            season: 0,
-            episodes: [],
-            migrateOutputs: false,
-          },
-        })),
-      )
+      if (!batchPlan.canSubmit) {
+        throw new Error(batchPlan.blockedReason || '请选择已识别出 TMDB 身份的候选后再批量入库')
+      }
+      return batchConfirmCandidates(batchPlan.readyItems)
     },
     onSuccess: (res) => {
       setBatchConfirmOpen(false)
@@ -186,6 +225,73 @@ export function OrganizePage() {
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '批量确认入库失败')
+    },
+  })
+
+  const scanControlMutation = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'pause' | 'resume' | 'cancel' }) =>
+      controlLibraryScan(id, action),
+    onSuccess: (_data, vars) => {
+      invalidateAll()
+      toast.success(vars.action === 'pause' ? '已暂停扫描' : vars.action === 'resume' ? '已恢复扫描' : '已取消扫描')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '控制扫描任务失败')
+    },
+  })
+
+  const saveScheduleMutation = useMutation({
+    mutationFn: () =>
+      saveScanSchedule({
+        root: scheduleRoot.trim(),
+        cron: scheduleCron.trim(),
+        enabled: true,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['organize', 'scan-schedules'] })
+      toast.success('定时扫描计划已保存')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '保存定时扫描计划失败')
+    },
+  })
+
+  const grantMutation = useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: 'rotate' | 'revoke' }): Promise<void> => {
+      if (action === 'rotate') {
+        await rotateAssetGrant(id)
+      } else {
+        await revokeAssetGrant(id)
+      }
+    },
+    onSuccess: (_data, vars) => {
+      invalidateAll()
+      toast.success(vars.action === 'rotate' ? '已轮换播放授权令牌' : '已撤销该资产播放授权')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '更新播放授权失败')
+    },
+  })
+
+  const retryRepairMutation = useMutation({
+    mutationFn: (id: string) => retryArtifactRepair(id),
+    onSuccess: () => {
+      invalidateAll()
+      toast.success('已重新排队资料修复任务')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '重试资料修复失败')
+    },
+  })
+
+  const removeHistoryMutation = useMutation({
+    mutationFn: (item: { id: string; kind: string; updatedAt: string }) => removeLibraryActivity([item]),
+    onSuccess: () => {
+      invalidateAll()
+      toast.success('已移除该条历史记录')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '移除历史记录失败')
     },
   })
 
@@ -271,12 +377,28 @@ export function OrganizePage() {
                 <CardDescription className="mt-1 tabular-nums">共 {candidatesTotal} 条候选等待确认或修正身份</CardDescription>
               </div>
               {selectedCandidateIds.length > 0 && (
-                <Button size="sm" onClick={() => setBatchConfirmOpen(true)}>
-                  批量确认入库（{selectedCandidateIds.length}）
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    disabled={!batchPlan.canSubmit}
+                    title={batchPlan.blockedReason || '使用已识别的真实 TMDB 身份批量确认入库'}
+                    onClick={() => setBatchConfirmOpen(true)}
+                  >
+                    批量确认入库（{selectedCandidateIds.length}）
+                  </Button>
+                </div>
               )}
             </CardHeader>
             <CardContent className="space-y-3">
+              {selectedCandidateIds.length > 0 && batchPlan.blockedReason && (
+                <div
+                  role="alert"
+                  data-testid="batch-confirm-blocked-reason"
+                  className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  {batchPlan.blockedReason}
+                </div>
+              )}
               {candidatesQuery.isLoading ? (
                 <LoadingSkeleton rows={4} cards={0} />
               ) : candidatesQuery.isError ? (
@@ -291,38 +413,59 @@ export function OrganizePage() {
                 />
               ) : (
                 <div className="divide-y divide-border rounded-xl border border-border">
-                  {candidates.map((c) => (
-                    <div
-                      key={c.id}
-                      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <label className="flex min-w-0 flex-1 items-start gap-3 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={selectedCandidateIds.includes(c.id)}
-                          onChange={() => toggleSelectCandidate(c.id)}
-                          className="mt-1 h-4 w-4 accent-primary"
-                        />
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-sm font-medium text-foreground">{c.name}</span>
-                            <Badge variant="secondary">{c.state}</Badge>
+                  {candidates.map((c) => {
+                    const rec = recognizedById[c.id]
+                    const match = rec?.selected ?? rec?.matches?.[0]
+                    return (
+                      <div
+                        key={c.id}
+                        data-testid="organize-candidate-row"
+                        className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <label className="flex min-w-0 flex-1 items-start gap-3 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={selectedCandidateIds.includes(c.id)}
+                            onChange={() => toggleSelectCandidate(c.id)}
+                            className="mt-1 h-4 w-4 accent-primary"
+                          />
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate text-sm font-medium text-foreground">{c.name}</span>
+                              <Badge variant="secondary">{c.state}</Badge>
+                              {match?.id && match.id > 0 ? (
+                                <Badge variant="success" className="font-mono text-[11px]">
+                                  TMDB {match.id} · {match.title || (match.mediaType === 'series' ? '剧集' : '电影')}
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline">未识别身份</Badge>
+                              )}
+                            </div>
+                            <div className="truncate font-mono text-[11px] text-muted-foreground">{c.path}</div>
                           </div>
-                          <div className="truncate font-mono text-[11px] text-muted-foreground">{c.path}</div>
+                        </label>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={recognizeMutation.isPending && recognizeMutation.variables === c.id}
+                            onClick={() => recognizeMutation.mutate(c.id)}
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            重新识别
+                          </AsyncActionButton>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openIdentityEditor({ kind: 'candidate', item: c })}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            修正并确认
+                          </Button>
                         </div>
-                      </label>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => openIdentityEditor({ kind: 'candidate', item: c })}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          修正并确认
-                        </Button>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </CardContent>
@@ -362,15 +505,42 @@ export function OrganizePage() {
                         </div>
                         <div className="truncate font-mono text-[11px] text-muted-foreground">{a.path}</div>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="shrink-0"
-                        onClick={() => openIdentityEditor({ kind: 'asset', item: a })}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        修正身份
-                      </Button>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openIdentityEditor({ kind: 'asset', item: a })}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          修正身份
+                        </Button>
+                        <AsyncActionButton
+                          size="sm"
+                          variant="outline"
+                          pending={
+                            grantMutation.isPending &&
+                            grantMutation.variables?.id === a.id &&
+                            grantMutation.variables?.action === 'rotate'
+                          }
+                          onClick={() => grantMutation.mutate({ id: a.id, action: 'rotate' })}
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          轮换授权
+                        </AsyncActionButton>
+                        <AsyncActionButton
+                          size="sm"
+                          variant="ghost"
+                          className="text-rose-600 dark:text-rose-400"
+                          pending={
+                            grantMutation.isPending &&
+                            grantMutation.variables?.id === a.id &&
+                            grantMutation.variables?.action === 'revoke'
+                          }
+                          onClick={() => grantMutation.mutate({ id: a.id, action: 'revoke' })}
+                        >
+                          撤销授权
+                        </AsyncActionButton>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -408,9 +578,32 @@ export function OrganizePage() {
                     <div key={h.id} className="space-y-1 px-4 py-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-medium text-foreground">{h.media?.title || h.destination || h.id}</span>
-                        <Badge variant={h.state === 'succeeded' ? 'success' : h.state === 'failed' ? 'destructive' : 'secondary'}>
-                          {h.state}
-                        </Badge>
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant={h.state === 'succeeded' ? 'success' : h.state === 'failed' ? 'destructive' : 'secondary'}>
+                            {h.state}
+                          </Badge>
+                          {h.state === 'failed' && (
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={retryRepairMutation.isPending && retryRepairMutation.variables === h.id}
+                              onClick={() => retryRepairMutation.mutate(h.id)}
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              重试修复
+                            </AsyncActionButton>
+                          )}
+                          <AsyncActionButton
+                            size="sm"
+                            variant="ghost"
+                            className="text-rose-600 dark:text-rose-400"
+                            pending={removeHistoryMutation.isPending && removeHistoryMutation.variables?.id === h.id}
+                            onClick={() => removeHistoryMutation.mutate({ id: h.id, kind: h.kind, updatedAt: h.updatedAt || '' })}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            移除
+                          </AsyncActionButton>
+                        </div>
                       </div>
                       <div className="font-mono text-[11px] text-muted-foreground break-all">{h.destination || h.source}</div>
                       {h.message && <div className="text-muted-foreground">{h.message}</div>}
@@ -525,14 +718,107 @@ export function OrganizePage() {
                             文件 {s.files} · 目录 {s.completedDirectories}/{s.directories} · {new Date(s.createdAt).toLocaleString('zh-CN')}
                           </div>
                         </div>
-                        <Badge variant={s.state === 'succeeded' ? 'success' : s.state === 'failed' ? 'destructive' : 'info'}>
-                          {s.state}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant={s.state === 'succeeded' ? 'success' : s.state === 'failed' ? 'destructive' : 'info'}>
+                            {s.state}
+                          </Badge>
+                          {(s.state === 'running' || s.state === 'pending') && (
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={scanControlMutation.isPending && scanControlMutation.variables?.id === s.id}
+                              onClick={() => scanControlMutation.mutate({ id: s.id, action: 'pause' })}
+                            >
+                              <Pause className="h-3 w-3" />
+                              暂停
+                            </AsyncActionButton>
+                          )}
+                          {s.state === 'paused' && (
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={scanControlMutation.isPending && scanControlMutation.variables?.id === s.id}
+                              onClick={() => scanControlMutation.mutate({ id: s.id, action: 'resume' })}
+                            >
+                              <Play className="h-3 w-3" />
+                              恢复
+                            </AsyncActionButton>
+                          )}
+                          {(s.state === 'running' || s.state === 'pending' || s.state === 'paused') && (
+                            <AsyncActionButton
+                              size="sm"
+                              variant="ghost"
+                              className="text-rose-600 dark:text-rose-400"
+                              pending={scanControlMutation.isPending && scanControlMutation.variables?.id === s.id}
+                              onClick={() => scanControlMutation.mutate({ id: s.id, action: 'cancel' })}
+                            >
+                              <Square className="h-3 w-3" />
+                              取消
+                            </AsyncActionButton>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <CalendarClock className="h-4 w-4 text-primary" />
+                定时扫描计划
+              </CardTitle>
+              <CardDescription>按 Cron 周期自动扫描指定云盘目录，发现新增媒体并生成待确认候选。</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              <form
+                className="flex flex-col gap-2 sm:flex-row"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (scheduleRoot.trim() && scheduleCron.trim()) saveScheduleMutation.mutate()
+                }}
+              >
+                <Input
+                  aria-label="定时扫描目录"
+                  value={scheduleRoot}
+                  onChange={(e) => setScheduleRoot(e.target.value)}
+                  placeholder="/115/Media"
+                />
+                <Input
+                  aria-label="定时扫描 Cron"
+                  value={scheduleCron}
+                  onChange={(e) => setScheduleCron(e.target.value)}
+                  placeholder="0 */6 * * *"
+                  className="font-mono sm:w-44"
+                />
+                <AsyncActionButton
+                  type="submit"
+                  size="sm"
+                  className="shrink-0"
+                  pending={saveScheduleMutation.isPending}
+                  disabled={!scheduleRoot.trim() || !scheduleCron.trim()}
+                >
+                  保存扫描计划
+                </AsyncActionButton>
+              </form>
+              {(scanSchedulesQuery.data ?? []).length > 0 && (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(scanSchedulesQuery.data ?? []).map((sch) => (
+                    <div key={sch.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                      <div>
+                        <div className="font-mono font-medium text-foreground">{sch.root}</div>
+                        <div className="text-[11px] text-muted-foreground">Cron：{sch.cron}</div>
+                      </div>
+                      <Badge variant={sch.enabled ? 'success' : 'secondary'}>
+                        {sch.enabled ? '已启用' : '已停用'}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

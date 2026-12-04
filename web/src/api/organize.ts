@@ -4,6 +4,60 @@ export type LibraryCandidate = components['schemas']['modules_library_Candidate'
 export type LibraryHistoryEntry = components['schemas']['modules_library_HistoryEntry']
 export type LibraryScan = components['schemas']['modules_library_Scan']
 export type LibraryConfirmation = components['schemas']['modules_library_Confirmation']
+export type LibraryRecognition = components['schemas']['modules_library_Recognition']
+
+export type ScanScheduleItem = NonNullable<
+  paths['/api/v1/library/scan-schedules']['get']['responses']['200']['content']['application/json']['data']
+>[number]
+
+export interface BatchConfirmPlan {
+  readyItems: Array<{ id: string; confirmation: LibraryConfirmation }>
+  missingIds: string[]
+  canSubmit: boolean
+  blockedReason: string
+}
+
+/**
+ * Builds batch-confirm payloads strictly from each candidate's recognized TMDB
+ * identity (never hardcoding tmdbId=0). Disables submission if any selected
+ * candidate lacks a valid recognized identity.
+ */
+export function buildBatchConfirmPlan(
+  selectedCandidates: LibraryCandidate[],
+  recognizedById: Record<string, LibraryRecognition | undefined>,
+): BatchConfirmPlan {
+  const readyItems: Array<{ id: string; confirmation: LibraryConfirmation }> = []
+  const missingIds: string[] = []
+  for (const c of selectedCandidates) {
+    const rec = recognizedById[c.id]
+    const match = rec?.selected ?? rec?.matches?.[0]
+    if (!match || typeof match.id !== 'number' || match.id <= 0) {
+      missingIds.push(c.id)
+      continue
+    }
+    const isSeries = match.mediaType === 'series'
+    const season = isSeries ? Math.max(1, rec?.hint?.season ?? 1) : 0
+    const episodes = isSeries && Array.isArray(rec?.hint?.episodes) ? rec.hint.episodes : []
+    readyItems.push({
+      id: c.id,
+      confirmation: {
+        revision: c.revision,
+        tmdbId: match.id,
+        mediaType: isSeries ? 'series' : 'movie',
+        season,
+        episodes,
+        fileDigest: rec?.fileDigest || undefined,
+        migrateOutputs: false,
+      },
+    })
+  }
+  const canSubmit = readyItems.length > 0 && missingIds.length === 0
+  const blockedReason =
+    missingIds.length > 0
+      ? `有 ${missingIds.length} 项候选尚未识别出有效 TMDB 身份，请先点击「重新识别」或逐项「修正并确认」后再批量入库`
+      : ''
+  return { readyItems, missingIds, canSubmit, blockedReason }
+}
 
 type Assets200Data =
   paths['/api/v1/media/assets']['get']['responses'][200]['content']['application/json']['data']
@@ -191,4 +245,67 @@ export async function startLibraryScan(root: string): Promise<{ id: string }> {
     throw new APIError(500, 'invalid_response', '未收到扫描编号回执')
   }
   return { id: data.id }
+}
+
+export async function recognizeCandidate(id: string): Promise<LibraryRecognition> {
+  const res = await openapiClient.POST('/api/v1/library/candidates/{id}/recognize', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: {},
+  })
+  return unwrap(res)
+}
+
+export async function listScanSchedules(): Promise<ScanScheduleItem[]> {
+  const res = await openapiClient.GET('/api/v1/library/scan-schedules')
+  return unwrap(res) ?? []
+}
+
+export async function saveScanSchedule(
+  body: paths['/api/v1/library/scan-schedules']['post']['requestBody']['content']['application/json'],
+) {
+  const res = await openapiClient.POST('/api/v1/library/scan-schedules', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export async function controlLibraryScan(id: string, action: 'pause' | 'resume' | 'cancel') {
+  const res = await openapiClient.POST('/api/v1/library/scans/{id}/{action}', {
+    params: { path: { id, action }, header: CSRF_HEADER },
+    body: {},
+  })
+  return unwrap(res)
+}
+
+export async function rotateAssetGrant(id: string) {
+  const res = await openapiClient.POST('/api/v1/media/assets/{id}/grant/rotate', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: {},
+  })
+  return unwrap(res)
+}
+
+export async function revokeAssetGrant(id: string) {
+  const res = await openapiClient.POST('/api/v1/media/assets/{id}/grant/revoke', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: {},
+  })
+  return unwrap(res)
+}
+
+export async function retryArtifactRepair(id: string) {
+  const res = await openapiClient.POST('/api/v1/library/artifact-repairs/{id}/retry', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: {},
+  })
+  return unwrap(res)
+}
+
+export async function removeLibraryActivity(items: Array<{ id: string; kind: string; updatedAt: string }>) {
+  const res = await openapiClient.POST('/api/v1/library/activity/remove', {
+    params: { header: CSRF_HEADER },
+    body: { confirm: true, items },
+  })
+  return unwrap(res)
 }

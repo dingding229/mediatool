@@ -13,6 +13,11 @@ export type ApplicationSettingsRecord = components['schemas']['modules_settings_
 
 export type NativeLibraryMappingPage =
   components['schemas']['modules_mediausers_ManagementPage_httpapi.nativeLibraryMapping']
+export type NativeActiveSession = components['schemas']['modules_nativeplayback_ActiveSession']
+export type NativeActiveSessionsPage = components['schemas']['modules_nativeplayback_ActiveSessions']
+export type IpBlockCheckResult = NonNullable<
+  paths['/api/v1/player-access/ip-blocklist/check']['post']['responses']['200']['content']['application/json']['data']
+>
 
 export type UserUpsertInput =
   paths['/api/v1/media-server/users']['post']['requestBody']['content']['application/json']
@@ -149,6 +154,75 @@ export async function deleteMediaUser(id: string, revision: number): Promise<{ d
   })
   const data = unwrap(res)
   return { done: Boolean(data.done) }
+}
+
+export async function listNativeSessions(): Promise<NativeActiveSessionsPage> {
+  const res = await openapiClient.GET('/api/v1/media-server/native/sessions')
+  return unwrap(res)
+}
+
+export async function changeMediaUserPassword(
+  id: string,
+  body: { password: string; revision: number; mustChangePassword?: boolean },
+) {
+  const res = await openapiClient.POST('/api/v1/media-server/users/{id}/password', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export async function revokeMediaUserSessions(id: string, revision?: number) {
+  const res = await openapiClient.POST('/api/v1/media-server/users/{id}/sessions/revoke', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: revision !== undefined ? { revision } : {},
+  })
+  return unwrap(res)
+}
+
+export async function revokeMediaUserDevice(id: string, deviceId: string) {
+  const res = await openapiClient.POST('/api/v1/media-server/users/{id}/devices/{deviceId}/revoke', {
+    params: { path: { id, deviceId }, header: CSRF_HEADER },
+  })
+  return unwrap(res)
+}
+
+export async function updateIpBlockRule(
+  id: string,
+  body: { network: string; note?: string; revision: number; confirm?: boolean; confirmSelf?: boolean },
+) {
+  const res = await openapiClient.PUT('/api/v1/player-access/ip-blocklist/{id}', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export async function checkIpBlockRule(body: {
+  address?: string
+  network?: string
+  excludeId?: string
+}): Promise<IpBlockCheckResult> {
+  const res = await openapiClient.POST('/api/v1/player-access/ip-blocklist/check', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export async function retryNativeProbe(assetId: string) {
+  const res = await openapiClient.POST('/api/v1/media-server/native/probe/{assetId}/retry', {
+    params: { path: { assetId }, header: CSRF_HEADER },
+  })
+  return unwrap(res)
+}
+
+export async function refreshNativeTmdb(body: { type: string; tmdbId: number; season?: number | null }) {
+  const res = await openapiClient.POST('/api/v1/media-server/native/tmdb/refresh', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
 }
 
 export async function getPlaybackStatistics(days = 7): Promise<PlaybackSummary> {

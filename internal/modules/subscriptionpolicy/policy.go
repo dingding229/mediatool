@@ -29,6 +29,7 @@ type Rules struct {
 	Season         int      `json:"season"`
 	Episodes       []int    `json:"episodes"`
 	IncludeHistory bool     `json:"includeHistory"`
+	Cron           string   `json:"cron,omitempty"`
 }
 
 func TitleMatches(title string, item metadata.Item) bool {

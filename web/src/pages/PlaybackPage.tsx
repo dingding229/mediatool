@@ -7,10 +7,14 @@ import {
   ArrowRight,
   BarChart3,
   Globe,
+  KeyRound,
   Layers,
+  LogOut,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings2,
   Shield,
   Trash2,
@@ -20,6 +24,8 @@ import {
   addIpBlockRule,
   allowPlayerObservation,
   blockPlayerObservation,
+  changeMediaUserPassword,
+  checkIpBlockRule,
   createMediaUser,
   deleteIpBlockRule,
   deleteMediaUser,
@@ -33,13 +39,22 @@ import {
   listIpBlocklist,
   listLibraryMappings,
   listMediaUsers,
+  listNativeSessions,
   listPlaybackEvents,
   listPlayerObservations,
   listProcessingTasks,
+  refreshNativeTmdb,
+  retryNativeProbe,
   retryProcessingTasks,
+  revokeMediaUserDevice,
+  revokeMediaUserSessions,
   saveNativeSettings,
   savePlaybackRetentionDays,
+  savePlayerAccessPolicy,
   saveProcessingSettings,
+  updateIpBlockRule,
+  updateMediaUser,
+  type IpBlockCheckResult,
   type MediaUser,
   type PlayerAccessObservation,
   type UaMatchType,
@@ -93,13 +108,31 @@ export function PlaybackPage() {
   const [newUsername, setNewUsername] = useState('')
   const [newDisplayName, setNewDisplayName] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [editUserTarget, setEditUserTarget] = useState<MediaUser | null>(null)
+  const [editUserDisplayName, setEditUserDisplayName] = useState('')
+  const [editUserEnabled, setEditUserEnabled] = useState(true)
+  const [pwUserTarget, setPwUserTarget] = useState<MediaUser | null>(null)
+  const [pwUserNext, setPwUserNext] = useState('')
   const [deleteUserTarget, setDeleteUserTarget] = useState<MediaUser | null>(null)
 
   // Records & IPs state
   const [statsDays, setStatsDays] = useState('7')
   const [blockCidr, setBlockCidr] = useState('')
   const [blockNote, setBlockNote] = useState('')
+  const [editBlockRule, setEditBlockRule] = useState<{ id: string; network: string; note: string } | null>(null)
+  const [checkIpInput, setCheckIpInput] = useState('')
+  const [checkIpResult, setCheckIpResult] = useState<IpBlockCheckResult | null>(null)
   const [deleteBlockId, setDeleteBlockId] = useState<string | null>(null)
+
+  // UA Policy state
+  const [policyEnabled, setPolicyEnabled] = useState(false)
+  const [policyMode, setPolicyMode] = useState('allowlist')
+
+  // Processing: single probe retry & TMDB refresh
+  const [probeAssetId, setProbeAssetId] = useState('')
+  const [tmdbRefreshType, setTmdbRefreshType] = useState<'movie' | 'series'>('movie')
+  const [tmdbRefreshId, setTmdbRefreshId] = useState('')
+  const [tmdbRefreshSeason, setTmdbRefreshSeason] = useState('')
 
   // S1-32: UA observation -> allow / block dialog with matchType
   const [uaDialog, setUaDialog] = useState<{
@@ -133,6 +166,12 @@ export function PlaybackPage() {
     queryKey: queryKeys.playback.mappings(1),
     queryFn: () => listLibraryMappings(1, 25),
     enabled: tab === 'sessions' || tab === 'settings',
+  })
+
+  const sessionsQuery = useQuery({
+    queryKey: ['playback', 'sessions'],
+    queryFn: listNativeSessions,
+    enabled: tab === 'sessions',
   })
 
   const usersQuery = useQuery({
@@ -271,6 +310,166 @@ export function PlaybackPage() {
     },
   })
 
+  const updateIpBlockMutation = useMutation({
+    mutationFn: () => {
+      if (!editBlockRule) throw new Error('未选择规则')
+      return updateIpBlockRule(editBlockRule.id, {
+        network: editBlockRule.network.trim(),
+        note: editBlockRule.note.trim(),
+        revision: ipBlocklistQuery.data?.revision ?? 1,
+        confirm: true,
+      })
+    },
+    onSuccess: () => {
+      setEditBlockRule(null)
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'ip-blocklist'] })
+      toast.success('IP 封禁规则已更新')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '更新 IP 封禁规则失败')
+    },
+  })
+
+  const checkIpBlockMutation = useMutation({
+    mutationFn: () => {
+      const val = checkIpInput.trim()
+      return checkIpBlockRule(val.includes('/') ? { network: val } : { address: val })
+    },
+    onSuccess: (res) => {
+      setCheckIpResult(res)
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '检测 IP 规则失败')
+    },
+  })
+
+  const updateUserMutation = useMutation({
+    mutationFn: () => {
+      if (!editUserTarget) throw new Error('未选择用户')
+      return updateMediaUser(editUserTarget.id, {
+        username: editUserTarget.username,
+        displayName: editUserDisplayName.trim() || editUserTarget.username,
+        password: '',
+        enabled: editUserEnabled,
+        revision: editUserTarget.revision,
+      })
+    },
+    onSuccess: () => {
+      setEditUserTarget(null)
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'users'] })
+      toast.success('媒体用户已更新')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '更新媒体用户失败')
+    },
+  })
+
+  const changeUserPwMutation = useMutation({
+    mutationFn: () => {
+      if (!pwUserTarget) throw new Error('未选择用户')
+      return changeMediaUserPassword(pwUserTarget.id, {
+        password: pwUserNext,
+        revision: pwUserTarget.revision,
+      })
+    },
+    onSuccess: () => {
+      setPwUserTarget(null)
+      setPwUserNext('')
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'users'] })
+      toast.success('媒体用户密码已更新')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '修改密码失败')
+    },
+  })
+
+  const revokeSessionsMutation = useMutation({
+    mutationFn: ({ userId, revision }: { userId: string; revision?: number }) =>
+      revokeMediaUserSessions(userId, revision),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'sessions'] })
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'users'] })
+      toast.success('已注销该用户全部会话')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '注销会话失败')
+    },
+  })
+
+  const revokeDeviceMutation = useMutation({
+    mutationFn: ({ userId, deviceId }: { userId: string; deviceId: string }) =>
+      revokeMediaUserDevice(userId, deviceId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'sessions'] })
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'users'] })
+      toast.success('已撤销该设备会话')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '撤销设备失败')
+    },
+  })
+
+  const savePolicyMutation = useMutation({
+    mutationFn: () =>
+      savePlayerAccessPolicy({
+        enabled: policyEnabled,
+        mode: policyMode,
+        rules: accessPolicyQuery.data?.rules ?? [],
+        blacklistRules: accessPolicyQuery.data?.blacklistRules ?? [],
+        revision: accessPolicyQuery.data?.revision ?? 0,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playback.accessPolicy })
+      toast.success('播放器准入策略已保存')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '保存播放器准入策略失败')
+    },
+  })
+
+  const retryProbeMutation = useMutation({
+    mutationFn: (assetId: string) => retryNativeProbe(assetId.trim()),
+    onSuccess: () => {
+      setProbeAssetId('')
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'processing'] })
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'processing-tasks'] })
+      toast.success('已排队重试该资产的媒体探测')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '重试探针失败')
+    },
+  })
+
+  const refreshTmdbMutation = useMutation({
+    mutationFn: () => {
+      const idNum = Number.parseInt(tmdbRefreshId.trim(), 10)
+      if (!Number.isFinite(idNum) || idNum <= 0) {
+        return Promise.reject(new Error('请填写有效的 TMDB ID'))
+      }
+      const seasonNum = tmdbRefreshSeason.trim() ? Number.parseInt(tmdbRefreshSeason.trim(), 10) : null
+      return refreshNativeTmdb({
+        type: tmdbRefreshType,
+        tmdbId: idNum,
+        season: seasonNum !== null && Number.isFinite(seasonNum) ? seasonNum : null,
+      })
+    },
+    onSuccess: () => {
+      setTmdbRefreshId('')
+      setTmdbRefreshSeason('')
+      toast.success('已提交 TMDB 元数据刷新任务')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '刷新 TMDB 失败')
+    },
+  })
+
+  useEffect(() => {
+    if (accessPolicyQuery.data) {
+      setPolicyEnabled(Boolean(accessPolicyQuery.data.enabled))
+      setPolicyMode(accessPolicyQuery.data.mode || 'allowlist')
+    }
+  }, [accessPolicyQuery.data])
+
   // S1-32: Allow / block observed UA with selectable matchType (exact / prefix / contains)
   const uaRuleMutation = useMutation({
     mutationFn: () => {
@@ -377,7 +576,7 @@ export function PlaybackPage() {
           </TabsTrigger>
           <TabsTrigger value="sessions">
             <Layers className="mr-1.5 h-3.5 w-3.5" />
-            媒体库映射
+            在线会话
           </TabsTrigger>
           <TabsTrigger value="processing">
             <Settings2 className="mr-1.5 h-3.5 w-3.5" />
@@ -485,8 +684,86 @@ export function PlaybackPage() {
           ) : null}
         </TabsContent>
 
-        {/* 2. 媒体库映射 */}
+        {/* 2. 在线会话与设备 + 媒体库目录映射 */}
         <TabsContent value="sessions" className="space-y-4">
+          <Card data-testid="playback-sessions-card">
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle>在线播放会话与设备</CardTitle>
+                <CardDescription>
+                  实时展示当前活跃播放会话（共 {sessionsQuery.data?.total ?? 0} 条），支持按设备或按用户立即撤销。
+                </CardDescription>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => void sessionsQuery.refetch()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                刷新会话
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {sessionsQuery.isLoading ? (
+                <LoadingSkeleton rows={3} cards={0} />
+              ) : sessionsQuery.isError ? (
+                <ErrorState title="在线会话加载失败" error={sessionsQuery.error} />
+              ) : (sessionsQuery.data?.items?.length ?? 0) === 0 ? (
+                <EmptyState
+                  icon={Activity}
+                  title="当前无在线播放会话"
+                  description="当 Infuse / Emby 客户端正在播放时，设备和进度将实时显示于此并支持即时撤销。"
+                />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(sessionsQuery.data?.items ?? []).map((s) => (
+                    <div
+                      key={s.id}
+                      data-testid="playback-session-row"
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-foreground">{s.itemName || s.itemId}</span>
+                          <Badge variant={s.state === 'playing' ? 'success' : 'secondary'}>
+                            {s.state === 'playing' ? '播放中' : s.state === 'paused' ? '已暂停' : '已停止'}
+                          </Badge>
+                        </div>
+                        <div className="text-muted-foreground">
+                          用户：{s.userName || s.userId} · 设备：{s.deviceName || s.deviceId}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {s.deviceId && (
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={
+                              revokeDeviceMutation.isPending &&
+                              revokeDeviceMutation.variables?.deviceId === s.deviceId
+                            }
+                            onClick={() => revokeDeviceMutation.mutate({ userId: s.userId, deviceId: s.deviceId })}
+                          >
+                            <LogOut className="h-3.5 w-3.5" />
+                            撤销设备
+                          </AsyncActionButton>
+                        )}
+                        <AsyncActionButton
+                          size="sm"
+                          variant="ghost"
+                          className="text-rose-600 dark:text-rose-400"
+                          pending={
+                            revokeSessionsMutation.isPending &&
+                            revokeSessionsMutation.variables?.userId === s.userId
+                          }
+                          onClick={() => revokeSessionsMutation.mutate({ userId: s.userId })}
+                        >
+                          注销全部会话
+                        </AsyncActionButton>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle>媒体库目录映射</CardTitle>
@@ -557,15 +834,52 @@ export function PlaybackPage() {
                           账号 {u.username} · 设备 {u.deviceCount} · 活跃会话 {u.activeSessions}
                         </div>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
-                        onClick={() => setDeleteUserTarget(u)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        删除
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setEditUserTarget(u)
+                            setEditUserDisplayName(u.displayName || u.username)
+                            setEditUserEnabled(u.enabled)
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          编辑
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setPwUserTarget(u)
+                            setPwUserNext('')
+                          }}
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          改密
+                        </Button>
+                        <AsyncActionButton
+                          size="sm"
+                          variant="outline"
+                          pending={
+                            revokeSessionsMutation.isPending &&
+                            revokeSessionsMutation.variables?.userId === u.id
+                          }
+                          onClick={() => revokeSessionsMutation.mutate({ userId: u.id, revision: u.revision })}
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                          注销会话
+                        </AsyncActionButton>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                          onClick={() => setDeleteUserTarget(u)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          删除
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -718,6 +1032,33 @@ export function PlaybackPage() {
                 </AsyncActionButton>
               </form>
 
+              <div className="flex flex-col gap-2 rounded-xl border border-border bg-secondary/30 p-3 sm:flex-row sm:items-center">
+                <Input
+                  aria-label="检测 IP 或网段"
+                  value={checkIpInput}
+                  onChange={(e) => setCheckIpInput(e.target.value)}
+                  placeholder="输入 IP 或 CIDR 检测是否命中封禁规则"
+                  className="h-8 text-xs"
+                />
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  pending={checkIpBlockMutation.isPending}
+                  disabled={!checkIpInput.trim()}
+                  onClick={() => checkIpBlockMutation.mutate()}
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  检测规则
+                </AsyncActionButton>
+              </div>
+              {checkIpResult && (
+                <div className="rounded-xl border border-border bg-secondary/20 px-3 py-2 text-xs">
+                  检测结果：{checkIpResult.matched ? `已命中封禁规则（${checkIpResult.coveredBy || checkIpResult.network || checkIpResult.ruleId || '命中'}）` : '未命中任何封禁规则'}
+                  {checkIpResult.affectsCurrent ? ' · 注意：该范围包含当前管理访问 IP' : ''}
+                </div>
+              )}
+
               {(ipBlocklistQuery.data?.items?.length ?? 0) === 0 ? (
                 <div className="rounded-xl border border-border bg-secondary/40 px-4 py-4 text-center text-xs text-muted-foreground">
                   当前无 IP 封禁规则 · 近期观测 IP 接口状态：{ipsQuery.isSuccess ? '正常' : '加载中'}
@@ -730,14 +1071,25 @@ export function PlaybackPage() {
                         <span className="font-mono font-medium text-foreground">{rule.network}</span>
                         {rule.note && <span className="ml-2 text-muted-foreground">{rule.note}</span>}
                       </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-rose-600"
-                        onClick={() => setDeleteBlockId(rule.id)}
-                      >
-                        移除
-                      </Button>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setEditBlockRule({ id: rule.id, network: rule.network, note: rule.note || '' })
+                          }
+                        >
+                          编辑
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-rose-600"
+                          onClick={() => setDeleteBlockId(rule.id)}
+                        >
+                          移除
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -748,6 +1100,41 @@ export function PlaybackPage() {
 
         {/* 6. 播放器 UA 访问控制（S1-32） */}
         <TabsContent value="players" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>播放器准入策略</CardTitle>
+              <CardDescription>控制播放器 UA 白名单/黑名单策略开关与默认模式，保存后立即生效。</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2">
+                  <Switch
+                    aria-label="启用播放器 UA 准入策略"
+                    checked={policyEnabled}
+                    onCheckedChange={setPolicyEnabled}
+                  />
+                  <span>启用准入策略</span>
+                </label>
+                <Select value={policyMode} onValueChange={setPolicyMode}>
+                  <SelectTrigger aria-label="准入策略模式" className="h-8 w-40 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="allowlist">白名单模式（仅放行）</SelectItem>
+                    <SelectItem value="blocklist">黑名单模式（仅拦截）</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <AsyncActionButton
+                size="sm"
+                pending={savePolicyMutation.isPending}
+                onClick={() => savePolicyMutation.mutate()}
+              >
+                保存准入策略
+              </AsyncActionButton>
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader className="flex-row items-center justify-between space-y-0">
               <div>
@@ -880,6 +1267,84 @@ export function PlaybackPage() {
             </Card>
           </div>
 
+          {/* 探针单资产重试与 TMDB 元数据刷新 */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>单资产探针重试</CardTitle>
+                <CardDescription>输入资产 ID 重新发起媒体流探测（ffprobe）。</CardDescription>
+              </CardHeader>
+              <CardContent className="flex gap-2">
+                <Input
+                  aria-label="探针重试资产 ID"
+                  value={probeAssetId}
+                  onChange={(e) => setProbeAssetId(e.target.value)}
+                  placeholder="输入 assetId"
+                  className="font-mono text-xs"
+                />
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  pending={retryProbeMutation.isPending}
+                  disabled={!probeAssetId.trim()}
+                  onClick={() => retryProbeMutation.mutate(probeAssetId)}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  重试探针
+                </AsyncActionButton>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>TMDB 元数据刷新</CardTitle>
+                <CardDescription>按 TMDB ID 触发内置播放服务的元数据与海报刷新。</CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={tmdbRefreshType}
+                  onValueChange={(v) => setTmdbRefreshType(v === 'series' ? 'series' : 'movie')}
+                >
+                  <SelectTrigger aria-label="刷新媒体类型" className="h-9 w-24 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="movie">电影</SelectItem>
+                    <SelectItem value="series">剧集</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Input
+                  aria-label="刷新 TMDB ID"
+                  inputMode="numeric"
+                  value={tmdbRefreshId}
+                  onChange={(e) => setTmdbRefreshId(e.target.value)}
+                  placeholder="TMDB ID"
+                  className="w-28 text-xs"
+                />
+                {tmdbRefreshType === 'series' && (
+                  <Input
+                    aria-label="刷新季号"
+                    inputMode="numeric"
+                    value={tmdbRefreshSeason}
+                    onChange={(e) => setTmdbRefreshSeason(e.target.value)}
+                    placeholder="季号（可选）"
+                    className="w-24 text-xs"
+                  />
+                )}
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  pending={refreshTmdbMutation.isPending}
+                  disabled={!tmdbRefreshId.trim()}
+                  onClick={() => refreshTmdbMutation.mutate()}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  刷新 TMDB
+                </AsyncActionButton>
+              </CardContent>
+            </Card>
+          </div>
+
           {/* S1-06: 预处理任务列表与默认「全部状态」批量重试（无 storage 锁） */}
           <Card>
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
@@ -936,6 +1401,127 @@ export function PlaybackPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* 编辑媒体用户弹窗 */}
+      <Dialog open={Boolean(editUserTarget)} onOpenChange={(o) => !o && setEditUserTarget(null)}>
+        <DialogContent className="max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>编辑媒体播放用户</DialogTitle>
+            <DialogDescription>修改「{editUserTarget?.username ?? ''}」的显示名称与启用状态。</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3">
+            <div className="space-y-1">
+              <label htmlFor="edit-media-user-display" className="text-xs text-muted-foreground">
+                显示名称
+              </label>
+              <Input
+                id="edit-media-user-display"
+                value={editUserDisplayName}
+                onChange={(e) => setEditUserDisplayName(e.target.value)}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-xl border border-border bg-secondary/40 px-3 py-2 text-xs">
+              <span>启用该账号</span>
+              <Switch checked={editUserEnabled} onCheckedChange={setEditUserEnabled} aria-label="启用媒体用户" />
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setEditUserTarget(null)}>
+              取消
+            </Button>
+            <AsyncActionButton
+              size="sm"
+              pending={updateUserMutation.isPending}
+              onClick={() => updateUserMutation.mutate()}
+            >
+              保存修改
+            </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 修改媒体用户密码弹窗 */}
+      <Dialog open={Boolean(pwUserTarget)} onOpenChange={(o) => !o && setPwUserTarget(null)}>
+        <DialogContent className="max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>重置媒体用户密码</DialogTitle>
+            <DialogDescription>为「{pwUserTarget?.username ?? ''}」设置新登录密码。</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3">
+            <div className="space-y-1">
+              <label htmlFor="reset-media-user-pw" className="text-xs text-muted-foreground">
+                新密码
+              </label>
+              <Input
+                id="reset-media-user-pw"
+                type="password"
+                value={pwUserNext}
+                onChange={(e) => setPwUserNext(e.target.value)}
+              />
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setPwUserTarget(null)}>
+              取消
+            </Button>
+            <AsyncActionButton
+              size="sm"
+              pending={changeUserPwMutation.isPending}
+              disabled={!pwUserNext}
+              onClick={() => changeUserPwMutation.mutate()}
+            >
+              确认修改密码
+            </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 编辑 IP 封禁规则弹窗 */}
+      <Dialog open={Boolean(editBlockRule)} onOpenChange={(o) => !o && setEditBlockRule(null)}>
+        <DialogContent className="max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>编辑 IP 封禁规则</DialogTitle>
+            <DialogDescription>更新 IP / CIDR 网段或备注信息。</DialogDescription>
+          </DialogHeader>
+          {editBlockRule && (
+            <DialogBody className="space-y-3">
+              <div className="space-y-1">
+                <label htmlFor="edit-ip-network" className="text-xs text-muted-foreground">
+                  IP 或 CIDR 网段
+                </label>
+                <Input
+                  id="edit-ip-network"
+                  value={editBlockRule.network}
+                  onChange={(e) => setEditBlockRule({ ...editBlockRule, network: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="edit-ip-note" className="text-xs text-muted-foreground">
+                  备注
+                </label>
+                <Input
+                  id="edit-ip-note"
+                  value={editBlockRule.note}
+                  onChange={(e) => setEditBlockRule({ ...editBlockRule, note: e.target.value })}
+                />
+              </div>
+            </DialogBody>
+          )}
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setEditBlockRule(null)}>
+              取消
+            </Button>
+            <AsyncActionButton
+              size="sm"
+              pending={updateIpBlockMutation.isPending}
+              disabled={!editBlockRule?.network.trim()}
+              onClick={() => updateIpBlockMutation.mutate()}
+            >
+              保存规则
+            </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 新建媒体用户弹窗 */}
       <Dialog open={userDialogOpen} onOpenChange={setUserDialogOpen}>

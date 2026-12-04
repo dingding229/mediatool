@@ -30862,6 +30862,9 @@
           "codec": {
             "type": "string"
           },
+          "cron": {
+            "type": "string"
+          },
           "episodes": {
             "items": {
               "format": "int64",
@@ -31070,6 +31073,9 @@
       "modules_subscriptions_Input": {
         "additionalProperties": false,
         "properties": {
+          "cron": {
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -31119,6 +31125,9 @@
                 "type": "null"
               }
             ]
+          },
+          "cron": {
+            "type": "string"
           },
           "enabled": {
             "type": "boolean"
@@ -82353,6 +82362,9 @@
                 "additionalProperties": false,
                 "description": "字段级与条件必填校验由业务规则决定；确认字段只在明确批准时传true，不能自动补全。",
                 "properties": {
+                  "cron": {
+                    "type": "string"
+                  },
                   "enabled": {
                     "type": "boolean"
                   },
@@ -82513,6 +82525,9 @@
                 "additionalProperties": false,
                 "description": "字段级与条件必填校验由业务规则决定；确认字段只在明确批准时传true，不能自动补全。",
                 "properties": {
+                  "cron": {
+                    "type": "string"
+                  },
                   "enabled": {
                     "type": "boolean"
                   },

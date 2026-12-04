@@ -3,11 +3,14 @@ package subscriptions
 import (
 	"errors"
 	"sort"
+	"strings"
+	"time"
 
 	"media-tool/internal/modules/metadata"
 	"media-tool/internal/modules/releaseattrs"
 	"media-tool/internal/modules/search"
 	"media-tool/internal/modules/subscriptionpolicy"
+	"media-tool/internal/platform/scheduling"
 )
 
 type Rules = subscriptionpolicy.Rules
@@ -18,6 +21,7 @@ type Input struct {
 	Enabled         bool   `json:"enabled"`
 	Source          string `json:"source"`
 	IntervalMinutes int    `json:"intervalMinutes"`
+	Cron            string `json:"cron,omitempty"`
 	Rules           Rules  `json:"rules"`
 	Revision        int64  `json:"revision,omitempty"`
 }
@@ -61,6 +65,15 @@ func Validate(in Input) error {
 	}
 	if err := subscriptionpolicy.ValidateKeywords(in.Rules); err != nil {
 		return err
+	}
+	cronExpr := strings.TrimSpace(in.Cron)
+	if cronExpr == "" {
+		cronExpr = strings.TrimSpace(in.Rules.Cron)
+	}
+	if cronExpr != "" {
+		if _, err := scheduling.NextOptional(cronExpr, time.Now(), 5*time.Minute); err != nil {
+			return err
+		}
 	}
 	return nil
 }

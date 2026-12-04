@@ -272,6 +272,91 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
       })
     })
 
+    // S10: 待确认候选无身份禁用批量确认，识别后发送真实 tmdbId（绝不传 0）
+    let batchConfirmBody: {
+      items?: Array<{ id: string; confirmation: { tmdbId: number; mediaType: string } }>
+    } | null = null
+    await page.route('**/api/v1/library/candidates?*', (route) =>
+      fulfillTyped(route, '/api/v1/library/candidates', 'get', {
+        data: {
+          items: [
+            {
+              id: 'cand-unrec',
+              name: 'Unknown.Video.mkv',
+              path: '/115/Unknown.Video.mkv',
+              size: 1024,
+              state: 'pending',
+              revision: 1,
+            },
+            {
+              id: 'cand-rec',
+              name: 'Dune.Part.Two.2024.2160p.mkv',
+              path: '/115/Dune.Part.Two.2024.2160p.mkv',
+              size: 2048,
+              state: 'pending',
+              revision: 2,
+            },
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 25,
+        },
+      }),
+    )
+    await page.route('**/api/v1/library/candidates/cand-rec/recognize', (route) =>
+      fulfillTyped(route, '/api/v1/library/candidates/{id}/recognize', 'post', {
+        data: {
+          candidate: {
+            id: 'cand-rec',
+            name: 'Dune.Part.Two.2024.2160p.mkv',
+            path: '/115/Dune.Part.Two.2024.2160p.mkv',
+            size: 2048,
+            state: 'pending',
+            revision: 2,
+          },
+          selected: {
+            id: 693134,
+            mediaType: 'movie',
+            title: '沙丘2',
+            overview: '',
+            posterPath: '',
+            year: '2024',
+          },
+          matches: [
+            {
+              id: 693134,
+              mediaType: 'movie',
+              title: '沙丘2',
+              overview: '',
+              posterPath: '',
+              year: '2024',
+            },
+          ],
+        },
+      }),
+    )
+    await page.route('**/api/v1/library/candidates/batch-confirm', (route) => {
+      batchConfirmBody = route.request().postDataJSON() as typeof batchConfirmBody
+      return fulfillTyped(route, '/api/v1/library/candidates/batch-confirm', 'post', {
+        data: [{ id: 'cand-rec', succeeded: true, assetId: 'asset-new' }],
+      })
+    })
+    await page.route('**/api/v1/library/scan-schedules', (route) =>
+      fulfillTyped(route, '/api/v1/library/scan-schedules', 'get', { data: [] }),
+    )
+
+    await page.goto('/organize?tab=candidates')
+    await page.getByLabel('选择 Unknown.Video.mkv').click()
+    await expect(page.getByTestId('batch-confirm-blocked-reason')).toBeVisible()
+    await expect(page.getByRole('button', { name: /批量确认入库/ })).toBeDisabled()
+    await page.getByLabel('选择 Unknown.Video.mkv').click()
+    await page.getByRole('button', { name: '重新识别' }).nth(1).click()
+    await expect(page.getByText(/已识别：沙丘2/)).toBeVisible()
+    await page.getByLabel('选择 Dune.Part.Two.2024.2160p.mkv').click()
+    await expect(page.getByRole('button', { name: /批量确认入库/ })).toBeEnabled()
+    await page.getByRole('button', { name: /批量确认入库/ }).click()
+    await expect.poll(() => batchConfirmBody?.items?.[0]?.confirmation?.tmdbId).toBe(693134)
+
     // S1-03: 连续两次修正身份均成功，无 storage 锁
     await page.goto('/organize?tab=assets')
     await page.getByRole('button', { name: '修正身份' }).first().click()
@@ -632,6 +717,24 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
         },
       })
     })
+    await page.route('**/api/v1/media-server/native/sessions*', (route) =>
+      fulfillTyped(route, '/api/v1/media-server/native/sessions', 'get', {
+        data: {
+          items: [
+            {
+              id: 'sess-1',
+              userId: 'u-1',
+              userName: 'admin',
+              deviceId: 'dev-appletv-1',
+              deviceName: 'Apple TV 4K',
+            },
+          ],
+          total: 1,
+          startIndex: 0,
+          limit: 50,
+        },
+      }),
+    )
     await page.route('**/api/v1/media-server/native/processing', (route) =>
       fulfillTyped(route, '/api/v1/media-server/native/processing', 'get', {
         data: {
@@ -697,8 +800,9 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     await expect(page.locator('main')).not.toContainText('missing_public_url')
     await expect(page.getByText(/无需重启服务/)).toBeVisible()
 
-    // 媒体库映射
-    await page.getByRole('tab', { name: /媒体库映射/ }).click()
+    // 在线会话与媒体库映射
+    await page.getByRole('tab', { name: /在线会话/ }).click()
+    await expect(page.getByTestId('playback-sessions-card')).toBeVisible()
     await expect(page.getByText('4K 电影')).toBeVisible()
 
     // h2b / i8: 媒体用户增删

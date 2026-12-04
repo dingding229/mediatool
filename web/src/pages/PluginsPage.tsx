@@ -1,23 +1,34 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
   ArrowLeft,
   Download,
+  Play,
   Puzzle,
   Search,
   Settings2,
+  Shield,
   ShieldAlert,
   Trash2,
+  Workflow,
 } from 'lucide-react'
 import {
+  buildPluginConfigModel,
   catalog,
   dangerousScope,
   formatPluginInstanceLabel,
   inspect,
   instances,
+  listPluginRuns,
+  listPluginWorkflows,
   operate,
+  operatePluginWorkflow,
   reviewPlan,
+  runPluginExtension,
+  staticPluginForm,
+  staticPluginRunnableExtensions,
+  validatePluginConfigForm,
   type PluginDefinition,
   type PluginInstance,
 } from '@/api/plugins'
@@ -26,6 +37,7 @@ import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
+import { PluginConfigForm } from '@/components/plugins/PluginConfigForm'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -46,7 +58,7 @@ import { hasTrustedReactUI } from '@/plugins/esm'
 import { PluginSurface } from '@/plugins/PluginSurface'
 import { useTabSearch } from '@/router/use-tab-search'
 
-type PluginsTab = 'installed' | 'catalog'
+type PluginsTab = 'installed' | 'catalog' | 'workflows'
 
 function isInstanceEnabled(inst: PluginInstance): boolean {
   return inst.desiredState === 'enabled'
@@ -74,7 +86,7 @@ function statusBadge(
 export function PluginsPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { activeTab: tab, setTab } = useTabSearch('installed', ['installed', 'catalog'])
+  const { activeTab: tab, setTab } = useTabSearch('installed', ['installed', 'catalog', 'workflows'])
 
   // S1-33: 服务端 q 检索
   const [installedQ, setInstalledQ] = useState('')
@@ -91,6 +103,28 @@ export function PluginsPage() {
     queryKey: queryKeys.plugins.catalog(catalogQ.trim(), 1),
     queryFn: () => catalog(1, 50, catalogQ.trim()),
     enabled: tab === 'catalog',
+  })
+
+  const workflowsQuery = useQuery({
+    queryKey: ['plugins', 'workflows'],
+    queryFn: listPluginWorkflows,
+    enabled: tab === 'workflows',
+  })
+
+  const runWorkflowMutation = useMutation({
+    mutationFn: (workflowId: string) =>
+      operatePluginWorkflow({
+        operation: 'run',
+        workflowId,
+        confirm: true,
+      }),
+    onSuccess: () => {
+      toast.success('已触发插件工作流执行')
+      void queryClient.invalidateQueries({ queryKey: ['plugins', 'workflows'] })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '执行插件工作流失败')
+    },
   })
 
   const reviewQuery = useQuery({
@@ -173,6 +207,7 @@ export function PluginsPage() {
         <TabsList>
           <TabsTrigger value="installed">已安装（{installedTotal}）</TabsTrigger>
           <TabsTrigger value="catalog">插件目录</TabsTrigger>
+          <TabsTrigger value="workflows">插件工作流</TabsTrigger>
         </TabsList>
 
         <TabsContent value="installed" className="space-y-4">
@@ -319,6 +354,62 @@ export function PluginsPage() {
             </div>
           )}
         </TabsContent>
+        <TabsContent value="workflows" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Workflow className="h-4 w-4 text-primary" />
+                插件自动化工作流
+              </CardTitle>
+              <CardDescription>
+                查看由内置插件声明或编排的自动化工作流与最近执行状态，支持手动触发运行。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {workflowsQuery.isLoading ? (
+                <LoadingSkeleton rows={3} cards={0} />
+              ) : workflowsQuery.isError ? (
+                <ErrorState
+                  title="加载插件工作流失败"
+                  error={workflowsQuery.error}
+                  onRetry={() => void workflowsQuery.refetch()}
+                />
+              ) : (workflowsQuery.data ?? []).length === 0 ? (
+                <EmptyState
+                  icon={Workflow}
+                  title="暂无已注册的插件工作流"
+                  description="安装并启用支持工作流的内置插件后，可在此查看与触发自动化流程。"
+                />
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(workflowsQuery.data ?? []).map((wf) => (
+                    <div key={wf.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-foreground">{wf.name || wf.id}</span>
+                          <Badge variant={wf.enabled ? 'success' : 'secondary'}>
+                            {wf.enabled ? '已启用' : '已停用'}
+                          </Badge>
+                        </div>
+                        <div className="font-mono text-[11px] text-muted-foreground">{wf.id}</div>
+                      </div>
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        disabled={!wf.enabled}
+                        pending={runWorkflowMutation.isPending && runWorkflowMutation.variables === wf.id}
+                        onClick={() => runWorkflowMutation.mutate(wf.id)}
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        立即执行
+                      </AsyncActionButton>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
       </Tabs>
 
       {/* 安装确认弹窗 */}
@@ -406,6 +497,9 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [uninstallOpen, setUninstallOpen] = useState(false)
+  const [configModel, setConfigModel] = useState<Record<string, unknown>>({})
+  const [configDirty, setConfigDirty] = useState(false)
+  const [lastRunOutput, setLastRunOutput] = useState<string>('')
 
   const detailQuery = useQuery({
     queryKey: queryKeys.plugins.detail(id),
@@ -415,7 +509,28 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
   const inst = detailQuery.data?.instance
   const label = inst ? formatPluginInstanceLabel(inst) : '插件实例'
   const enabled = inst ? isInstanceEnabled(inst) : false
+  const pendingReview = inst ? isPermissionPending(inst) : false
   const fingerprint = detailQuery.data?.fingerprint
+  const pluginForm = inst ? staticPluginForm(inst.pluginId) : null
+  const configValidationError = inst ? validatePluginConfigForm(inst.pluginId, configModel) : ''
+
+  useEffect(() => {
+    if (!inst) return
+    setConfigModel(buildPluginConfigModel(inst.pluginId, detailQuery.data?.config?.value))
+    setConfigDirty(false)
+  }, [inst, detailQuery.data?.config?.value])
+
+  const detailReviewQuery = useQuery({
+    queryKey: ['plugins', 'review', id],
+    queryFn: () => reviewPlan(id),
+    enabled: Boolean(inst && pendingReview),
+  })
+
+  const runsQuery = useQuery({
+    queryKey: ['plugins', 'runs', id],
+    queryFn: () => listPluginRuns(id),
+    enabled: Boolean(inst),
+  })
 
   const toggleMutation = useMutation({
     mutationFn: (nextEnabled: boolean) =>
@@ -429,6 +544,65 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
     onSuccess: (_data, nextEnabled) => {
       toast.success(nextEnabled ? '插件已启用' : '插件已停用')
       void queryClient.invalidateQueries({ queryKey: ['plugins'] })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '切换插件状态失败')
+    },
+  })
+
+  const saveConfigMutation = useMutation({
+    mutationFn: () =>
+      operate({
+        kind: 'configure',
+        instanceId: id,
+        config: configModel,
+        expectedRevision: inst?.revision,
+        fingerprint,
+        confirm: true,
+      }),
+    onSuccess: () => {
+      setConfigDirty(false)
+      toast.success('插件配置已保存')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.plugins.detail(id) })
+      void queryClient.invalidateQueries({ queryKey: ['plugins'] })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '保存插件配置失败')
+    },
+  })
+
+  const confirmDetailReviewMutation = useMutation({
+    mutationFn: () =>
+      operate({
+        kind: 'enable',
+        instanceId: id,
+        expectedRevision: inst?.revision,
+        fingerprint: detailReviewQuery.data?.fingerprint ?? fingerprint,
+        confirm: true,
+      }),
+    onSuccess: () => {
+      toast.success('已确认扩展权限并启用插件')
+      void queryClient.invalidateQueries({ queryKey: ['plugins'] })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '确认权限失败')
+    },
+  })
+
+  const runExtensionMutation = useMutation({
+    mutationFn: ({ kind, extId }: { kind: string; extId: string }) =>
+      runPluginExtension(id, { kind, id: extId, confirm: true }),
+    onSuccess: (res, vars) => {
+      toast.success(`已提交手动执行（${vars.extId}）`)
+      try {
+        setLastRunOutput(JSON.stringify(res, null, 2))
+      } catch {
+        setLastRunOutput(String(res))
+      }
+      void queryClient.invalidateQueries({ queryKey: ['plugins', 'runs', id] })
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '手动执行插件失败')
     },
   })
 
@@ -451,11 +625,14 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
     },
   })
 
+  const runnableExtensions = inst?.pluginId ? staticPluginRunnableExtensions(inst.pluginId) : []
+  const permissions = inst?.metadata?.permissions ?? []
+
   return (
     <div className="space-y-5">
       <PageHeader
         title={label}
-        description={pageKey ? `插件应用页面 · ${pageKey}` : '查看插件运行状态、React 界面与实例操作'}
+        description={pageKey ? `插件应用页面 · ${pageKey}` : '配置插件参数、审核权限、手动执行扩展与查看内置界面'}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -509,6 +686,181 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
               </div>
               <CardDescription>{inst.metadata?.description || '内置编译 Go 插件'}</CardDescription>
             </CardHeader>
+          </Card>
+
+          {/* 1. 按内置 Schema 渲染配置表单并保存 */}
+          <Card data-testid="plugin-config-card">
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle>插件配置</CardTitle>
+                <CardDescription>根据内置插件声明 Schema 渲染表单，保存后立即写入隔离配置。</CardDescription>
+              </div>
+              {pluginForm && (
+                <AsyncActionButton
+                  size="sm"
+                  pending={saveConfigMutation.isPending}
+                  disabled={!configDirty || Boolean(configValidationError)}
+                  onClick={() => saveConfigMutation.mutate()}
+                >
+                  保存插件配置
+                </AsyncActionButton>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {saveConfigMutation.error && (
+                <ErrorState title="保存插件配置失败" error={saveConfigMutation.error} />
+              )}
+              {configValidationError && (
+                <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                  {configValidationError}
+                </div>
+              )}
+              {pluginForm ? (
+                <PluginConfigForm
+                  nodes={pluginForm.content}
+                  model={configModel}
+                  onChange={(next) => {
+                    setConfigModel(next)
+                    setConfigDirty(true)
+                  }}
+                />
+              ) : (
+                <div className="text-xs text-muted-foreground">该插件暂未声明可编辑配置表单。</div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* 2. 权限面板（含权限扩大待确认） */}
+          <Card data-testid="plugin-permissions-card">
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <Shield className="h-4 w-4 text-primary" />
+                  权限与隔离边界
+                </CardTitle>
+                <CardDescription>
+                  仅在管理员确认权限后才可启用；插件升级新增权限时会自动停止实例等待复核。
+                </CardDescription>
+              </div>
+              {pendingReview && (
+                <AsyncActionButton
+                  size="sm"
+                  pending={confirmDetailReviewMutation.isPending}
+                  onClick={() => confirmDetailReviewMutation.mutate()}
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  确认新权限并启用
+                </AsyncActionButton>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              {pendingReview && (detailReviewQuery.data?.added ?? []).length > 0 && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-1.5">
+                  <div className="font-medium text-amber-800 dark:text-amber-300">本次版本新增权限（待确认）：</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(detailReviewQuery.data?.added ?? []).map((scope) => (
+                      <Badge key={scope} variant="warning">
+                        {scope}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {permissions.length === 0 ? (
+                <div className="text-muted-foreground">该插件未申请额外宿主权限。</div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {permissions.map((p) => (
+                    <Badge
+                      key={p.scope}
+                      variant={dangerousScope(p.scope) ? 'warning' : 'outline'}
+                      title={p.scope}
+                    >
+                      {p.scope}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* 3. 手动执行插件扩展并展示结果 */}
+          <Card data-testid="plugin-manual-run-card">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Play className="h-4 w-4 text-primary" />
+                手动执行与运行记录
+              </CardTitle>
+              <CardDescription>
+                直接调用已启用插件的命令或定时服务扩展（POST /api/v1/plugins/{'{id}'}/run），并查看返回结果。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              {runExtensionMutation.error && (
+                <ErrorState title="手动执行失败" error={runExtensionMutation.error} />
+              )}
+              {runnableExtensions.length === 0 ? (
+                <div className="text-muted-foreground">该插件未声明可手动触发的命令或服务扩展。</div>
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {runnableExtensions.map((ext) => (
+                    <div key={`${ext.kind}:${ext.id}`} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-foreground">{ext.id}</span>
+                          <Badge variant="outline">{ext.kind}</Badge>
+                        </div>
+                      </div>
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        disabled={!enabled}
+                        title={!enabled ? '请先启用插件后再手动执行' : undefined}
+                        pending={
+                          runExtensionMutation.isPending &&
+                          runExtensionMutation.variables?.extId === ext.id
+                        }
+                        onClick={() => runExtensionMutation.mutate({ kind: ext.kind, extId: ext.id })}
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        立即执行
+                      </AsyncActionButton>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {lastRunOutput && (
+                <div data-testid="plugin-run-output" className="space-y-1">
+                  <div className="font-medium text-foreground">最近一次手动执行响应：</div>
+                  <pre className="max-h-44 overflow-auto rounded-lg bg-secondary/50 p-2.5 font-mono text-[11px] text-foreground">
+                    {lastRunOutput}
+                  </pre>
+                </div>
+              )}
+              {(runsQuery.data ?? []).length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="font-medium text-foreground">历史运行记录</div>
+                  <div className="divide-y divide-border rounded-xl border border-border">
+                    {(runsQuery.data ?? []).slice(0, 5).map((run) => (
+                      <div key={run.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                        <span className="font-mono text-[11px] text-foreground">{run.handler || run.operationName || run.id}</span>
+                        <Badge
+                          variant={
+                            run.state === 'succeeded'
+                              ? 'success'
+                              : run.state === 'failed'
+                                ? 'destructive'
+                                : 'secondary'
+                          }
+                        >
+                          {run.state || 'queued'}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </CardContent>
           </Card>
 
           {hasTrustedReactUI(inst.pluginId) && (

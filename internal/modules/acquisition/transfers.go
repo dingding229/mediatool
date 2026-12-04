@@ -357,7 +357,7 @@ func (e Engine) markVerifiedRecord(ctx context.Context, id string, remote storag
 	if tag.RowsAffected() != 1 {
 		return errors.New("cloud path already belongs to different media; original playback grant not rebound")
 	}
-	if _, err = tx.Exec(ctx, `UPDATE transfer_tasks SET state='verified',phase='verified',last_error='',updated_at=now()WHERE id=$1`, id); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE transfer_tasks SET state='verified',phase='verified',last_error='',updated_at=now()WHERE id=$1 AND state<>'imported'`, id); err != nil {
 		return err
 	}
 	if err = tx.Commit(ctx); err != nil {

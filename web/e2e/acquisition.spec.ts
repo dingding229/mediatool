@@ -274,6 +274,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
         const body = route.request().postDataJSON() as {
           enabled?: boolean
           intervalMinutes?: number
+          cron?: string
           tmdbId?: number
           rules: Record<string, unknown>
         }
@@ -282,6 +283,7 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
           title: '新订阅电影',
           enabled: Boolean(body.enabled),
           intervalMinutes: Number(body.intervalMinutes ?? 30),
+          cron: body.cron ?? '',
           lastState: '',
           lastMessage: '',
           nextRunAt: '2026-12-02T05:00:00Z',
@@ -444,6 +446,13 @@ test.describe('S4 Batch 3 Acquisition E2E (Search / Subscriptions / Downloads)',
 
     await page.getByRole('button', { name: '保存订阅' }).click()
     await expect(page.getByText('新订阅电影')).toBeVisible()
+    // S10: Cron 已随保存请求落库并回读显示
+    await expect(page.getByTestId('sub-cron-sub-new-1')).toContainText('35 10 * * *')
+
+    // S10: 规则预演直接弹窗展示决策结果
+    await page.getByRole('button', { name: '规则预演' }).first().click()
+    await expect(page.getByRole('dialog')).toContainText('分辨率匹配 2160p')
+    await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
 
     // 切换启停 & 删除走 ConfirmDialog
     await page.getByRole('switch', { name: '切换 新订阅电影 启停' }).click()

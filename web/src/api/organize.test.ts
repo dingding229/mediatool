@@ -1,6 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { APIError } from './client'
-import { classifyScanSubmitError, startLibraryScan } from './organize'
+import {
+  buildBatchConfirmPlan,
+  classifyScanSubmitError,
+  startLibraryScan,
+  type LibraryCandidate,
+  type LibraryRecognition,
+} from './organize'
+
+function makeCandidate(overrides: Partial<LibraryCandidate> = {}): LibraryCandidate {
+  return {
+    id: 'cand-1',
+    filename: 'Dune.Part.Two.2024.2160p.mkv',
+    path: '/115/Dune.Part.Two.2024.2160p.mkv',
+    size: 1024,
+    state: 'pending',
+    revision: 1,
+    source: 'scan',
+    ...overrides,
+  } as LibraryCandidate
+}
 
 describe('Organize ScanPanel mutation error state machine (S1-04)', () => {
   afterEach(() => {
@@ -21,5 +40,64 @@ describe('Organize ScanPanel mutation error state machine (S1-04)', () => {
       }),
     )
     await expect(startLibraryScan('/115/Media')).rejects.toThrow('未收到扫描编号回执')
+  })
+})
+
+describe('Organize batch confirm identity guard (S10)', () => {
+  it('blocks batch confirm when any selected candidate lacks a valid TMDB identity', () => {
+    const c1 = makeCandidate({ id: 'c1' })
+    const c2 = makeCandidate({ id: 'c2' })
+    const recognized: Record<string, LibraryRecognition | undefined> = {
+      c2: {
+        selected: { id: 0, mediaType: 'movie', title: 'Unknown', overview: '', posterPath: '', year: '' },
+      } as LibraryRecognition,
+    }
+    const plan = buildBatchConfirmPlan([c1, c2], recognized)
+    expect(plan.canSubmit).toBe(false)
+    expect(plan.missingIds).toEqual(['c1', 'c2'])
+    expect(plan.blockedReason).toContain('尚未识别出有效 TMDB 身份')
+  })
+
+  it('maps recognized candidates to real tmdbId/mediaType/season/episodes without hardcoding 0', () => {
+    const movie = makeCandidate({ id: 'c-movie', revision: 2 })
+    const series = makeCandidate({ id: 'c-series', revision: 3 })
+    const recognized: Record<string, LibraryRecognition | undefined> = {
+      'c-movie': {
+        selected: { id: 693134, mediaType: 'movie', title: '沙丘2', overview: '', posterPath: '', year: '2024' },
+      } as LibraryRecognition,
+      'c-series': {
+        selected: { id: 1396, mediaType: 'series', title: '绝命毒师', overview: '', posterPath: '', year: '2008' },
+        hint: { season: 2, episodes: [1, 2] },
+      } as LibraryRecognition,
+    }
+    const plan = buildBatchConfirmPlan([movie, series], recognized)
+    expect(plan.canSubmit).toBe(true)
+    expect(plan.blockedReason).toBe('')
+    expect(plan.readyItems).toEqual([
+      {
+        id: 'c-movie',
+        confirmation: {
+          revision: 2,
+          tmdbId: 693134,
+          mediaType: 'movie',
+          season: 0,
+          episodes: [],
+          fileDigest: undefined,
+          migrateOutputs: false,
+        },
+      },
+      {
+        id: 'c-series',
+        confirmation: {
+          revision: 3,
+          tmdbId: 1396,
+          mediaType: 'series',
+          season: 2,
+          episodes: [1, 2],
+          fileDigest: undefined,
+          migrateOutputs: false,
+        },
+      },
+    ])
   })
 })

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import {
   CalendarClock,
+  FlaskConical,
   Film,
   History,
   Pencil,
@@ -17,15 +18,18 @@ import { formatDownloadTmdbLabel } from '@/api/downloads'
 import { queryKeys } from '@/api/query-client'
 import { searchTmdbMedia, type MetadataItem } from '@/api/search'
 import {
+  buildSubscriptionUpsertInput,
+  bytesToGbInput,
   createSubscription,
   deleteSubscription,
   evaluateSubscription,
+  formatEpisodeList,
+  formatKeywordList,
   getSubscriptionRun,
   listSubscriptionHistory,
   listSubscriptions,
   updateSubscription,
   type SubscriptionRecord,
-  type SubscriptionUpsertInput,
 } from '@/api/subscriptions'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
@@ -99,10 +103,16 @@ export function SubscriptionsPage() {
   const [ruleResolution, setRuleResolution] = useState('any')
   const [ruleFreeOnly, setRuleFreeOnly] = useState(false)
   const [ruleSeason, setRuleSeason] = useState('1')
+  const [ruleEpisodesText, setRuleEpisodesText] = useState('')
+  const [ruleIncludeText, setRuleIncludeText] = useState('')
+  const [ruleExcludeText, setRuleExcludeText] = useState('')
+  const [ruleMinSizeGb, setRuleMinSizeGb] = useState('')
+  const [ruleMaxSizeGb, setRuleMaxSizeGb] = useState('')
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([])
   const [ruleMinSeeders, setRuleMinSeeders] = useState('1')
   const [intervalMinutes, setIntervalMinutes] = useState('30')
   const [enabled, setEnabled] = useState(true)
-  const [cronPreviewExpr, setCronPreviewExpr] = useState('*/30 * * * *')
+  const [cronPreviewExpr, setCronPreviewExpr] = useState('')
   const [cronValid, setCronValid] = useState(true)
   const [showCronHelper, setShowCronHelper] = useState(false)
 
@@ -146,6 +156,10 @@ export function SubscriptionsPage() {
     queryKey: queryKeys.subscriptions.run(selectedRunId ?? ''),
     queryFn: () => getSubscriptionRun(selectedRunId!),
     enabled: Boolean(selectedRunId),
+    refetchInterval: (query) => {
+      const st = query.state.data?.state
+      return st === 'pending' || st === 'running' ? 1200 : false
+    },
   })
 
   const lookupTmdbMutation = useMutation({
@@ -169,10 +183,16 @@ export function SubscriptionsPage() {
     setRuleResolution('any')
     setRuleFreeOnly(false)
     setRuleSeason('1')
+    setRuleEpisodesText('')
+    setRuleIncludeText('')
+    setRuleExcludeText('')
+    setRuleMinSizeGb('')
+    setRuleMaxSizeGb('')
+    setSelectedAccountIds(ptSites.map((s) => s.id))
     setRuleMinSeeders('1')
     setIntervalMinutes('30')
     setEnabled(true)
-    setCronPreviewExpr('*/30 * * * *')
+    setCronPreviewExpr('')
     setCronValid(true)
     setShowCronHelper(false)
     setEditorOpen(true)
@@ -189,48 +209,66 @@ export function SubscriptionsPage() {
     setRuleResolution(rec.rules?.resolution || 'any')
     setRuleFreeOnly(Boolean(rec.rules?.freeOnly))
     setRuleSeason(String(rec.rules?.season || 1))
+    setRuleEpisodesText(formatEpisodeList(rec.rules?.episodes))
+    setRuleIncludeText(formatKeywordList(rec.rules?.include))
+    setRuleExcludeText(formatKeywordList(rec.rules?.exclude))
+    setRuleMinSizeGb(bytesToGbInput(rec.rules?.minSize))
+    setRuleMaxSizeGb(bytesToGbInput(rec.rules?.maxSize))
+    setSelectedAccountIds(
+      rec.rules?.accountIds && rec.rules.accountIds.length > 0
+        ? rec.rules.accountIds
+        : ptSites.map((s) => s.id),
+    )
     setRuleMinSeeders(String(rec.rules?.minSeeders ?? 0))
     setIntervalMinutes(String(rec.intervalMinutes || 30))
     setEnabled(rec.enabled)
-    setCronPreviewExpr('*/30 * * * *')
+    const savedCron = (rec.cron || rec.rules?.cron || '').trim()
+    setCronPreviewExpr(savedCron)
     setCronValid(true)
-    setShowCronHelper(false)
+    setShowCronHelper(Boolean(savedCron))
     setEditorOpen(true)
+  }
+
+  const toggleAccountId = (id: string) => {
+    setSelectedAccountIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
   }
 
   const saveMutation = useMutation({
     mutationFn: async () => {
       const tmdbId = chosenMedia?.id ?? Number.parseInt(tmdbIdInput.trim(), 10)
-      if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
-        throw new Error('请先检索选择 TMDB 作品，或填写有效的 TMDB ID')
-      }
-      const mins = Math.max(5, Number.parseInt(intervalMinutes, 10) || 30)
-      const payload: SubscriptionUpsertInput = {
+      const mediaType: 'movie' | 'series' = (chosenMedia?.mediaType || tmdbType) === 'series' ? 'series' : 'movie'
+      const effectiveAccountIds =
+        selectedAccountIds.length > 0 ? selectedAccountIds : ptSites.length > 0 ? [] : []
+      const built = buildSubscriptionUpsertInput({
         tmdbId,
-        mediaType: chosenMedia?.mediaType || tmdbType,
+        mediaType,
+        titleFallback: chosenMedia?.title || tmdbQuery.trim(),
         enabled,
-        intervalMinutes: mins,
+        intervalMinutes: Number.parseInt(intervalMinutes, 10) || 30,
         source: editing?.source || 'search',
         revision: editing?.revision ?? 0,
-        rules: {
-          accountIds: ptSites.map((s) => s.id),
-          keyword: ruleKeyword.trim() || chosenMedia?.title || tmdbQuery.trim(),
-          resolution: ruleResolution === 'any' ? '' : ruleResolution,
-          freeOnly: ruleFreeOnly,
-          include: editing?.rules?.include ?? [],
-          exclude: editing?.rules?.exclude ?? [],
-          includeHistory: editing?.rules?.includeHistory ?? false,
-          minSize: editing?.rules?.minSize ?? 0,
-          maxSize: editing?.rules?.maxSize ?? 0,
-          minSeeders: Math.max(0, Number.parseInt(ruleMinSeeders, 10) || 0),
-          season: (chosenMedia?.mediaType || tmdbType) === 'series' ? Math.max(1, Number.parseInt(ruleSeason, 10) || 1) : 0,
-          episodes: editing?.rules?.episodes ?? [],
-        },
+        cron: showCronHelper ? cronPreviewExpr : cronPreviewExpr,
+        accountIds: effectiveAccountIds,
+        availableAccountCount: ptSites.length,
+        keyword: ruleKeyword,
+        resolution: ruleResolution,
+        freeOnly: ruleFreeOnly,
+        includeText: ruleIncludeText,
+        excludeText: ruleExcludeText,
+        minSizeGb: ruleMinSizeGb,
+        maxSizeGb: ruleMaxSizeGb,
+        minSeeders: Number.parseInt(ruleMinSeeders, 10) || 0,
+        season: Number.parseInt(ruleSeason, 10) || 1,
+        episodesText: ruleEpisodesText,
+        includeHistory: editing?.rules?.includeHistory ?? false,
+      })
+      if (built.error || !built.input) {
+        throw new Error(built.error ?? '订阅表单校验失败')
       }
       if (editing) {
-        return updateSubscription(editing.id, payload)
+        return updateSubscription(editing.id, built.input)
       }
-      return createSubscription(payload)
+      return createSubscription(built.input)
     },
     onSuccess: () => {
       setEditorOpen(false)
@@ -246,6 +284,7 @@ export function SubscriptionsPage() {
         mediaType: rec.media.mediaType,
         enabled: !rec.enabled,
         intervalMinutes: rec.intervalMinutes || 30,
+        cron: rec.cron || rec.rules?.cron || undefined,
         source: rec.source || 'search',
         revision: rec.revision,
         rules: rec.rules,
@@ -261,8 +300,11 @@ export function SubscriptionsPage() {
 
   const evaluateMutation = useMutation({
     mutationFn: ({ id, preview }: { id: string; preview: boolean }) => evaluateSubscription(id, preview),
-    onSuccess: (_data, vars) => {
+    onSuccess: (data, vars) => {
       invalidateAll()
+      if (vars.preview && data.id) {
+        setSelectedRunId(data.id)
+      }
       toast.success(vars.preview ? '规则预演已提交' : '已触发立即执行')
     },
     onError: (err) => {
@@ -397,9 +439,18 @@ export function SubscriptionsPage() {
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
                             <span>{rec.media?.mediaType === 'series' ? `剧集 · 第 ${rec.rules?.season || 1} 季` : '电影'}</span>
+                            {rec.rules?.episodes && rec.rules.episodes.length > 0 && (
+                              <span>集数 {formatEpisodeList(rec.rules.episodes)}</span>
+                            )}
                             {rec.rules?.resolution && <span>{rec.rules.resolution}</span>}
                             {rec.rules?.freeOnly && <span>仅免费</span>}
-                            <span>间隔 {rec.intervalMinutes || 30} 分钟</span>
+                            {rec.cron || rec.rules?.cron ? (
+                              <span className="font-mono text-foreground" data-testid={`sub-cron-${rec.id}`}>
+                                Cron {rec.cron || rec.rules?.cron}
+                              </span>
+                            ) : (
+                              <span>间隔 {rec.intervalMinutes || 30} 分钟</span>
+                            )}
                             <span>
                               下次执行：
                               {rec.nextRunAt === null
@@ -419,7 +470,25 @@ export function SubscriptionsPage() {
                           <AsyncActionButton
                             size="sm"
                             variant="outline"
-                            pending={evaluateMutation.isPending && evaluateMutation.variables?.id === rec.id}
+                            pending={
+                              evaluateMutation.isPending &&
+                              evaluateMutation.variables?.id === rec.id &&
+                              evaluateMutation.variables?.preview === true
+                            }
+                            pendingLabel="预演中..."
+                            onClick={() => evaluateMutation.mutate({ id: rec.id, preview: true })}
+                          >
+                            <FlaskConical className="h-3.5 w-3.5" />
+                            规则预演
+                          </AsyncActionButton>
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={
+                              evaluateMutation.isPending &&
+                              evaluateMutation.variables?.id === rec.id &&
+                              evaluateMutation.variables?.preview === false
+                            }
                             pendingLabel="执行中..."
                             onClick={() => evaluateMutation.mutate({ id: rec.id, preview: false })}
                           >
@@ -686,17 +755,130 @@ export function SubscriptionsPage() {
                 />
               </div>
               {(chosenMedia?.mediaType || tmdbType) === 'series' && (
-                <div className="space-y-1.5">
-                  <label htmlFor="sub-season" className="text-xs font-medium text-muted-foreground">
-                    追更季数
-                  </label>
-                  <Input
-                    id="sub-season"
-                    type="number"
-                    min={1}
-                    value={ruleSeason}
-                    onChange={(e) => setRuleSeason(e.target.value)}
-                  />
+                <>
+                  <div className="space-y-1.5">
+                    <label htmlFor="sub-season" className="text-xs font-medium text-muted-foreground">
+                      追更季数
+                    </label>
+                    <Input
+                      id="sub-season"
+                      type="number"
+                      min={1}
+                      value={ruleSeason}
+                      onChange={(e) => setRuleSeason(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="sub-episodes" className="text-xs font-medium text-muted-foreground">
+                      目标集数（留空表示整季）
+                    </label>
+                    <Input
+                      id="sub-episodes"
+                      value={ruleEpisodesText}
+                      onChange={(e) => setRuleEpisodesText(e.target.value)}
+                      placeholder="如 1-6, 8"
+                    />
+                  </div>
+                </>
+              )}
+              <div className="space-y-1.5">
+                <label htmlFor="sub-include" className="text-xs font-medium text-muted-foreground">
+                  包含关键词（逗号或换行分隔）
+                </label>
+                <Input
+                  id="sub-include"
+                  value={ruleIncludeText}
+                  onChange={(e) => setRuleIncludeText(e.target.value)}
+                  placeholder="如 HDR, Atmos"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="sub-exclude" className="text-xs font-medium text-muted-foreground">
+                  排除关键词（逗号或换行分隔）
+                </label>
+                <Input
+                  id="sub-exclude"
+                  value={ruleExcludeText}
+                  onChange={(e) => setRuleExcludeText(e.target.value)}
+                  placeholder="如 CAM, TC"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="sub-min-size" className="text-xs font-medium text-muted-foreground">
+                  最小体积（GB，留空不限）
+                </label>
+                <Input
+                  id="sub-min-size"
+                  type="number"
+                  min={0}
+                  step="0.1"
+                  value={ruleMinSizeGb}
+                  onChange={(e) => setRuleMinSizeGb(e.target.value)}
+                  placeholder="如 2"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="sub-max-size" className="text-xs font-medium text-muted-foreground">
+                  最大体积（GB，留空不限）
+                </label>
+                <Input
+                  id="sub-max-size"
+                  type="number"
+                  min={0}
+                  step="0.1"
+                  value={ruleMaxSizeGb}
+                  onChange={(e) => setRuleMaxSizeGb(e.target.value)}
+                  placeholder="如 60"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-border p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">监控 PT 站点（{selectedAccountIds.length} / {ptSites.length}）</span>
+                {ptSites.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="text-primary underline cursor-pointer"
+                      onClick={() => setSelectedAccountIds(ptSites.map((s) => s.id))}
+                    >
+                      全选
+                    </button>
+                    <button
+                      type="button"
+                      className="text-muted-foreground underline cursor-pointer"
+                      onClick={() => setSelectedAccountIds([])}
+                    >
+                      清空
+                    </button>
+                  </div>
+                )}
+              </div>
+              {ptSites.length === 0 ? (
+                <p className="text-muted-foreground">暂无已启用的 PT 站点，请先在「站点」页添加并启用站点。</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {ptSites.map((site) => {
+                    const checked = selectedAccountIds.includes(site.id)
+                    return (
+                      <label
+                        key={site.id}
+                        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 cursor-pointer ${
+                          checked ? 'border-primary bg-[var(--accent-soft)] text-foreground' : 'border-border text-muted-foreground'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleAccountId(site.id)}
+                          aria-label={`选择站点 ${site.name}`}
+                          className="h-3.5 w-3.5 accent-primary"
+                        />
+                        <span>{site.name}</span>
+                      </label>
+                    )
+                  })}
                 </div>
               )}
             </div>
@@ -718,13 +900,36 @@ export function SubscriptionsPage() {
             </div>
 
             <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => setShowCronHelper((v) => !v)}
-                className="text-xs font-medium text-primary underline cursor-pointer"
-              >
-                {showCronHelper ? '收起 Cron 调度时间校验' : '展开 Cron 调度时间预设与校验'}
-              </button>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCronHelper((v) => {
+                      const next = !v
+                      if (next && !cronPreviewExpr.trim()) {
+                        setCronPreviewExpr('*/30 * * * *')
+                      }
+                      return next
+                    })
+                  }}
+                  className="text-xs font-medium text-primary underline cursor-pointer"
+                >
+                  {showCronHelper ? '收起 Cron 调度时间校验' : '展开 Cron 调度时间预设与校验'}
+                </button>
+                {cronPreviewExpr.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCronPreviewExpr('')
+                      setCronValid(true)
+                      setShowCronHelper(false)
+                    }}
+                    className="text-xs text-muted-foreground underline cursor-pointer"
+                  >
+                    清除自定义 Cron（改用全局默认）
+                  </button>
+                )}
+              </div>
               {showCronHelper && (
                 <CronScheduleField
                   label="订阅调度时间"
@@ -757,8 +962,19 @@ export function SubscriptionsPage() {
       <Dialog open={Boolean(selectedRunId)} onOpenChange={(o) => !o && setSelectedRunId(null)}>
         <DialogContent className="max-w-[600px]">
           <DialogHeader>
-            <DialogTitle>订阅运行决策明细</DialogTitle>
-            <DialogDescription>展示本次检索命中的资源及逐条规则筛选结论。</DialogDescription>
+            <DialogTitle className="flex items-center gap-2">
+              <span>{runDetailQuery.data?.preview ? '规则预演结果' : '订阅运行决策明细'}</span>
+              {runDetailQuery.data?.state && (
+                <Badge variant={runStateBadge(runDetailQuery.data.state).variant}>
+                  {runStateBadge(runDetailQuery.data.state).label}
+                </Badge>
+              )}
+            </DialogTitle>
+            <DialogDescription>
+              {runDetailQuery.data?.preview
+                ? '规则预演仅校验站点检索与规则匹配结果，不会创建下载任务。'
+                : '展示本次检索命中的资源及逐条规则筛选结论。'}
+            </DialogDescription>
           </DialogHeader>
           <DialogBody>
             {runDetailQuery.isLoading ? (
@@ -766,16 +982,26 @@ export function SubscriptionsPage() {
             ) : runDetailQuery.isError ? (
               <ErrorState title="读取运行明细失败" error={runDetailQuery.error} />
             ) : (runDetailQuery.data?.decisions?.length ?? 0) === 0 ? (
-              <div className="rounded-xl border border-border bg-secondary/40 p-4 text-center text-xs text-muted-foreground">
-                本次运行未产生资源决策记录。
+              <div
+                className="rounded-xl border border-border bg-secondary/40 p-4 text-center text-xs text-muted-foreground"
+                data-testid="subscription-run-empty"
+              >
+                {runDetailQuery.data?.state === 'pending' || runDetailQuery.data?.state === 'running'
+                  ? '规则预演正在后台执行，结果将自动刷新...'
+                  : '本次运行已完成，未产生资源决策记录。'}
               </div>
             ) : (
-              <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-xl border border-border">
+              <div
+                className="max-h-72 divide-y divide-border overflow-y-auto rounded-xl border border-border"
+                data-testid="subscription-run-decisions"
+              >
                 {(runDetailQuery.data?.decisions ?? []).map((d) => (
                   <div key={d.id} className="space-y-1 px-3.5 py-2.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-foreground break-words">{d.title}</span>
-                      <Badge variant={d.action === 'download' ? 'success' : 'secondary'}>{d.action}</Badge>
+                      <Badge variant={d.action === 'download' || d.action === 'would_download' ? 'success' : 'secondary'}>
+                        {d.action}
+                      </Badge>
                     </div>
                     {d.reasons && d.reasons.length > 0 && (
                       <div className="text-muted-foreground">{d.reasons.join('；')}</div>

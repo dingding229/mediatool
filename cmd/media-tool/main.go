@@ -501,6 +501,9 @@ func runWorker(ctx context.Context, c config.Config, db *pgxpool.Pool, manager *
 					if err := (manualdownloads.Engine{DB: db, Connections: manager}).Sync(check); err != nil {
 						logger.Warn("manual download sync failed", "module", "downloads", "error", err)
 					}
+					if err := downloader.ReconcileVerifiedTransfers(check); err != nil {
+						logger.Warn("verified transfer reconciliation unavailable", "error", err)
+					}
 					if err := downloader.ScheduleCleanup(check); err != nil {
 						logger.Warn("cleanup scheduling unavailable", "error", err)
 					}

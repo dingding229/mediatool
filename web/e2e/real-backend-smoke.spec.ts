@@ -102,10 +102,13 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
       await expect(page.getByText('目录读取失败')).toHaveCount(0)
     }
 
-    // 9) 播放服务（/playback）— 真实读取服务设置、创建并删除真实媒体用户、添加并移除真实 IP 封禁
+    // 9) 播放服务（/playback）— 真实读取服务设置、在线会话渲染、创建并删除真实媒体用户、添加并移除真实 IP 封禁
     await page.goto('/playback?tab=settings')
     await expect(page.getByRole('heading', { level: 1, name: '播放服务' })).toBeVisible()
     await expect(page.getByText('监听端口', { exact: true })).toBeVisible()
+
+    await page.getByRole('tab', { name: /在线会话/ }).click()
+    await expect(page.getByTestId('playback-sessions-card')).toBeVisible()
 
     await page.getByRole('tab', { name: /媒体用户/ }).click()
     await page.getByRole('button', { name: '新建媒体用户' }).first().click()
@@ -200,6 +203,16 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await expect(counterBtn).toBeVisible()
     await counterBtn.click()
     await expect(page.getByRole('button', { name: '交互 1' })).toBeVisible()
+    // S10: 插件配置表单保存 -> 刷新回读 + 手动执行并显示结果
+    const greetingInput = page.getByLabel('问候语')
+    await expect(greetingInput).toBeVisible()
+    await greetingInput.fill('Hello S10')
+    await page.getByRole('button', { name: '保存配置' }).click()
+    await expect(page.getByText('插件配置已保存')).toBeVisible()
+    await page.reload()
+    await expect(page.getByLabel('问候语')).toHaveValue('Hello S10')
+    await page.getByRole('button', { name: '立即执行' }).first().click()
+    await expect(page.getByTestId('plugin-run-output')).toBeVisible()
     // S1-08: 卸载后自动跳回 /plugins?tab=installed，不进入 404
     await page.getByRole('button', { name: '卸载插件' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认卸载' }).click()
