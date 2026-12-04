@@ -438,18 +438,52 @@ export function splitTrendSegments(
   return segments
 }
 
+export interface BackupStateMeta {
+  label: string
+  variant: 'success' | 'warning' | 'info' | 'destructive' | 'secondary'
+  inProgress: boolean
+}
+
+export function backupStateMeta(state?: string | null, completedAt?: string | null): BackupStateMeta {
+  const s = (state ?? '').toLowerCase()
+  if (s === 'pending' || s === 'queued') {
+    return { label: '排队中', variant: 'warning', inProgress: true }
+  }
+  if (s === 'running' || s === 'in_progress' || s === 'backing_up') {
+    return { label: '备份中', variant: 'info', inProgress: true }
+  }
+  if (s === 'failed' || s === 'error') {
+    return { label: '失败', variant: 'destructive', inProgress: false }
+  }
+  if (completedAt || s === 'succeeded' || s === 'verified' || s === 'completed') {
+    return { label: '已校验归档', variant: 'success', inProgress: false }
+  }
+  return { label: '处理中', variant: 'warning', inProgress: true }
+}
+
+export function formatOpsLocalTime(iso?: string | null): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
 /**
- * Protects pinned backups and the latest verified rollback backup from deletion.
+ * Protects in-progress backups, pinned backups, and the latest verified rollback backup from deletion.
  */
 export function backupDeleteGuard(
-  target: { id: string; pinned?: boolean; state?: string; createdAt?: string },
-  allBackups: Array<{ id: string; pinned?: boolean; state?: string; createdAt?: string }>,
+  target: { id: string; pinned?: boolean; state?: string; completedAt?: string | null; createdAt?: string },
+  allBackups: Array<{ id: string; pinned?: boolean; state?: string; completedAt?: string | null; createdAt?: string }>,
 ): { allowed: boolean; reason: string } {
+  if (backupStateMeta(target.state, target.completedAt).inProgress) {
+    return { allowed: false, reason: '备份正在进行中，完成后方可删除' }
+  }
   if (target.pinned) {
     return { allowed: false, reason: '已固定（Pin）的备份受保护，请先取消固定后再删除' }
   }
   const verified = allBackups
-    .filter((b) => b.state === 'succeeded' || b.state === 'verified')
+    .filter((b) => b.state === 'succeeded' || b.state === 'verified' || Boolean(b.completedAt))
     .sort((a, b) => Date.parse(b.createdAt ?? '') - Date.parse(a.createdAt ?? ''))
   if (verified.length > 0 && verified[0].id === target.id) {
     return { allowed: false, reason: '最近的已校验回滚备份不可删除，以保留安全回滚基线' }

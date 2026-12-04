@@ -32,7 +32,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
-import { mapOnboardingSteps } from '@/pages/dashboard/onboarding'
+import { evaluateDependencyStatus, mapOnboardingSteps } from '@/pages/dashboard/onboarding'
 import { useUIPrefs } from '@/stores/ui-prefs'
 
 function formatBytes(bytes?: number): string {
@@ -145,7 +145,8 @@ export function DashboardPage() {
   }
 
   const summary = summaryQuery.data
-  const onboarding = mapOnboardingSteps(summary)
+  const conns = connectionsQuery.data ?? []
+  const onboarding = mapOnboardingSteps(summary, conns)
   const guideExpanded = manualGuideExpanded ?? !onboarding.complete
 
   const recentMedia = recentMediaQuery.data ?? []
@@ -153,10 +154,9 @@ export function DashboardPage() {
   const heroGradient = POSTER_GRADIENTS[heroIdx % POSTER_GRADIENTS.length]!
   const heroImages = resolveHeroImages(heroWork, failedImageUrls)
 
-  const conns = connectionsQuery.data ?? []
-  const hasEnabled = (kinds: string[]) => conns.some((c) => kinds.includes(c.kind) && c.enabled)
-  const hasError = (kinds: string[]) =>
-    conns.some((c) => kinds.includes(c.kind) && c.enabled && c.lastCheckState === 'failed')
+  const storageDep = evaluateDependencyStatus(conns, ['open115', 'clouddrive2'])
+  const downloaderDep = evaluateDependencyStatus(conns, ['qbittorrent'])
+  const tmdbDep = evaluateDependencyStatus(conns, ['tmdb'])
 
   const strmReadyItem = (readinessQuery.data ?? []).find((r) =>
     r.key.toLowerCase().includes('strm'),
@@ -164,52 +164,46 @@ export function DashboardPage() {
 
   const dependencyCards = [
     {
+      key: 'storage',
       name: '存储（115 / CD2）',
-      status: hasError(['open115', 'clouddrive2'])
-        ? '连接异常'
-        : hasEnabled(['open115', 'clouddrive2'])
-          ? '已配置'
-          : '待配置',
-      variant: hasError(['open115', 'clouddrive2'])
-        ? ('destructive' as const)
-        : hasEnabled(['open115', 'clouddrive2'])
-          ? ('success' as const)
-          : ('warning' as const),
-      detail: hasEnabled(['open115', 'clouddrive2'])
+      status: storageDep.status,
+      variant: storageDep.variant,
+      detail: storageDep.done
         ? '云端存储已启用，支持目录浏览与 302 播放'
-        : '尚未启用 115 授权或 CloudDrive2 连接',
+        : storageDep.status === '连接异常'
+          ? '存储连接最近一次健康检查失败，请核查授权与网络'
+          : '尚未启用 115 授权或 CloudDrive2 连接',
       to: '/connections',
       tab: 'storage',
     },
     {
+      key: 'downloader',
       name: '下载器',
-      status: hasError(['qbittorrent']) ? '连接异常' : hasEnabled(['qbittorrent']) ? '已配置' : '待配置',
-      variant: hasError(['qbittorrent'])
-        ? ('destructive' as const)
-        : hasEnabled(['qbittorrent'])
-          ? ('success' as const)
-          : ('warning' as const),
-      detail: hasEnabled(['qbittorrent'])
+      status: downloaderDep.status,
+      variant: downloaderDep.variant,
+      detail: downloaderDep.done
         ? '可接收搜索与订阅自动投递下载任务'
-        : '配置 qBittorrent 后可一键投递资源',
+        : downloaderDep.status === '连接异常'
+          ? '下载器连接最近一次健康检查失败，请核查地址与凭据'
+          : '配置 qBittorrent 后可一键投递资源',
       to: '/connections',
       tab: 'downloader',
     },
     {
+      key: 'tmdb',
       name: 'TMDB 元数据',
-      status: hasError(['tmdb']) ? '连接异常' : hasEnabled(['tmdb']) ? '已配置' : '待配置',
-      variant: hasError(['tmdb'])
-        ? ('destructive' as const)
-        : hasEnabled(['tmdb'])
-          ? ('success' as const)
-          : ('warning' as const),
-      detail: hasEnabled(['tmdb'])
+      status: tmdbDep.status,
+      variant: tmdbDep.variant,
+      detail: tmdbDep.done
         ? '用于自动匹配海报、季集信息与目录分类'
-        : '填写 TMDB 密钥以启用自动刮削与识别',
+        : tmdbDep.status === '连接异常'
+          ? 'TMDB 连接最近一次健康检查失败，请核查密钥与代理'
+          : '填写 TMDB 密钥以启用自动刮削与识别',
       to: '/connections',
       tab: 'aux',
     },
     {
+      key: 'strm',
       name: 'STRM 播放入口',
       status: strmReadyItem?.ready ? '已就绪' : '可调整',
       variant: strmReadyItem?.ready ? ('info' as const) : ('secondary' as const),
@@ -358,7 +352,10 @@ export function DashboardPage() {
             </div>
 
             {recentMedia.length > 0 && (
-              <div className="flex items-center gap-2.5 overflow-x-auto pb-0.5">
+              <div
+                data-testid="dashboard-hero-posters"
+                className="scrollbar-none flex shrink-0 items-center gap-2.5 overflow-x-auto px-1 py-1"
+              >
                 {recentMedia.slice(0, 4).map((w, idx) => {
                   const posterSrc = w.poster && !failedImageUrls.has(w.poster) ? w.poster : undefined
                   return (
@@ -480,6 +477,7 @@ export function DashboardPage() {
                 <button
                   key={step.key}
                   type="button"
+                  data-testid={`onboarding-step-${step.key}`}
                   onClick={() => go(step.to, step.tab)}
                   className="flex flex-col justify-between rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-primary/45 cursor-pointer"
                 >
@@ -509,7 +507,7 @@ export function DashboardPage() {
       {/* 核心依赖状态卡片（手机端两列） */}
       <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
         {dependencyCards.map((item) => (
-          <Card key={item.name} className="flex flex-col justify-between">
+          <Card key={item.name} data-testid={`dependency-card-${item.key}`} className="flex flex-col justify-between">
             <CardHeader className="p-4 pb-2 sm:p-5 sm:pb-2">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <CardTitle className="text-sm">{item.name}</CardTitle>

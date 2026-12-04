@@ -30,21 +30,21 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		pendingTransfers, manualDownloads            int
 	)
 
-	_ = a.Deps.DB.QueryRow(ctx, `SELECT
-		EXISTS(SELECT 1 FROM integrations WHERE kind IN ('open115','clouddrive2') AND enabled),
-		EXISTS(SELECT 1 FROM integrations WHERE kind='qbittorrent' AND enabled),
-		EXISTS(SELECT 1 FROM integrations WHERE kind='tmdb' AND enabled),
-		EXISTS(SELECT 1 FROM integrations WHERE kind='ptsite' AND enabled),
+	err := a.Deps.DB.QueryRow(ctx, `SELECT
+		EXISTS(SELECT 1 FROM integrations WHERE kind IN ('open115','clouddrive2') AND enabled AND last_check_state <> 'failed'),
+		EXISTS(SELECT 1 FROM integrations WHERE kind='qbittorrent' AND enabled AND last_check_state <> 'failed'),
+		EXISTS(SELECT 1 FROM integrations WHERE kind='tmdb' AND enabled AND last_check_state <> 'failed'),
+		EXISTS(SELECT 1 FROM site_definitions) AND EXISTS(SELECT 1 FROM integrations WHERE kind='ptsite' AND enabled AND last_check_state <> 'failed'),
 		(SELECT count(*) FROM integrations WHERE kind='ptsite'),
 		(SELECT count(*) FROM subscriptions),
 		(SELECT count(*) FROM download_tasks),
 		(SELECT count(*) FROM media_assets),
 		(SELECT count(*) FROM search_runs WHERE created_at >= date_trunc('day', now())),
 		(SELECT count(*) FROM jobs WHERE state='failed'),
-		(SELECT count(*) FROM media_candidates WHERE state='needs_confirmation'),
-		(SELECT count(*) FROM ops_alerts WHERE acked_at IS NULL),
+		(SELECT count(*) FROM library_candidates WHERE state IN ('pending','needs_output_reconciliation','needs_confirmation')),
+		(SELECT count(*) FROM ops_alerts WHERE state='active' AND acknowledged_at IS NULL),
 		(SELECT count(*) FROM transfer_tasks WHERE state IN ('queued','running','failed','needs_action')),
-		(SELECT count(*) FROM manual_downloads WHERE state IN ('queued','downloading','needs_action'))
+		(SELECT count(*) FROM manual_download_tasks WHERE state IN ('queued','downloading','needs_action'))
 	`).Scan(
 		&hasStorage, &hasDownloader, &hasTMDB, &hasSites,
 		&sitesCount, &subsCount, &downloadsCount,
@@ -52,6 +52,10 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		&failedJobs, &pendingCandidates, &activeAlerts,
 		&pendingTransfers, &manualDownloads,
 	)
+	if err != nil {
+		fail(w, 503, "dashboard_unavailable", "读取首页运行摘要失败")
+		return
+	}
 
 	hasClassification := false
 	if policy, err := (classification.Repository{DB: a.Deps.DB}).Get(ctx); err == nil && len(policy.Value.Groups) > 0 {

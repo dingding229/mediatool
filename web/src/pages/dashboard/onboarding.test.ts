@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { mapOnboardingSteps } from './onboarding'
+import { evaluateDependencyStatus, mapOnboardingSteps } from './onboarding'
 
-describe('Dashboard onboarding step mapper (S1-01)', () => {
+describe('Dashboard onboarding step mapper (S1-01 / S12)', () => {
   it('maps unconfigured summary to 0/5 incomplete with exact target routes', () => {
     const res = mapOnboardingSteps(null)
     expect(res.completed).toBe(0)
@@ -14,6 +14,32 @@ describe('Dashboard onboarding step mapper (S1-01)', () => {
       { key: 'sites', to: '/sites', tab: 'templates' },
       { key: 'classification', to: '/settings', tab: 'naming' },
     ])
+  })
+
+  it('evaluates dependency card status consistently with backend onboarding rules', () => {
+    expect(evaluateDependencyStatus([], ['open115', 'clouddrive2'])).toEqual({
+      done: false,
+      status: '待配置',
+      variant: 'warning',
+    })
+    expect(
+      evaluateDependencyStatus([{ kind: 'open115', enabled: false, lastCheckState: 'ready' }], ['open115']),
+    ).toEqual({ done: false, status: '待配置', variant: 'warning' })
+    expect(
+      evaluateDependencyStatus([{ kind: 'qbittorrent', enabled: true, lastCheckState: 'failed' }], ['qbittorrent']),
+    ).toEqual({ done: false, status: '连接异常', variant: 'destructive' })
+    expect(
+      evaluateDependencyStatus([{ kind: 'tmdb', enabled: true, lastCheckState: 'ready' }], ['tmdb']),
+    ).toEqual({ done: true, status: '已配置', variant: 'success' })
+    // Fallback when summary is null uses live connection health
+    const fallback = mapOnboardingSteps(null, [
+      { kind: 'open115', enabled: true, lastCheckState: 'ready' },
+      { kind: 'qbittorrent', enabled: true, lastCheckState: 'failed' },
+      { kind: 'tmdb', enabled: true, lastCheckState: 'unchecked' },
+    ])
+    expect(fallback.steps.find((s) => s.key === 'storage')?.done).toBe(true)
+    expect(fallback.steps.find((s) => s.key === 'downloader')?.done).toBe(false)
+    expect(fallback.steps.find((s) => s.key === 'tmdb')?.done).toBe(true)
   })
 
   it('maps partial and fully completed summaries accurately', () => {

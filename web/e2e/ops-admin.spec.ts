@@ -236,11 +236,20 @@ test.describe('S4 Batch 5 System Admin E2E (Sites / Plugins / Ops / Settings)', 
       }),
     )
 
-    // 首页横幅：显示真实 backdrop 与右侧海报缩略图
+    // 首页横幅：显示真实 backdrop 与右侧海报缩略图，且 1440 下海报条无可见滚动条也不溢出（S12）
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/dashboard')
     await expect(page.getByTestId('dashboard-hero-bg')).toBeVisible()
     await expect(page.getByTestId('dashboard-hero-poster').first()).toBeVisible()
+    const posterStrip = page.getByTestId('dashboard-hero-posters')
+    await expect(posterStrip).toHaveClass(/scrollbar-none/)
+    const stripMetrics = await posterStrip.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      scrollbarWidth: getComputedStyle(el).scrollbarWidth,
+    }))
+    expect(stripMetrics.scrollWidth).toBeLessThanOrEqual(stripMetrics.clientWidth + 1)
+    expect(stripMetrics.scrollbarWidth).toBe('none')
 
     // 媒体库列数校验：1440 => 8 列，1280 => 7 列，375 => 3 列
     await page.goto('/library')

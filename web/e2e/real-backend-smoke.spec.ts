@@ -31,6 +31,31 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await page.getByLabel('本程序对应目录').fill(process.env.E2E_FILE_ROOT || '/tmp')
     await page.getByRole('button', { name: '保存连接' }).click()
     await expect(page.getByText('Smoke-Downloader')).toBeVisible()
+
+    // S12: 回到首页 1440 验证「开始配置工作台」与下方状态卡一致（downloader 均为 已完成/已配置）且海报条无可见滚动条
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/dashboard')
+    await expect(page.getByTestId('dependency-card-downloader')).toContainText('已配置')
+    const dlStep = page.getByTestId('onboarding-step-downloader')
+    if (await dlStep.isVisible().catch(() => false)) {
+      await expect(dlStep).toContainText('已完成')
+    }
+    for (const k of ['storage', 'downloader', 'tmdb'] as const) {
+      const cardText = (await page.getByTestId(`dependency-card-${k}`).textContent()) ?? ''
+      const stepEl = page.getByTestId(`onboarding-step-${k}`)
+      if (await stepEl.isVisible().catch(() => false)) {
+        const expected = cardText.includes('已配置') ? '已完成' : '待配置'
+        await expect(stepEl).toContainText(expected)
+      }
+    }
+    const heroPosters = page.getByTestId('dashboard-hero-posters')
+    if (await heroPosters.isVisible().catch(() => false)) {
+      await expect(heroPosters).toHaveClass(/scrollbar-none/)
+      const hasOverflow = await heroPosters.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
+      expect(hasOverflow).toBe(false)
+    }
+
+    await page.goto('/connections?tab=downloader')
     await page.locator('.mt-card', { hasText: 'Smoke-Downloader' }).getByRole('button', { name: '删除' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click()
     await expect(page.getByText('Smoke-Downloader')).toHaveCount(0)

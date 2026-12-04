@@ -1,5 +1,35 @@
 import type { DashboardSummary, OnboardingStepKey } from '@/api/system'
 
+export interface ConnectionHealthLike {
+  kind: string
+  enabled: boolean
+  lastCheckState?: string | null
+}
+
+export interface DependencyCardStatus {
+  done: boolean
+  status: '已配置' | '连接异常' | '待配置'
+  variant: 'success' | 'destructive' | 'warning'
+}
+
+/**
+ * Single source of truth for core dependency health on Dashboard, matching
+ * backend dashboard_summary.go (`enabled AND last_check_state <> 'failed'`).
+ */
+export function evaluateDependencyStatus(
+  connections: ReadonlyArray<ConnectionHealthLike>,
+  kinds: ReadonlyArray<string>,
+): DependencyCardStatus {
+  const matched = connections.filter((c) => kinds.includes(c.kind) && c.enabled)
+  if (matched.some((c) => c.lastCheckState !== 'failed')) {
+    return { done: true, status: '已配置', variant: 'success' }
+  }
+  if (matched.length > 0) {
+    return { done: false, status: '连接异常', variant: 'destructive' }
+  }
+  return { done: false, status: '待配置', variant: 'warning' }
+}
+
 export interface OnboardingStepView {
   key: OnboardingStepKey
   order: number
@@ -53,15 +83,26 @@ const STEP_META: Record<
 
 const ORDERED_KEYS: OnboardingStepKey[] = ['storage', 'downloader', 'tmdb', 'sites', 'classification']
 
-export function mapOnboardingSteps(summary?: DashboardSummary | null): {
+export function mapOnboardingSteps(
+  summary?: DashboardSummary | null,
+  connections?: ReadonlyArray<ConnectionHealthLike>,
+): {
   steps: OnboardingStepView[]
   completed: number
   total: number
   complete: boolean
 } {
   const doneByKey = new Map<OnboardingStepKey, boolean>()
-  for (const s of summary?.onboarding?.steps ?? []) {
+  const summarySteps = summary?.onboarding?.steps ?? []
+  for (const s of summarySteps) {
     doneByKey.set(s.key, Boolean(s.done))
+  }
+
+  // Fallback to live connection health only when summary has not loaded yet
+  if (summarySteps.length === 0 && connections && connections.length > 0) {
+    doneByKey.set('storage', evaluateDependencyStatus(connections, ['open115', 'clouddrive2']).done)
+    doneByKey.set('downloader', evaluateDependencyStatus(connections, ['qbittorrent']).done)
+    doneByKey.set('tmdb', evaluateDependencyStatus(connections, ['tmdb']).done)
   }
 
   const steps: OnboardingStepView[] = ORDERED_KEYS.map((key) => {
@@ -79,6 +120,6 @@ export function mapOnboardingSteps(summary?: DashboardSummary | null): {
 
   const completed = steps.filter((s) => s.done).length
   const total = steps.length
-  const complete = Boolean(summary?.onboarding?.complete) || (total > 0 && completed === total)
+  const complete = total > 0 && completed === total
   return { steps, completed, total, complete }
 }

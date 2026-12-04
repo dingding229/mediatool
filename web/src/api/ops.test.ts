@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   backupDeleteGuard,
+  backupStateMeta,
+  formatOpsLocalTime,
   matchesConfirmPhrase,
   normalizeTrendRows,
   splitTrendSegments,
@@ -39,15 +41,28 @@ describe('Ops trends & backup lifecycle helpers (S11)', () => {
     expect(segs[1][0].value).toBe(45)
   })
 
-  it('guards pinned backups and latest verified rollback backup from deletion', () => {
+  it('guards in-progress, pinned, and latest verified rollback backups from deletion (S11 / S12)', () => {
     const backups = [
+      { id: 'b-pending', pinned: false, state: 'pending', createdAt: '2026-12-04T04:00:00Z' },
       { id: 'b-pinned', pinned: true, state: 'verified', createdAt: '2026-12-04T01:00:00Z' },
       { id: 'b-latest-ok', pinned: false, state: 'verified', createdAt: '2026-12-04T03:00:00Z' },
       { id: 'b-older-ok', pinned: false, state: 'verified', createdAt: '2026-12-04T02:00:00Z' },
     ]
     expect(backupDeleteGuard(backups[0], backups).allowed).toBe(false)
     expect(backupDeleteGuard(backups[1], backups).allowed).toBe(false)
-    expect(backupDeleteGuard(backups[2], backups).allowed).toBe(true)
+    expect(backupDeleteGuard(backups[2], backups).allowed).toBe(false)
+    expect(backupDeleteGuard(backups[3], backups).allowed).toBe(true)
+
+    expect(backupStateMeta('pending', null)).toEqual({ label: '排队中', variant: 'warning', inProgress: true })
+    expect(backupStateMeta('running', null)).toEqual({ label: '备份中', variant: 'info', inProgress: true })
+    expect(backupStateMeta('failed', null)).toEqual({ label: '失败', variant: 'destructive', inProgress: false })
+    expect(backupStateMeta('succeeded', '2026-12-04T03:00:00Z')).toEqual({
+      label: '已校验归档',
+      variant: 'success',
+      inProgress: false,
+    })
+    expect(formatOpsLocalTime('2026-12-04T15:42:11.073749+08:00')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+    expect(formatOpsLocalTime(null)).toBe('—')
   })
 
   it('requires exact non-empty confirmation phrase match for web restore', () => {

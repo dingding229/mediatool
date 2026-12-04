@@ -24,6 +24,7 @@ import {
   acknowledgeOpsAlert,
   approveOpsRequest,
   backupDeleteGuard,
+  backupStateMeta,
   cancelOpsRequest,
   clearCacheKind,
   clearLogs,
@@ -34,6 +35,7 @@ import {
   describeRestoreState,
   drillOpsBackup,
   executeWebRestore,
+  formatOpsLocalTime,
   getCacheItemDetail,
   getJobDetail,
   getLogsSummary,
@@ -59,6 +61,7 @@ import {
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { CronScheduleField } from '@/components/common/CronScheduleField'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
 import { TrendLineChart } from '@/components/ops/TrendLineChart'
@@ -128,6 +131,7 @@ export function OpsPage() {
   // Backup / Policy / Web Restore / Maintenance Requests state (S11)
   const [deleteBackupTarget, setDeleteBackupTarget] = useState<string | null>(null)
   const [policyBackupCron, setPolicyBackupCron] = useState('0 3 * * *')
+  const [policyCronValid, setPolicyCronValid] = useState(true)
   const [policyKeepCount, setPolicyKeepCount] = useState('7')
   const [policyDiskWarnGb, setPolicyDiskWarnGb] = useState('10')
   const [policyMemWarnPct, setPolicyMemWarnPct] = useState('85')
@@ -750,18 +754,17 @@ export function OpsPage() {
                     <div className="divide-y divide-border rounded-xl border border-border" data-testid="ops-backups-list">
                       {backups.map((b) => {
                         const delGuard = backupDeleteGuard(b, backups)
+                        const stateMeta = backupStateMeta(b.state, b.completedAt)
                         return (
                           <div key={b.id} data-testid="ops-backup-row" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
                             <div className="space-y-0.5">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-mono font-medium text-foreground">{b.id}</span>
-                                <Badge variant={b.completedAt ? 'success' : 'warning'}>
-                                  {b.completedAt ? '已校验归档' : b.state || '生成中'}
-                                </Badge>
+                                <Badge variant={stateMeta.variant}>{stateMeta.label}</Badge>
                                 {b.pinned && <Badge variant="info">已固定</Badge>}
                               </div>
                               <div className="text-muted-foreground tabular-nums">
-                                {formatBytes(b.bytes)} · {b.createdAt}
+                                {formatBytes(b.bytes)} · {formatOpsLocalTime(b.createdAt)}
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -818,61 +821,59 @@ export function OpsPage() {
                   </div>
                   <AsyncActionButton
                     size="sm"
+                    disabled={!policyBackupCron.trim() || !policyCronValid}
                     pending={savePolicyMutation.isPending}
                     onClick={() => savePolicyMutation.mutate()}
                   >
                     保存维护策略
                   </AsyncActionButton>
                 </CardHeader>
-                <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="space-y-1">
-                    <label htmlFor="ops-policy-cron" className="text-xs font-medium text-muted-foreground">
-                      自动备份 Cron
-                    </label>
-                    <Input
-                      id="ops-policy-cron"
-                      value={policyBackupCron}
-                      onChange={(e) => setPolicyBackupCron(e.target.value)}
-                      placeholder="0 3 * * *"
-                      className="font-mono text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label htmlFor="ops-policy-keep" className="text-xs font-medium text-muted-foreground">
-                      备份保留份数
-                    </label>
-                    <Input
-                      id="ops-policy-keep"
-                      type="number"
-                      min={1}
-                      value={policyKeepCount}
-                      onChange={(e) => setPolicyKeepCount(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label htmlFor="ops-policy-disk" className="text-xs font-medium text-muted-foreground">
-                      磁盘告警阈值（GiB）
-                    </label>
-                    <Input
-                      id="ops-policy-disk"
-                      type="number"
-                      min={1}
-                      value={policyDiskWarnGb}
-                      onChange={(e) => setPolicyDiskWarnGb(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label htmlFor="ops-policy-mem" className="text-xs font-medium text-muted-foreground">
-                      内存告警阈值（%）
-                    </label>
-                    <Input
-                      id="ops-policy-mem"
-                      type="number"
-                      min={10}
-                      max={99}
-                      value={policyMemWarnPct}
-                      onChange={(e) => setPolicyMemWarnPct(e.target.value)}
-                    />
+                <CardContent className="space-y-4">
+                  <CronScheduleField
+                    label="自动备份计划（Cron）"
+                    value={policyBackupCron}
+                    purpose="backup"
+                    onChange={setPolicyBackupCron}
+                    onValidityChange={setPolicyCronValid}
+                  />
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="space-y-1">
+                      <label htmlFor="ops-policy-keep" className="text-xs font-medium text-muted-foreground">
+                        备份保留份数
+                      </label>
+                      <Input
+                        id="ops-policy-keep"
+                        type="number"
+                        min={1}
+                        value={policyKeepCount}
+                        onChange={(e) => setPolicyKeepCount(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="ops-policy-disk" className="text-xs font-medium text-muted-foreground">
+                        磁盘告警阈值（GiB）
+                      </label>
+                      <Input
+                        id="ops-policy-disk"
+                        type="number"
+                        min={1}
+                        value={policyDiskWarnGb}
+                        onChange={(e) => setPolicyDiskWarnGb(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="ops-policy-mem" className="text-xs font-medium text-muted-foreground">
+                        内存告警阈值（%）
+                      </label>
+                      <Input
+                        id="ops-policy-mem"
+                        type="number"
+                        min={10}
+                        max={99}
+                        value={policyMemWarnPct}
+                        onChange={(e) => setPolicyMemWarnPct(e.target.value)}
+                      />
+                    </div>
                   </div>
                 </CardContent>
               </Card>
