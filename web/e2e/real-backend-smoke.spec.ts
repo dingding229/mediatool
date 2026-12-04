@@ -258,12 +258,23 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     const origSearchCache = await searchCacheInput.inputValue()
     const nextSearchCache = origSearchCache === '600' ? '660' : '600'
     await searchCacheInput.fill(nextSearchCache)
+    const saveResPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/settings/application') && res.request().method() === 'PUT',
+    )
     await page.getByRole('button', { name: '保存搜索订阅设置' }).click()
+    const saveRes = await saveResPromise
+    expect(saveRes.status()).toBe(200)
+    await expect(page.getByText('搜索订阅设置已保存')).toBeVisible()
     await page.reload()
     await expect(page.getByLabel(/站点搜索缓存/)).toHaveValue(nextSearchCache)
-    // 恢复原值
-    await page.getByLabel(/站点搜索缓存/).fill(origSearchCache || '600')
+    // 恢复原值并确认写回成功，保证测试可重复运行
+    await page.getByLabel(/站点搜索缓存/).fill(origSearchCache || '900')
+    const restoreResPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/settings/application') && res.request().method() === 'PUT',
+    )
     await page.getByRole('button', { name: '保存搜索订阅设置' }).click()
+    const restoreRes = await restoreResPromise
+    expect(restoreRes.status()).toBe(200)
     await expect(movieInput).toHaveCount(0)
     void origMovie
 
