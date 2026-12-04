@@ -384,7 +384,15 @@ export function buildIdleUpdatePayload(input: {
   revision?: number
   password?: string
   confirm?: boolean
-}): paths['/api/v1/system/online-update/idle']['put']['requestBody']['content']['application/json'] {
+}): {
+  enabled: boolean
+  startTime: string
+  endTime: string
+  quietMinutes: number
+  revision: number
+  password: string
+  confirm: boolean
+} {
   const startTime = (input.startTime ?? '').trim() || DEFAULT_IDLE_START_TIME
   const endTime = (input.endTime ?? '').trim() || DEFAULT_IDLE_END_TIME
   const quietMinutes =

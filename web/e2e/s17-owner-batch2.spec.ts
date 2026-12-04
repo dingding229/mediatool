@@ -21,7 +21,6 @@ test.describe('S17 业主第二批反馈端到端验证', () => {
         data: {
           available: true,
           reason: '',
-          backupDir: '/data/online-update',
           job: null,
         },
       }),
