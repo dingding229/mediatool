@@ -276,7 +276,7 @@ func TestCleanupMissingLocalFilesScenarios(t *testing.T) {
 		}
 		if addSharedTask {
 			otherID := jobs.UUID()
-			if _, err = f.engine.DB.Exec(ctx, `INSERT INTO download_tasks(id,resource_id,integration_id,info_hash,download_state,details)VALUES($1,$2,$3,$4,'imported','{}')`, otherID, f.resourceID, qbRecord.ID, f.hash); err != nil {
+			if _, err = f.engine.DB.Exec(ctx, `INSERT INTO download_tasks(id,integration_id,info_hash,download_state,details)VALUES($1,$2,$3,'imported','{}')`, otherID, qbRecord.ID, f.hash); err != nil {
 				t.Fatal(err)
 			}
 		}
