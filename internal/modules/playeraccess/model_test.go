@@ -1,6 +1,7 @@
 package playeraccess
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -52,5 +53,36 @@ func TestPlaybackEntryBoundary(t *testing.T) {
 		if got := Entry(c.path); got != c.entry {
 			t.Fatal(c, got)
 		}
+	}
+}
+
+func TestS17ValidateReturnsChineseMessagesWrappingErrInvalid(t *testing.T) {
+	cases := []struct {
+		name      string
+		policy    Policy
+		wantWrap  bool
+		wantMatch string
+	}{
+		{name: "invalid_mode", policy: Policy{Enabled: true, Mode: "allowlist", Revision: 1}, wantWrap: true, wantMatch: "准入模式无效"},
+		{name: "invalid_revision", policy: Policy{Enabled: false, Mode: "off", Revision: 0}, wantWrap: true, wantMatch: "版本号无效"},
+		{name: "duplicate_rule", policy: Policy{Enabled: true, Mode: "whitelist", Revision: 1, Rules: []Rule{{MatchType: "exact", UserAgent: "Lavf", Enabled: true}, {MatchType: "exact", UserAgent: "Lavf", Enabled: true}}}, wantWrap: true, wantMatch: "重复"},
+		{name: "empty_whitelist", policy: Policy{Enabled: true, Mode: "whitelist", Revision: 1}, wantWrap: false, wantMatch: "至少一条"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.policy.Validate()
+			if err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+			if tc.wantWrap && !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected errors.Is(err, ErrInvalid) for %s, got %v", tc.name, err)
+			}
+			if strings.Contains(err.Error(), "invalid player UA policy") {
+				t.Fatalf("error leaked raw English message: %q", err.Error())
+			}
+			if !strings.Contains(err.Error(), tc.wantMatch) {
+				t.Fatalf("expected error containing %q, got %q", tc.wantMatch, err.Error())
+			}
+		})
 	}
 }

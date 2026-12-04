@@ -24,6 +24,11 @@ var (
 	ErrUnavailable = errors.New("player UA policy unavailable")
 )
 
+type invalidPolicyError struct{ msg string }
+
+func (e invalidPolicyError) Error() string { return e.msg }
+func (e invalidPolicyError) Unwrap() error { return ErrInvalid }
+
 type Rule struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
@@ -101,28 +106,31 @@ func (p Policy) EffectiveMode() string {
 }
 func (p Policy) Validate() error {
 	mode := p.EffectiveMode()
-	if p.Revision < 1 || mode != "off" && mode != "whitelist" && mode != "blacklist" {
-		return ErrInvalid
+	if p.Revision < 1 {
+		return invalidPolicyError{msg: "策略版本号无效，请刷新页面后重试"}
+	}
+	if mode != "off" && mode != "whitelist" && mode != "blacklist" {
+		return invalidPolicyError{msg: "准入模式无效，仅支持关闭、白名单模式或黑名单模式"}
 	}
 	ids := map[string]bool{}
 	for _, rules := range [][]Rule{p.Rules, p.BlacklistRules} {
 		if len(rules) > MaxRules {
-			return ErrInvalid
+			return invalidPolicyError{msg: "播放器 UA 规则数量超过上限（最多 128 条）"}
 		}
 		seen := map[string]bool{}
 		for _, r := range rules {
 			if !ValidUA(r.UserAgent) || strings.TrimSpace(r.UserAgent) == "" || r.MatchType != "exact" && r.MatchType != "prefix" && r.MatchType != "contains" || r.MatchType != "exact" && len(r.UserAgent) < 3 || !utf8.ValidString(r.Label) || utf8.RuneCountInString(r.Label) > 80 || strings.ContainsAny(r.Label, "\x00\r\n") {
-				return ErrInvalid
+				return invalidPolicyError{msg: "存在无效的 User-Agent 规则（前缀/包含匹配至少 3 个字符，备注不超过 80 字）"}
 			}
 			if r.ID != "" && (!validID(r.ID) || ids[r.ID]) {
-				return ErrInvalid
+				return invalidPolicyError{msg: "存在无效或重复的规则 ID，请刷新后重试"}
 			}
 			if r.ID != "" {
 				ids[r.ID] = true
 			}
 			key := r.MatchType + ":" + r.UserAgent
 			if seen[key] {
-				return ErrInvalid
+				return invalidPolicyError{msg: "列表中存在重复的 User-Agent 匹配规则"}
 			}
 			seen[key] = true
 		}

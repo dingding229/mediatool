@@ -364,6 +364,35 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     await expect(movieInput).toHaveCount(0)
     void origMovie
 
+    // S17: 真实后端验证播放器准入策略保存与回读（切换黑名单模式保存 → 刷新回读 → 恢复关闭）
+    await page.goto('/playback?tab=players')
+    const modeTrigger = page.getByRole('combobox', { name: '准入策略模式' })
+    await expect(modeTrigger).toBeVisible()
+    await modeTrigger.click()
+    await expect(page.getByRole('option', { name: '白名单模式', exact: true })).toBeVisible()
+    await expect(page.getByRole('option', { name: '黑名单模式', exact: true })).toBeVisible()
+    await page.getByRole('option', { name: '黑名单模式', exact: true }).click()
+    const uaSwitch = page.getByRole('switch', { name: '启用播放器 UA 准入策略' })
+    if (!(await uaSwitch.isChecked())) {
+      await uaSwitch.click()
+    }
+    const savePolicyPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/player-access/policy') && res.request().method() === 'PUT',
+    )
+    await page.getByRole('button', { name: '保存准入策略' }).click()
+    const savePolicyRes = await savePolicyPromise
+    expect(savePolicyRes.status()).toBe(200)
+    await expect(page.getByText('策略已启用')).toBeVisible()
+    await page.reload()
+    await expect(page.getByText('策略已启用')).toBeVisible()
+    // 恢复为关闭状态，保持测试可重复运行
+    await page.getByRole('switch', { name: '启用播放器 UA 准入策略' }).click()
+    const restorePolicyPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/player-access/policy') && res.request().method() === 'PUT',
+    )
+    await page.getByRole('button', { name: '保存准入策略' }).click()
+    expect((await restorePolicyPromise).status()).toBe(200)
+
     expect(pageErrors).toEqual([])
   })
 

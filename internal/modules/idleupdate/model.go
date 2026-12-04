@@ -9,8 +9,15 @@ import (
 	"media-tool/internal/modules/onlineupdate"
 	"media-tool/internal/modules/updatecheck"
 	"media-tool/internal/platform/buildinfo"
+	"strings"
 	"sync"
 	"time"
+)
+
+const (
+	DefaultStartTime    = "02:00"
+	DefaultEndTime      = "05:00"
+	DefaultQuietMinutes = 60
 )
 
 var ErrConflict = errors.New("闲时更新设置已变化，请刷新后重试")
@@ -76,6 +83,17 @@ func New(db *pgxpool.Pool, u Updater, c Checker) *Service {
 func validTime(v string) bool {
 	t, e := time.Parse("15:04", v)
 	return e == nil && t.Format("15:04") == v
+}
+func (v *SaveRequest) ApplyDefaults() {
+	if strings.TrimSpace(v.StartTime) == "" {
+		v.StartTime = DefaultStartTime
+	}
+	if strings.TrimSpace(v.EndTime) == "" {
+		v.EndTime = DefaultEndTime
+	}
+	if v.QuietMinutes == 0 {
+		v.QuietMinutes = DefaultQuietMinutes
+	}
 }
 func (v SaveRequest) Validate() error {
 	if !validTime(v.StartTime) || !validTime(v.EndTime) || v.StartTime == v.EndTime || v.QuietMinutes < 15 || v.QuietMinutes > 360 {

@@ -1,4 +1,4 @@
-import { CSRF_HEADER, openapiClient, unwrap, type components, type ListPage, type paths } from './client'
+import { APIError, CSRF_HEADER, openapiClient, unwrap, type components, type ListPage, type paths } from './client'
 
 export type NativeManagementInfo = components['schemas']['platform_httpapi_nativeManagementInfo']
 export type MediaUser = components['schemas']['modules_mediausers_User']
@@ -255,6 +255,49 @@ export async function getPlaybackIps(days = 7, page = 1, pageSize = 25) {
 export async function getPlayerAccessPolicy(): Promise<PlayerAccessPolicy> {
   const res = await openapiClient.GET('/api/v1/player-access/policy')
   return unwrap(res)
+}
+
+export type PlayerAccessActiveMode = 'whitelist' | 'blacklist'
+
+export function normalizePlayerAccessMode(mode?: string | null): PlayerAccessActiveMode {
+  if (mode === 'blacklist' || mode === 'blocklist') return 'blacklist'
+  return 'whitelist'
+}
+
+export function buildPlayerAccessPolicyPayload(input: {
+  enabled: boolean
+  mode: string
+  rules?: PlayerAccessPolicy['rules']
+  blacklistRules?: PlayerAccessPolicy['blacklistRules']
+  revision?: number
+}): paths['/api/v1/player-access/policy']['put']['requestBody']['content']['application/json'] {
+  const activeMode = normalizePlayerAccessMode(input.mode)
+  return {
+    enabled: input.enabled,
+    mode: input.enabled ? activeMode : 'off',
+    rules: input.rules ?? [],
+    blacklistRules: input.blacklistRules ?? [],
+    revision: input.revision && input.revision >= 1 ? input.revision : 1,
+  }
+}
+
+export function formatPlayerAccessError(err: unknown): string {
+  const code = err instanceof APIError ? err.code : ''
+  const raw = err instanceof Error ? err.message : ''
+  const trimmed = raw.trim()
+  if (code === 'player_ua_conflict') {
+    return '播放器准入策略已被其他会话修改，请刷新页面后重试'
+  }
+  if (code === 'player_ua_unavailable') {
+    return '播放器准入策略服务暂不可用，请稍后重试'
+  }
+  if (trimmed && !/^invalid player UA policy$/i.test(trimmed)) {
+    return trimmed
+  }
+  if (code === 'invalid_player_ua' || /^invalid player UA policy$/i.test(trimmed)) {
+    return '播放器准入策略参数无效，请检查准入模式、规则内容（白名单模式至少需要一条启用规则）后重试'
+  }
+  return '保存播放器准入策略失败'
 }
 
 export async function savePlayerAccessPolicy(

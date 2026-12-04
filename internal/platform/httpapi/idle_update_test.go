@@ -141,3 +141,44 @@ func TestT14PasswordReauthenticationPersistsOnlyScopedGrantAndNoSecretAudit(t *t
 		}
 	}
 }
+
+func TestS17IdleUpdateDefaultWindowAppliedWhenOmitted(t *testing.T) {
+	req := idleupdate.SaveRequest{Enabled: true, Revision: 1, Password: "p", Confirm: true}
+	req.ApplyDefaults()
+	if req.StartTime != idleupdate.DefaultStartTime || req.EndTime != idleupdate.DefaultEndTime || req.QuietMinutes != idleupdate.DefaultQuietMinutes {
+		t.Fatalf("unexpected defaults: %+v", req)
+	}
+	if err := req.Validate(); err != nil {
+		t.Fatalf("defaulted request should validate, got %v", err)
+	}
+
+	ctx, store := pluginHTTPFixture(t)
+	c := cfg()
+	repo := accounts.Repository{DB: store.DB}
+	token := legacyAdminCookie(c.SessionKey, time.Now().Add(time.Hour))
+	if _, e := fixtures.Register(t, ctx, repo, "s17_idle_admin", "synthetic-password", token); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := store.DB.Exec(ctx, `INSERT INTO idle_update_policy(singleton)VALUES(true)`); e != nil {
+		t.Fatal(e)
+	}
+	h := New(c, Dependencies{DB: store.DB, IdleUpdater: idleupdate.New(store.DB, fakeAvailableUpdater{}, nil)})
+	body, _ := json.Marshal(map[string]any{"enabled": true, "revision": 1, "password": "synthetic-password", "confirm": true})
+	r := httptest.NewRequest("PUT", "/api/v1/system/online-update/idle", bytes.NewReader(body))
+	r.Header.Set("X-Requested-With", "media-tool")
+	r.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("expected 200 when window omitted and defaults applied, got %d body=%s", w.Code, w.Body.String())
+	}
+	var start, end string
+	var quiet int
+	var enabled bool
+	if err := store.DB.QueryRow(ctx, `SELECT enabled,start_time,end_time,quiet_minutes FROM idle_update_policy WHERE singleton`).Scan(&enabled, &start, &end, &quiet); err != nil {
+		t.Fatal(err)
+	}
+	if !enabled || start != idleupdate.DefaultStartTime || end != idleupdate.DefaultEndTime || quiet != idleupdate.DefaultQuietMinutes {
+		t.Fatalf("unexpected persisted policy: enabled=%v start=%q end=%q quiet=%d", enabled, start, end, quiet)
+	}
+}

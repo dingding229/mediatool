@@ -21,6 +21,7 @@ func newID() string {
 // Save is called only after HTTP password reauthentication for every enabled save.
 // Neither the password nor a login token is part of the stored grant or audit.
 func (s *Service) Save(ctx context.Context, v SaveRequest, a accounts.Account) (Policy, error) {
+	v.ApplyDefaults()
 	if e := v.Validate(); e != nil {
 		return Policy{}, e
 	}

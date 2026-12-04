@@ -41,6 +41,7 @@ func (a *API) saveIdleUpdate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	in.ApplyDefaults()
 	if e := in.Validate(); e != nil {
 		fail(w, 400, "invalid_idle_update", e.Error())
 		return

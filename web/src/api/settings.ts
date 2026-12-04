@@ -354,6 +354,54 @@ export async function getIdleUpdateStatus(): Promise<IdleUpdateStatus> {
   return unwrap(res)
 }
 
+export const DEFAULT_IDLE_START_TIME = '02:00'
+export const DEFAULT_IDLE_END_TIME = '05:00'
+export const DEFAULT_IDLE_QUIET_MINUTES = 60
+
+const HH_MM_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/
+
+export function validateIdleUpdateWindow(input: {
+  startTime: string
+  endTime: string
+  quietMinutes: number
+}): string | null {
+  const start = input.startTime.trim()
+  const end = input.endTime.trim()
+  if (!HH_MM_PATTERN.test(start) || !HH_MM_PATTERN.test(end) || start === end) {
+    return '时间段须为不同的合法HH:mm，安静时长须为15–360分钟整数'
+  }
+  if (!Number.isInteger(input.quietMinutes) || input.quietMinutes < 15 || input.quietMinutes > 360) {
+    return '时间段须为不同的合法HH:mm，安静时长须为15–360分钟整数'
+  }
+  return null
+}
+
+export function buildIdleUpdatePayload(input: {
+  enabled: boolean
+  startTime?: string
+  endTime?: string
+  quietMinutes?: number
+  revision?: number
+  password?: string
+  confirm?: boolean
+}): paths['/api/v1/system/online-update/idle']['put']['requestBody']['content']['application/json'] {
+  const startTime = (input.startTime ?? '').trim() || DEFAULT_IDLE_START_TIME
+  const endTime = (input.endTime ?? '').trim() || DEFAULT_IDLE_END_TIME
+  const quietMinutes =
+    typeof input.quietMinutes === 'number' && Number.isFinite(input.quietMinutes) && input.quietMinutes > 0
+      ? Math.trunc(input.quietMinutes)
+      : DEFAULT_IDLE_QUIET_MINUTES
+  return {
+    enabled: input.enabled,
+    startTime,
+    endTime,
+    quietMinutes,
+    revision: input.revision && input.revision >= 1 ? input.revision : 1,
+    password: input.enabled ? input.password ?? '' : '',
+    confirm: input.enabled ? Boolean(input.confirm) : false,
+  }
+}
+
 export async function saveIdleUpdateSettings(
   body: paths['/api/v1/system/online-update/idle']['put']['requestBody']['content']['application/json'],
 ): Promise<IdleUpdateStatus> {

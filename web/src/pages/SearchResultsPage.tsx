@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
-  Film,
   RefreshCw,
   Search,
   XCircle,
@@ -46,6 +45,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { toast } from '@/components/ui/sonner'
 import { DownloadConfirmDialog } from './search/DownloadConfirmDialog'
+import { SearchWorkCard } from './search/SearchWorkCard'
 
 const PAGE_SIZE = 20
 
@@ -233,45 +233,15 @@ export function SearchResultsPage() {
         <ErrorState title="搜索结果加载失败" error={runQuery.error} onRetry={() => void runQuery.refetch()} />
       ) : run ? (
         <>
-          {/* 媒体身份卡片 */}
-          <Card className="border-amber-500/20 bg-[var(--accent-soft)]">
-            <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-              <div className="flex items-start gap-2.5">
-                <Film className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                <div className="space-y-0.5 text-xs">
-                  {activeMedia ? (
-                    <>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-foreground">{activeMedia.title}</span>
-                        <Badge variant="secondary">{activeMedia.mediaType === 'series' ? '剧集' : '电影'}</Badge>
-                        {activeMedia.year && <span className="text-muted-foreground tabular-nums">{activeMedia.year}</span>}
-                        <Badge variant="outline" className="font-mono tabular-nums">
-                          {formatDownloadTmdbLabel(activeMedia)}
-                        </Badge>
-                      </div>
-                      <div className="text-muted-foreground">已绑定 TMDB 作品身份，下载时将默认沿用此身份</div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="text-sm font-semibold text-foreground">尚未绑定 TMDB 作品身份</div>
-                      <div className="text-muted-foreground">可先绑定对应作品，或在点击「下载」时于确认弹窗中指定</div>
-                    </>
-                  )}
-                </div>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setIdentityQuery(activeMedia?.title || run.keyword)
-                  setIdentityCandidates([])
-                  setIdentityOpen(true)
-                }}
-              >
-                {activeMedia ? '修正身份' : '绑定 TMDB 身份'}
-              </Button>
-            </CardContent>
-          </Card>
+          {/* 媒体身份卡片（含 TMDB 海报与可展开简介） */}
+          <SearchWorkCard
+            media={activeMedia}
+            onEditIdentity={() => {
+              setIdentityQuery(activeMedia?.title || run.keyword)
+              setIdentityCandidates([])
+              setIdentityOpen(true)
+            }}
+          />
 
           {/* 站点查询覆盖 */}
           <Card>

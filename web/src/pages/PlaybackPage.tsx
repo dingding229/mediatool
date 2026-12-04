@@ -24,12 +24,14 @@ import {
   addIpBlockRule,
   allowPlayerObservation,
   blockPlayerObservation,
+  buildPlayerAccessPolicyPayload,
   changeMediaUserPassword,
   checkIpBlockRule,
   createMediaUser,
   deleteIpBlockRule,
   deleteMediaUser,
   describePlaybackAddress,
+  formatPlayerAccessError,
   getApplicationSettings,
   getNativeSettings,
   getPlaybackIps,
@@ -43,6 +45,7 @@ import {
   listPlaybackEvents,
   listPlayerObservations,
   listProcessingTasks,
+  normalizePlayerAccessMode,
   refreshNativeTmdb,
   retryNativeProbe,
   retryProcessingTasks,
@@ -126,7 +129,7 @@ export function PlaybackPage() {
 
   // UA Policy state
   const [policyEnabled, setPolicyEnabled] = useState(false)
-  const [policyMode, setPolicyMode] = useState('allowlist')
+  const [policyMode, setPolicyMode] = useState<'whitelist' | 'blacklist'>('whitelist')
 
   // Processing: single probe retry & TMDB refresh
   const [probeAssetId, setProbeAssetId] = useState('')
@@ -411,19 +414,21 @@ export function PlaybackPage() {
 
   const savePolicyMutation = useMutation({
     mutationFn: () =>
-      savePlayerAccessPolicy({
-        enabled: policyEnabled,
-        mode: policyMode,
-        rules: accessPolicyQuery.data?.rules ?? [],
-        blacklistRules: accessPolicyQuery.data?.blacklistRules ?? [],
-        revision: accessPolicyQuery.data?.revision ?? 0,
-      }),
+      savePlayerAccessPolicy(
+        buildPlayerAccessPolicyPayload({
+          enabled: policyEnabled,
+          mode: policyMode,
+          rules: accessPolicyQuery.data?.rules ?? [],
+          blacklistRules: accessPolicyQuery.data?.blacklistRules ?? [],
+          revision: accessPolicyQuery.data?.revision ?? 1,
+        }),
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.playback.accessPolicy })
       toast.success('播放器准入策略已保存')
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : '保存播放器准入策略失败')
+      toast.error(formatPlayerAccessError(err))
     },
   })
 
@@ -465,8 +470,14 @@ export function PlaybackPage() {
 
   useEffect(() => {
     if (accessPolicyQuery.data) {
-      setPolicyEnabled(Boolean(accessPolicyQuery.data.enabled))
-      setPolicyMode(accessPolicyQuery.data.mode || 'allowlist')
+      const mode = accessPolicyQuery.data.mode
+      const isEnabled = mode === 'whitelist' || mode === 'blacklist' || (mode !== 'off' && Boolean(accessPolicyQuery.data.enabled))
+      setPolicyEnabled(isEnabled)
+      if (mode === 'whitelist' || mode === 'blacklist') {
+        setPolicyMode(mode)
+      } else {
+        setPolicyMode(normalizePlayerAccessMode(mode))
+      }
     }
   }, [accessPolicyQuery.data])
 
@@ -1115,13 +1126,13 @@ export function PlaybackPage() {
                   />
                   <span>启用准入策略</span>
                 </label>
-                <Select value={policyMode} onValueChange={setPolicyMode}>
+                <Select value={policyMode} onValueChange={(v) => setPolicyMode(normalizePlayerAccessMode(v))}>
                   <SelectTrigger aria-label="准入策略模式" className="h-8 w-40 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="allowlist">白名单模式（仅放行）</SelectItem>
-                    <SelectItem value="blocklist">黑名单模式（仅拦截）</SelectItem>
+                    <SelectItem value="whitelist">白名单模式</SelectItem>
+                    <SelectItem value="blacklist">黑名单模式</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

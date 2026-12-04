@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   ExternalLink,
@@ -15,9 +17,13 @@ import {
   Trash2,
 } from 'lucide-react'
 import {
+  buildIdleUpdatePayload,
   changeAdminPassword,
   controlOnlineUpdate,
   createExternalApiKey,
+  DEFAULT_IDLE_END_TIME,
+  DEFAULT_IDLE_QUIET_MINUTES,
+  DEFAULT_IDLE_START_TIME,
   deleteExternalApiKey,
   executeOnlineUpdate,
   EXTERNAL_API_SCOPES,
@@ -41,6 +47,7 @@ import {
   saveIdleUpdateSettings,
   triggerUpdateCheck,
   validateAutomationSettings,
+  validateIdleUpdateWindow,
   validateNamingTemplates,
   type ApplicationSettingsValue,
   type ExternalApiKeyItem,
@@ -51,6 +58,7 @@ import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PageHeader } from '@/components/common/PageHeader'
+import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/common/StateViews'
 import { ClassificationSection } from '@/components/settings/ClassificationSection'
 import { Badge } from '@/components/ui/badge'
@@ -429,23 +437,69 @@ export function SettingsPage() {
     },
   })
 
-  const toggleIdleUpdateMutation = useMutation({
-    mutationFn: (nextEnabled: boolean) =>
-      saveIdleUpdateSettings({
-        enabled: nextEnabled,
+  const [idleDraftEnabled, setIdleDraftEnabled] = useState(false)
+  const [idleStartTime, setIdleStartTime] = useState(DEFAULT_IDLE_START_TIME)
+  const [idleEndTime, setIdleEndTime] = useState(DEFAULT_IDLE_END_TIME)
+  const [idleQuietMinutes, setIdleQuietMinutes] = useState(String(DEFAULT_IDLE_QUIET_MINUTES))
+  const [idlePassword, setIdlePassword] = useState('')
+  const [idleRiskConfirmed, setIdleRiskConfirmed] = useState(false)
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(true)
+
+  useEffect(() => {
+    if (idleUpdateQuery.data) {
+      setIdleDraftEnabled(Boolean(idleUpdateQuery.data.enabled))
+      setIdleStartTime(idleUpdateQuery.data.startTime || DEFAULT_IDLE_START_TIME)
+      setIdleEndTime(idleUpdateQuery.data.endTime || DEFAULT_IDLE_END_TIME)
+      setIdleQuietMinutes(String(idleUpdateQuery.data.quietMinutes || DEFAULT_IDLE_QUIET_MINUTES))
+    }
+  }, [idleUpdateQuery.data])
+
+  const saveIdleUpdateMutation = useMutation({
+    mutationFn: (opts: {
+      enabled: boolean
+      startTime?: string
+      endTime?: string
+      quietMinutes?: number
+      password?: string
+      confirm?: boolean
+    }) => {
+      const payload = buildIdleUpdatePayload({
+        enabled: opts.enabled,
+        startTime: opts.startTime ?? idleStartTime,
+        endTime: opts.endTime ?? idleEndTime,
+        quietMinutes: opts.quietMinutes ?? Number.parseInt(idleQuietMinutes, 10),
         revision: idleUpdateQuery.data?.revision ?? 1,
-      }),
-    onSuccess: (_data, nextEnabled) => {
-      toast.success(nextEnabled ? '已开启闲时自动更新' : '已关闭闲时自动更新')
+        password: opts.password ?? idlePassword,
+        confirm: opts.confirm ?? idleRiskConfirmed,
+      })
+      const windowErr = validateIdleUpdateWindow({
+        startTime: payload.startTime,
+        endTime: payload.endTime,
+        quietMinutes: payload.quietMinutes,
+      })
+      if (windowErr) {
+        return Promise.reject(new Error(windowErr))
+      }
+      return saveIdleUpdateSettings(payload)
+    },
+    onSuccess: (data, vars) => {
+      setIdlePassword('')
+      setIdleRiskConfirmed(false)
+      setIdleDraftEnabled(Boolean(data.enabled))
+      setIdleStartTime(data.startTime || DEFAULT_IDLE_START_TIME)
+      setIdleEndTime(data.endTime || DEFAULT_IDLE_END_TIME)
+      setIdleQuietMinutes(String(data.quietMinutes || DEFAULT_IDLE_QUIET_MINUTES))
+      toast.success(vars.enabled ? '闲时自动更新设置已保存并启用' : '已关闭闲时自动更新')
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings.idleUpdate })
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : '更新闲时自动更新开关失败')
+      toast.error(err instanceof Error ? err.message : '更新闲时自动更新设置失败')
     },
   })
 
   const onlineAvailable = Boolean(onlineUpdateQuery.data?.available)
   const idleEnabled = Boolean(idleUpdateQuery.data?.enabled)
+  const latestRelease = updatesQuery.data?.result?.latest ?? null
   const apiKeys = apiKeysQuery.data ?? []
 
   return (
@@ -1176,16 +1230,47 @@ export function SettingsPage() {
                 检查更新
               </AsyncActionButton>
             </CardHeader>
-            <CardContent className="text-xs text-muted-foreground">
+            <CardContent className="space-y-3 text-xs text-muted-foreground">
               {updatesQuery.data?.hasUpdate ? (
                 <Badge variant="warning">
-                  发现新版本：{updatesQuery.data.noticeVersion || updatesQuery.data.result?.latest?.version || '新版本'}
+                  发现新版本：{updatesQuery.data.noticeVersion || latestRelease?.version || '新版本'}
                 </Badge>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   当前已是最新版本
                 </span>
+              )}
+
+              {latestRelease?.notes ? (
+                <div
+                  className="rounded-xl border border-border bg-secondary/35 p-3.5"
+                  data-testid="latest-release-notes-panel"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={releaseNotesOpen}
+                    onClick={() => setReleaseNotesOpen((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-foreground cursor-pointer"
+                  >
+                    <span>
+                      最新更新日志（{latestRelease.tag || `v${latestRelease.version}`}）
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                      {releaseNotesOpen ? '收起' : '展开'}
+                      {releaseNotesOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                    </span>
+                  </button>
+                  {releaseNotesOpen && (
+                    <div className="mt-2.5 border-t border-border/60 pt-2.5">
+                      <SafeMarkdown content={latestRelease.notes} />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  暂无缓存的更新日志，点击右上角「检查更新」获取最新版本的发布说明。
+                </p>
               )}
             </CardContent>
           </Card>
@@ -1203,22 +1288,101 @@ export function SettingsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              {/* S1-23: 在线更新不可用时明确禁用「闲时自动更新」开关 */}
-              <div className="flex items-center justify-between rounded-xl border border-border bg-secondary/40 px-4 py-3">
-                <div className="space-y-0.5 text-xs">
-                  <div className="font-medium text-foreground">闲时自动更新</div>
-                  <div className="text-muted-foreground">
-                    {onlineAvailable
-                      ? '开启后将在系统空闲窗口自动拉取并切换至最新官方镜像'
-                      : '需先挂载 docker.sock 并启用一键在线更新后方可开启'}
+              {/* S1-23 & S17: 在线更新不可用时禁用开关；开启时提供时间段、安静时长、当前密码与风险确认 */}
+              <div className="space-y-3 rounded-xl border border-border bg-secondary/40 px-4 py-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-0.5 text-xs">
+                    <div className="font-medium text-foreground">闲时自动更新</div>
+                    <div className="text-muted-foreground">
+                      {onlineAvailable
+                        ? idleEnabled
+                          ? `已开启 · 时间段 ${idleUpdateQuery.data?.startTime || DEFAULT_IDLE_START_TIME}–${idleUpdateQuery.data?.endTime || DEFAULT_IDLE_END_TIME} · 安静 ${idleUpdateQuery.data?.quietMinutes || DEFAULT_IDLE_QUIET_MINUTES} 分钟`
+                          : '开启后将在系统空闲窗口自动拉取并切换至最新官方镜像'
+                        : '需先挂载 docker.sock 并启用一键在线更新后方可开启'}
+                    </div>
                   </div>
+                  <Switch
+                    aria-label="闲时自动更新"
+                    checked={idleDraftEnabled}
+                    disabled={!onlineAvailable || saveIdleUpdateMutation.isPending}
+                    onCheckedChange={(checked) => {
+                      setIdleDraftEnabled(checked)
+                      if (!checked && idleEnabled) {
+                        saveIdleUpdateMutation.mutate({ enabled: false })
+                      }
+                    }}
+                  />
                 </div>
-                <Switch
-                  aria-label="闲时自动更新"
-                  checked={idleEnabled}
-                  disabled={!onlineAvailable || toggleIdleUpdateMutation.isPending}
-                  onCheckedChange={(checked) => toggleIdleUpdateMutation.mutate(checked)}
-                />
+
+                {onlineAvailable && idleDraftEnabled && (
+                  <div
+                    className="space-y-3 border-t border-border/70 pt-3 text-xs"
+                    data-testid="idle-update-window-form"
+                  >
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <label className="space-y-1">
+                        <span className="block text-[11px] font-medium text-muted-foreground">开始时间（HH:mm）</span>
+                        <Input
+                          type="time"
+                          aria-label="闲时开始时间"
+                          value={idleStartTime}
+                          onChange={(e) => setIdleStartTime(e.target.value)}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[11px] font-medium text-muted-foreground">结束时间（HH:mm）</span>
+                        <Input
+                          type="time"
+                          aria-label="闲时结束时间"
+                          value={idleEndTime}
+                          onChange={(e) => setIdleEndTime(e.target.value)}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[11px] font-medium text-muted-foreground">安静时长（15–360 分钟）</span>
+                        <Input
+                          type="number"
+                          min={15}
+                          max={360}
+                          step={1}
+                          aria-label="安静时长（分钟）"
+                          value={idleQuietMinutes}
+                          onChange={(e) => setIdleQuietMinutes(e.target.value)}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <Input
+                        type="password"
+                        aria-label="闲时更新当前管理员密码"
+                        value={idlePassword}
+                        onChange={(e) => setIdlePassword(e.target.value)}
+                        placeholder="输入当前管理员密码复核"
+                        className="h-8 sm:w-56 text-xs"
+                      />
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          aria-label="确认闲时自动更新风险"
+                          checked={idleRiskConfirmed}
+                          onChange={(e) => setIdleRiskConfirmed(e.target.checked)}
+                        />
+                        <span>我已确认无人值守闲时自动更新风险</span>
+                      </label>
+                      <AsyncActionButton
+                        size="sm"
+                        disabled={!idlePassword || !idleRiskConfirmed}
+                        pending={saveIdleUpdateMutation.isPending}
+                        onClick={() => saveIdleUpdateMutation.mutate({ enabled: true })}
+                      >
+                        保存闲时更新设置
+                      </AsyncActionButton>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* F8b 一键在线更新触发（需当前密码复核与风险确认；环境缺失时禁用） */}

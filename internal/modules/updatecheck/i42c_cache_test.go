@@ -49,3 +49,29 @@ func TestI42cGetIgnoresOlderCacheWithoutWriting(t *testing.T) {
 		t.Fatal("read projection changed checker cadence")
 	}
 }
+
+func TestS17LatestReleaseNotesPreservedWhenUpToDate(t *testing.T) {
+	at := time.Now().UTC()
+	notes := "## 更新内容\n- 修复闲时自动更新窗口校验"
+	in := State{
+		Enabled:       true,
+		IntervalHours: 12,
+		Current:       buildinfo.Info{Version: "0.53.1"},
+		Result: Result{
+			Status:    "verified",
+			CheckedAt: at,
+			Latest: &Release{
+				Metadata: Metadata{Version: "0.53.1"},
+				Tag:      "v0.53.1",
+				Notes:    notes,
+			},
+		},
+	}
+	out := projectCachedRelease(in)
+	if out.HasUpdate || !out.CurrentAtLeastLatest {
+		t.Fatalf("expected up-to-date state, got %+v", out)
+	}
+	if out.Result.Latest == nil || out.Result.Latest.Notes != notes {
+		t.Fatalf("expected latest release notes preserved when up to date, got %+v", out.Result.Latest)
+	}
+}

@@ -25,6 +25,12 @@ func playerAccessError(w http.ResponseWriter, err error) {
 		fail(w, 404, "player_ua_not_found", "访问记录已被清理或淘汰，请刷新后重试")
 	case errors.Is(err, playeraccess.ErrUnavailable):
 		fail(w, 503, "player_ua_unavailable", "播放器UA策略暂不可用，未放行播放请求")
+	case errors.Is(err, playeraccess.ErrInvalid):
+		msg := err.Error()
+		if msg == playeraccess.ErrInvalid.Error() {
+			msg = "播放器准入策略参数无效，请检查模式、规则或版本号后重试"
+		}
+		fail(w, 400, "invalid_player_ua", msg)
 	default:
 		fail(w, 400, "invalid_player_ua", err.Error())
 	}
