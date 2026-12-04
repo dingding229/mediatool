@@ -22,10 +22,12 @@ func TestReconcileVerifiedTransfersIntegration(t *testing.T) {
 
 	cloudPathOK := "/115/Reconcile/OK.mkv"
 	cloudPathBad := "/115/Reconcile/BadSize.mkv"
+	cloudPathNoSTRM := "/115/Reconcile/NoSTRM.mkv"
 	cloud := &pipelineCloud{
 		files: map[string]*pb.CloudDriveFile{
-			cloudPathOK:  {Id: "cloud-ok", FullPathName: cloudPathOK, Name: "OK.mkv", Size: int64(len(data)), FileType: pb.CloudDriveFile_File, FileHashes: map[uint32]string{2: sha}},
-			cloudPathBad: {Id: "cloud-bad", FullPathName: cloudPathBad, Name: "BadSize.mkv", Size: int64(len(data) + 10), FileType: pb.CloudDriveFile_File, FileHashes: map[uint32]string{2: sha}},
+			cloudPathOK:     {Id: "cloud-ok", FullPathName: cloudPathOK, Name: "OK.mkv", Size: int64(len(data)), FileType: pb.CloudDriveFile_File, FileHashes: map[uint32]string{2: sha}},
+			cloudPathBad:    {Id: "cloud-bad", FullPathName: cloudPathBad, Name: "BadSize.mkv", Size: int64(len(data) + 10), FileType: pb.CloudDriveFile_File, FileHashes: map[uint32]string{2: sha}},
+			cloudPathNoSTRM: {Id: "cloud-nostrm", FullPathName: cloudPathNoSTRM, Name: "NoSTRM.mkv", Size: int64(len(data)), FileType: pb.CloudDriveFile_File, FileHashes: map[uint32]string{2: sha}},
 		},
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -84,7 +86,7 @@ func TestReconcileVerifiedTransfersIntegration(t *testing.T) {
 	// 2) Live cloud size mismatch -> must NOT advance
 	trBadSize, _ := seedCase(1, "BadSize.mkv", cloudPathBad, "cloud-bad", true)
 	// 3) Missing STRM entry -> must NOT advance
-	trNoSTRM, _ := seedCase(2, "NoSTRM.mkv", cloudPathOK, "cloud-ok", false)
+	trNoSTRM, _ := seedCase(2, "NoSTRM.mkv", cloudPathNoSTRM, "cloud-nostrm", false)
 
 	if err = f.engine.ReconcileVerifiedTransfers(ctx); err != nil {
 		t.Fatalf("ReconcileVerifiedTransfers failed: %v", err)

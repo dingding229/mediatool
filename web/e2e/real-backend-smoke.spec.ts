@@ -207,7 +207,7 @@ test.describe.serial('A1 真后端零拦截冒烟（全部 13 个工作区 + 375
     const greetingInput = page.getByLabel('问候语')
     await expect(greetingInput).toBeVisible()
     await greetingInput.fill('Hello S10')
-    await page.getByRole('button', { name: '保存配置' }).click()
+    await page.getByRole('button', { name: '保存插件配置' }).click()
     await expect(page.getByText('插件配置已保存')).toBeVisible()
     await page.reload()
     await expect(page.getByLabel('问候语')).toHaveValue('Hello S10')

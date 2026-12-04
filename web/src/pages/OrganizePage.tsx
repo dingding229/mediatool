@@ -425,6 +425,7 @@ export function OrganizePage() {
                         <label className="flex min-w-0 flex-1 items-start gap-3 cursor-pointer">
                           <input
                             type="checkbox"
+                            aria-label={`选择 ${c.name || c.path}`}
                             checked={selectedCandidateIds.includes(c.id)}
                             onChange={() => toggleSelectCandidate(c.id)}
                             className="mt-1 h-4 w-4 accent-primary"
