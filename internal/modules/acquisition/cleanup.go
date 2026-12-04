@@ -56,7 +56,10 @@ func (e Engine) ScheduleCleanup(ctx context.Context) error {
 	}
 	for _, id := range ids {
 		payload, _ := json.Marshal(map[string]string{"taskId": id})
-		_, err = e.DB.Exec(ctx, `INSERT INTO jobs(id,kind,queue,payload,idempotency_key)VALUES($1,'download.cleanup','default',$2,$3)ON CONFLICT(idempotency_key)WHERE idempotency_key IS NOT NULL DO UPDATE SET state='pending',attempts=0,available_at=now(),last_error=NULL WHERE jobs.state IN('failed','succeeded','cancelled')`, jobs.UUID(), payload, "download.cleanup:"+id)
+		// Only tasks whose download_cleanup_requests.state='pending' reach here
+		// (ApproveCleanup never resets 'deleting'/'uncertain'), so a prior job row
+		// in 'unknown' state from an earlier pre-deletion block is safe to re-queue.
+		_, err = e.DB.Exec(ctx, `INSERT INTO jobs(id,kind,queue,payload,idempotency_key)VALUES($1,'download.cleanup','default',$2,$3)ON CONFLICT(idempotency_key)WHERE idempotency_key IS NOT NULL DO UPDATE SET state='pending',attempts=0,available_at=now(),last_error=NULL WHERE jobs.state IN('failed','succeeded','cancelled','unknown')`, jobs.UUID(), payload, "download.cleanup:"+id)
 		if err != nil {
 			return err
 		}

@@ -406,4 +406,36 @@ func TestCleanupMissingLocalFilesScenarios(t *testing.T) {
 			t.Fatalf("qB must not be called on dangling symlink, got deletes=%d", *deletes)
 		}
 	})
+
+	t.Run("schedule_cleanup_requeues_prior_unknown_job_after_blocked_retry", func(t *testing.T) {
+		f, _, _, _, _, _ := setupScenario(t, []struct {
+			name         string
+			data         []byte
+			writeLocal   bool
+			danglingLink bool
+			cloudValid   bool
+		}{{name: "RetryUnknown.mkv", data: []byte("retry-unknown"), writeLocal: false, cloudValid: true}}, false, false)
+
+		payload, _ := json.Marshal(map[string]string{"taskId": f.taskID})
+		key := "download.cleanup:" + f.taskID
+		if _, err := f.engine.DB.Exec(f.ctx, `INSERT INTO jobs(id,kind,queue,payload,idempotency_key,state,attempts,last_error)VALUES($1,'download.cleanup','default',$2,$3,'unknown',1,'prior blocked')`, jobs.UUID(), payload, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.engine.DB.Exec(f.ctx, `UPDATE download_cleanup_requests SET state='blocked',message='prior blocked' WHERE task_id=$1`, f.taskID); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.engine.ApproveCleanup(f.ctx, f.taskID, true, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.engine.ScheduleCleanup(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		var jobState string
+		if err := f.engine.DB.QueryRow(f.ctx, `SELECT state FROM jobs WHERE idempotency_key=$1`, key).Scan(&jobState); err != nil {
+			t.Fatal(err)
+		}
+		if jobState != "pending" {
+			t.Fatalf("expected ScheduleCleanup to re-queue prior unknown job to pending, got %q", jobState)
+		}
+	})
 }
