@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"media-tool/internal/adapters/qbittorrent"
 	"media-tool/internal/modules/jobs"
@@ -141,12 +142,33 @@ func (e Engine) Cleanup(ctx context.Context, job jobs.Job) (result error) {
 	if (!known || hr) && !allowHR.Satisfied {
 		return errors.New("H&R未知或尚未确认满足站点做种要求，不自动清理；完成做种后可逐项明确批准")
 	}
-	var unsafe bool
-	if err = e.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM download_files f LEFT JOIN transfer_tasks t ON t.download_file_id=f.id LEFT JOIN media_asset_bindings b ON b.download_file_id=f.id LEFT JOIN media_assets a ON a.id=b.asset_id LEFT JOIN cloud_files c ON c.id=a.cloud_file_id WHERE f.task_id=$1 AND f.media_state NOT IN('non_media','sample') AND (t.id IS NULL OR t.state<>'imported' OR c.state IS DISTINCT FROM 'present' OR c.size_bytes IS DISTINCT FROM f.size_bytes OR t.source_sha1 IS NULL)) OR NOT EXISTS(SELECT 1 FROM download_files WHERE task_id=$1) OR EXISTS(SELECT 1 FROM download_tasks WHERE id<>$1 AND info_hash=$2)`, id, hash).Scan(&unsafe); err != nil {
+	var sharedCount int
+	if err = e.DB.QueryRow(ctx, `SELECT count(*) FROM download_tasks WHERE id<>$1 AND info_hash=$2`, id, hash).Scan(&sharedCount); err != nil {
 		return err
 	}
-	if unsafe {
-		return errors.New("云端校验/入库证据不完整，或其他任务共用此种子，不清理")
+	if sharedCount > 0 {
+		return fmt.Errorf("另有 %d 个下载任务共用同一 info_hash，安全保护不清理", sharedCount)
+	}
+	checkRows, err := e.DB.Query(ctx, `SELECT f.relative_path,f.media_state,f.size_bytes,t.id IS NOT NULL,coalesce(t.state,''),t.source_sha1 IS NOT NULL,coalesce(c.state,''),c.size_bytes FROM download_files f LEFT JOIN transfer_tasks t ON t.download_file_id=f.id LEFT JOIN media_asset_bindings b ON b.download_file_id=f.id LEFT JOIN media_assets a ON a.id=b.asset_id LEFT JOIN cloud_files c ON c.id=a.cloud_file_id WHERE f.task_id=$1 ORDER BY f.relative_path`, id)
+	if err != nil {
+		return err
+	}
+	checkItems := []cleanupFileCheck{}
+	for checkRows.Next() {
+		var row cleanupFileCheck
+		if err = checkRows.Scan(&row.relativePath, &row.mediaState, &row.localSize, &row.hasTransfer, &row.transferState, &row.hasSHA1, &row.cloudState, &row.cloudSize); err != nil {
+			checkRows.Close()
+			return err
+		}
+		checkItems = append(checkItems, row)
+	}
+	err = checkRows.Err()
+	checkRows.Close()
+	if err != nil {
+		return err
+	}
+	if reason := evaluateCleanupSafety(checkItems); reason != "" {
+		return errors.New(reason)
 	}
 	// Re-observe current provider identity and SHA1 immediately before any deletion.
 	rows, verifyErr := e.DB.Query(ctx, `SELECT t.integration_id::text,c.full_path,t.source_sha1,f.relative_path,f.size_bytes,coalesce(c.provider_file_id,'') FROM transfer_tasks t JOIN download_files f ON f.id=t.download_file_id JOIN media_asset_bindings b ON b.download_file_id=f.id JOIN media_assets a ON a.id=b.asset_id JOIN cloud_files c ON c.id=a.cloud_file_id WHERE f.task_id=$1`, id)

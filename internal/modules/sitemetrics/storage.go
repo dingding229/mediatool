@@ -2,16 +2,21 @@ package sitemetrics
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"github.com/dingding229/mediatool-plugin/sdk/contracts"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"io"
 	"media-tool/internal/modules/integrations"
 	"media-tool/internal/modules/sites"
 	deferutil "media-tool/internal/platform/cleanup"
 	dbutil "media-tool/internal/platform/database"
 	"media-tool/internal/platform/outbox"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -21,48 +26,71 @@ func classifyCollectionError(err error) string {
 	if err == nil {
 		return ""
 	}
+	// 1. Structured timeout checks
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "连接站点超时，请检查网络或代理设置"
 	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "连接站点超时，请检查网络或代理设置"
+	}
+
+	// 2. Structured HTTP status / challenge markers from sites.Client
+	var statusErr *sites.StatusError
+	if errors.As(err, &statusErr) {
+		if statusErr.Challenge || statusErr.Code == 503 || statusErr.Code == 429 {
+			return "触发站点安全挑战或访问受限，请检查 Cookie、代理或 UA"
+		}
+		switch {
+		case statusErr.Code == 401:
+			return "登录失效，请更新 Cookie 或站点凭据"
+		case statusErr.Code == 403:
+			return "站点拒绝访问（HTTP 403），请检查 Cookie、UA 或安全挑战"
+		case statusErr.Code >= 500:
+			return "站点服务器暂时异常（HTTP 5xx），请稍后重试"
+		default:
+			return "站点返回异常状态码，请稍后重试"
+		}
+	}
+
+	// 3. Structured site sentinel errors
+	if errors.Is(err, sites.ErrChallenge) {
+		return "触发站点安全挑战或访问受限，请检查 Cookie、代理或 UA"
+	}
+	if errors.Is(err, sites.ErrAuthentication) {
+		return "登录失效，请更新 Cookie 或站点凭据"
+	}
+	if errors.Is(err, sites.ErrMetricsMissing) {
+		return "站点页面结构变更或字段未匹配，请检查模板定义"
+	}
+
+	// 4. Structured TLS / x509 / network / URL transport errors
+	var tlsRecordErr tls.RecordHeaderError
+	var x509UnknownAuth x509.UnknownAuthorityError
+	var x509HostnameErr x509.HostnameError
+	var x509CertInvalid x509.CertificateInvalidError
+	var urlErr *url.Error
+	if errors.As(err, &tlsRecordErr) ||
+		errors.As(err, &x509UnknownAuth) ||
+		errors.As(err, &x509HostnameErr) ||
+		errors.As(err, &x509CertInvalid) ||
+		errors.As(err, &netErr) ||
+		errors.As(err, &urlErr) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) {
+		return "站点网络连接异常，请检查网络或代理设置"
+	}
+
+	// 5. Last-resort fallback: explicit, unambiguous phrases only
 	raw := strings.ToLower(strings.TrimSpace(err.Error()))
 	switch {
-	case strings.Contains(raw, "401") ||
-		strings.Contains(raw, "unauthorized") ||
-		strings.Contains(raw, "cookie") ||
-		strings.Contains(raw, "登录") ||
-		strings.Contains(raw, "未登录") ||
-		strings.Contains(raw, "认证") ||
-		strings.Contains(raw, "passkey") ||
-		strings.Contains(raw, "apikey") ||
-		strings.Contains(raw, "api key"):
-		return "登录失效，请更新 Cookie 或站点凭据"
-	case strings.Contains(raw, "403") ||
-		strings.Contains(raw, "503") ||
-		strings.Contains(raw, "cloudflare") ||
-		strings.Contains(raw, "challenge") ||
-		strings.Contains(raw, "captcha") ||
-		strings.Contains(raw, "挑战") ||
-		strings.Contains(raw, "验证"):
-		return "触发站点安全挑战或访问被拒绝，请检查 Cookie、代理或 UA"
-	case strings.Contains(raw, "timeout") ||
-		strings.Contains(raw, "deadline exceeded") ||
-		strings.Contains(raw, "超时"):
-		return "连接站点超时，请检查网络或代理设置"
-	case strings.Contains(raw, "malformed http") ||
-		strings.Contains(raw, "transport connection broken") ||
-		strings.Contains(raw, "dial ") ||
-		strings.Contains(raw, "no such host") ||
-		strings.Contains(raw, "connection refused") ||
-		strings.Contains(raw, "connection reset") ||
-		strings.Contains(raw, "tls:") ||
-		strings.Contains(raw, "eof") ||
-		strings.Contains(raw, "proxy"):
+	case strings.Contains(raw, "malformed http response") ||
+		strings.Contains(raw, "transport connection broken"):
 		return "站点网络连接异常，请检查网络或代理设置"
-	case strings.Contains(raw, "站点指标未取得") ||
-		strings.Contains(raw, "字段") ||
-		strings.Contains(raw, "解析") ||
-		strings.Contains(raw, "定义"):
+	case strings.Contains(raw, "站点指标未取得"):
 		return "站点页面结构变更或字段未匹配，请检查模板定义"
+	case strings.Contains(raw, "登录已失效") || strings.Contains(raw, "未登录"):
+		return "登录失效，请更新 Cookie 或站点凭据"
 	default:
 		return "采集失败：请检查站点登录、挑战或网络连接"
 	}

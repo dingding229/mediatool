@@ -2,7 +2,6 @@ package sites
 
 import (
 	"context"
-	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -123,7 +122,7 @@ func (c Client) Metrics(ctx context.Context) (Metrics, error) {
 
 	m.Partial = m.Uploaded == nil || m.Downloaded == nil || m.Ratio == nil || m.Bonus == nil || m.Level == "" || m.Seeding == nil || m.SeedingBytes == nil || len(m.Notes) > 0
 	if m.Uploaded == nil && m.Downloaded == nil && m.Bonus == nil && m.Name == "" {
-		return m, errors.New("站点指标未取得；站点定义或挑战需要适配")
+		return m, ErrMetricsMissing
 	}
 	return m, nil
 }

@@ -211,16 +211,17 @@ func (c Client) callWithTarget(ctx context.Context, rule Map, vars map[string]st
 	if response != nil {
 		status = response.StatusCode
 	}
-	trace.Info(ctx, "sites", "站点请求结束", "accountId", c.Account.ID, "url", request.URL.String(), "status", status, "durationMs", time.Since(began).Milliseconds(), "success", err == nil, "error", err)
+	trace.Info(ctx, "sites", "站点请求结束", "accountId", c.Account.ID, "url", request.URL.String(), "status", status, "durationMs", time.Since(began).Milliseconds(), "success", err == nil, "error", SanitizeError(err, c.Account.Cookie, c.Account.Passkey, c.Account.APIKey))
 	if err != nil {
-		return nil, "", ErrRequest
+		return nil, "", &TransportError{Cause: err}
 	}
 	defer deferutil.Close(response.Body, "Read/descriptor teardown only; primary operations handle their own I/O result")
+	isChallenge := strings.EqualFold(strings.TrimSpace(response.Header.Get("Cf-Mitigated")), "challenge")
 	if response.StatusCode == 401 || response.StatusCode == 403 {
-		return nil, "", ErrAuthentication
+		return nil, "", &StatusError{Code: response.StatusCode, Challenge: isChallenge, Cause: ErrAuthentication}
 	}
 	if response.StatusCode != 200 {
-		return nil, "", ErrRequest
+		return nil, "", &StatusError{Code: response.StatusCode, Challenge: isChallenge, Cause: ErrRequest}
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, (8<<20)+1))
 	if err != nil || len(raw) > 8<<20 {

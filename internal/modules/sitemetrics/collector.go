@@ -62,8 +62,9 @@ func (e Engine) Collect(ctx context.Context, id string) error {
 		return err
 	}
 	if collectionErr != nil {
-		trace.Warn(ctx, "sites", "站点数据刷新失败，保留最近成功数据", "accountId", id, "error", collectionErr, "durationMs", time.Since(started).Milliseconds())
-		return fmt.Errorf("%w: %v", ErrCollection, collectionErr)
+		safeErr := sites.SanitizeError(collectionErr, client.Account.Cookie, client.Account.Passkey, client.Account.APIKey)
+		trace.Warn(ctx, "sites", "站点数据刷新失败，保留最近成功数据", "accountId", id, "error", safeErr, "durationMs", time.Since(started).Milliseconds())
+		return fmt.Errorf("%w: %s", ErrCollection, safeErr)
 	}
 	trace.Info(ctx, "sites", "站点数据刷新完成", "accountId", id, "state", sites.MetricsState(metric), "durationMs", time.Since(started).Milliseconds())
 	return nil
