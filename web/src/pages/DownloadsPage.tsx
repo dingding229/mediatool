@@ -503,7 +503,7 @@ export function DownloadsPage() {
                               }
                               onClick={() => retryPipelineMutation.mutate({ kind: 'downloads', id: task.id })}
                             >
-                              重试流水线
+                              重跑流水线
                             </AsyncActionButton>
                             <Button
                               size="sm"
@@ -625,7 +625,7 @@ export function DownloadsPage() {
                             }
                             onClick={() => retryPipelineMutation.mutate({ kind: 'transfers', id: tr.id })}
                           >
-                            重试流水线
+                            重跑流水线
                           </AsyncActionButton>
                           <Button
                             size="sm"
