@@ -403,8 +403,8 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
     const trId = randomUUID()
     const trJobId = randomUUID()
     execTestSql(`
-      INSERT INTO integrations(id, kind, name, enabled, settings, status)
-      VALUES ('${trCloudId}', 'clouddrive2', 's19-e2e-cd2', false, '{"endpoint":"http://127.0.0.1:1","cloudRoot":"/115/S19"}'::jsonb, 'ready');
+      INSERT INTO integrations(id, kind, name, enabled, settings, credentials_ciphertext, last_check_state)
+      VALUES ('${trCloudId}', 'clouddrive2', 's19-e2e-cd2', false, '{"endpoint":"http://127.0.0.1:1","cloudRoot":"/115/S19"}'::jsonb, decode('00', 'hex'), 'ready');
       INSERT INTO download_tasks(id, integration_id, external_hash, title, state)
       VALUES ('${trDlId}', '${trCloudId}', 's19e2ehash08', 'S19 Transfer E2E', 'completed');
       INSERT INTO download_files(id, task_id, relative_path, size_bytes)
