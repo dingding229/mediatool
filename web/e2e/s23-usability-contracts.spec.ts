@@ -59,7 +59,7 @@ test.describe('S23 真实使用可用性与功能补齐端到端验证（零 API
     expect(accId).toBeTruthy()
 
     try {
-      // 将该账号置为启用且登录失效态
+      // 将该账号置为启用且登录失效态，并预置接近生产量级的长数值指标（TB 级上传下载、百万魔力、千项做种）
       execTestSql(`
         UPDATE integrations
         SET enabled = true,
@@ -67,21 +67,38 @@ test.describe('S23 真实使用可用性与功能补齐端到端验证（零 API
             last_check_message = '站点登录已失效，请更新 Cookie 后重试',
             last_checked_at = now()
         WHERE id = '${accId}';
+        INSERT INTO site_metrics(account_id, metrics, collected_at, attempted_at, state, message)
+        VALUES (
+          '${accId}',
+          '{"username":"prod_user","level":"Extreme User","uploaded":135735000000000,"downloaded":18240000000000,"ratio":7.44,"bonus":1234567.8,"seeding":1024,"seedingBytes":50137700000000}'::jsonb,
+          now() - interval '2 hours',
+          now(),
+          'failed',
+          '站点登录已失效，请更新 Cookie 后重试'
+        )
+        ON CONFLICT (account_id) DO UPDATE SET metrics = EXCLUDED.metrics, state = EXCLUDED.state, message = EXCLUDED.message;
       `)
 
-      await page.setViewportSize({ width: 1280, height: 800 })
-      await page.goto('/sites?tab=accounts')
-      await expect(page.getByText('S23-失效测试站').first()).toBeVisible()
-      await expect(page.getByText('登录失效').first()).toBeVisible()
+      for (const vp of [
+        { width: 1280, height: 800 },
+        { width: 1440, height: 900 },
+      ]) {
+        await page.setViewportSize(vp)
+        await page.goto('/sites?tab=accounts')
+        await expect(page.getByText('S23-失效测试站').first()).toBeVisible()
+        const updateBtn = page.getByRole('button', { name: '更新 S23-失效测试站 Cookie' })
+        await expect(updateBtn).toBeVisible()
+        const editBtnCheck = page.getByRole('button', { name: '编辑 S23-失效测试站' })
+        await expect(editBtnCheck).toBeVisible()
+        const editBox = await editBtnCheck.boundingBox()
+        const cookieBox = await updateBtn.boundingBox()
+        expect(editBox).not.toBeNull()
+        expect(cookieBox).not.toBeNull()
+        expect((editBox?.x ?? 0) + (editBox?.width ?? 0)).toBeLessThanOrEqual(vp.width)
+        expect((cookieBox?.x ?? 0) + (cookieBox?.width ?? 0)).toBeLessThanOrEqual(vp.width)
+      }
 
-      // 验证「更新 Cookie」与「编辑」按钮在 1280 视口内均无需横向滚动即直接可见
       const updateCookieBtn = page.getByRole('button', { name: '更新 S23-失效测试站 Cookie' })
-      await expect(updateCookieBtn).toBeVisible()
-      const editBtn = page.getByRole('button', { name: '编辑 S23-失效测试站' })
-      await expect(editBtn).toBeVisible()
-      const editBox = await editBtn.boundingBox()
-      expect(editBox).not.toBeNull()
-      expect((editBox?.x ?? 0) + (editBox?.width ?? 0)).toBeLessThanOrEqual(1280)
 
       // 点击「更新 Cookie」→ 弹窗打开且 Cookie 明文回读并自动聚焦
       await updateCookieBtn.click()

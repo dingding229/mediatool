@@ -279,6 +279,33 @@ export async function createManualDownloadUrl(url: string): Promise<{ id: string
   return { id: data.id }
 }
 
+export async function uploadManualTorrentFile(file: File): Promise<{ id: string }> {
+  const fd = new FormData()
+  fd.append('torrent', file, file.name)
+  const resp = await fetch('/api/v1/downloads/manual', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { ...CSRF_HEADER },
+    body: fd,
+  })
+  const json = (await resp.json().catch(() => ({}))) as { data?: { id?: string }; error?: { message?: string } }
+  if (!resp.ok) {
+    throw new Error(json.error?.message || `上传种子文件失败（HTTP ${resp.status}）`)
+  }
+  return { id: json.data?.id || '' }
+}
+
+export async function importManualDownload(
+  id: string,
+  body: { tmdbId: number; mediaType: 'movie' | 'series'; confirm?: boolean },
+) {
+  const res = await openapiClient.POST('/api/v1/downloads/manual/{id}/import', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { tmdbId: body.tmdbId, mediaType: body.mediaType, confirm: body.confirm ?? true },
+  })
+  return unwrap(res)
+}
+
 export async function retryManualDownload(
   id: string,
   input: { confirm: boolean; acceptDuplicateRisk?: boolean },

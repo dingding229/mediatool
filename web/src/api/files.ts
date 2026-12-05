@@ -228,6 +228,14 @@ export async function previewStrmRepair(assetIds?: string[]): Promise<StrmRepair
   return unwrap(res)
 }
 
+export async function diagnoseCloudStorageFile(body: { path?: string; pickCode?: string }) {
+  const res = await openapiClient.POST('/api/v1/cloudStorage/diagnose', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
 export async function getStrmRepair(id: string): Promise<StrmRepairBatch> {
   const res = await openapiClient.GET('/api/v1/strm/repairs/{id}', {
     params: { path: { id } },

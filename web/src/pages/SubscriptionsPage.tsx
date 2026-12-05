@@ -88,6 +88,8 @@ export function SubscriptionsPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'paused'>('all')
   const [searchKeyword, setSearchKeyword] = useState('')
   const [selectedHistorySubId, setSelectedHistorySubId] = useState<string>('')
+  const [historyPage, setHistoryPage] = useState(1)
+  const [decisionFilter, setDecisionFilter] = useState<'all' | 'matched' | 'confirm' | 'skipped'>('all')
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<SubscriptionRecord | null>(null)
 
@@ -146,8 +148,8 @@ export function SubscriptionsPage() {
 
   const activeHistorySubId = selectedHistorySubId || items[0]?.id || ''
   const historyQuery = useQuery({
-    queryKey: queryKeys.subscriptions.history(activeHistorySubId, 1),
-    queryFn: () => listSubscriptionHistory(activeHistorySubId, { page: 1, pageSize: 25 }),
+    queryKey: queryKeys.subscriptions.history(activeHistorySubId, historyPage),
+    queryFn: () => listSubscriptionHistory(activeHistorySubId, { page: historyPage, pageSize: 25 }),
     enabled: tab === 'history' && Boolean(activeHistorySubId),
   })
 
@@ -598,6 +600,32 @@ export function SubscriptionsPage() {
                   })}
                 </div>
               )}
+              {(historyQuery.data?.total ?? 0) > 25 && (
+                <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="tabular-nums">
+                    第 {historyPage} / {Math.max(1, Math.ceil((historyQuery.data?.total ?? 0) / 25))} 页 · 共{' '}
+                    {historyQuery.data?.total ?? 0} 条
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={historyPage <= 1}
+                      onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                    >
+                      上一页
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={historyPage * 25 >= (historyQuery.data?.total ?? 0)}
+                      onClick={() => setHistoryPage((p) => p + 1)}
+                    >
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -977,46 +1005,95 @@ export function SubscriptionsPage() {
                   ? '规则预演正在后台执行，结果将自动刷新...'
                   : '本次运行已完成，未产生资源决策记录。'}
               </div>
-            ) : (
-              <div
-                className="max-h-72 divide-y divide-border overflow-y-auto rounded-xl border border-border"
-                data-testid="subscription-run-decisions"
-              >
-                {(runDetailQuery.data?.decisions ?? []).map((d) => (
-                  <div key={d.id} className="space-y-1 px-3.5 py-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-foreground break-words">{d.title}</span>
-                      <Badge
-                        variant={
-                          d.action === 'download_queued' || d.action === 'download' || d.action === 'would_download'
-                            ? 'success'
-                            : d.action === 'download_failed'
-                              ? 'destructive'
-                              : d.action === 'needs_confirmation'
-                                ? 'warning'
-                                : 'secondary'
-                        }
+            ) : (() => {
+              const allDecisions = runDetailQuery.data?.decisions ?? []
+              const filteredDecisions = allDecisions.filter((d) => {
+                if (decisionFilter === 'all') return true
+                if (decisionFilter === 'matched') {
+                  return d.action === 'download_queued' || d.action === 'download' || d.action === 'would_download'
+                }
+                if (decisionFilter === 'confirm') return d.action === 'needs_confirmation'
+                return d.action === 'skipped' || d.action === 'download_failed'
+              })
+              return (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        ['all', `全部 (${allDecisions.length})`],
+                        ['matched', '命中/通过'],
+                        ['confirm', '待确认'],
+                        ['skipped', '已跳过/失败'],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <Button
+                        key={k}
+                        size="sm"
+                        variant={decisionFilter === k ? 'default' : 'outline'}
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => setDecisionFilter(k)}
                       >
-                        {d.action === 'download_queued' || d.action === 'download'
-                          ? '已投递下载'
-                          : d.action === 'would_download'
-                            ? '命中（试运行）'
-                            : d.action === 'skipped'
-                              ? '已跳过'
-                              : d.action === 'needs_confirmation'
-                                ? '待人工确认'
-                                : d.action === 'download_failed'
-                                  ? '投递失败'
-                                  : d.action}
-                      </Badge>
-                    </div>
-                    {d.reasons && d.reasons.length > 0 && (
-                      <div className="text-muted-foreground">{d.reasons.join('；')}</div>
-                    )}
+                        {lbl}
+                      </Button>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
+                  <div
+                    className="max-h-72 divide-y divide-border overflow-y-auto rounded-xl border border-border"
+                    data-testid="subscription-run-decisions"
+                  >
+                    {filteredDecisions.map((d) => (
+                      <div key={d.id} className="space-y-1 px-3.5 py-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-foreground break-words">{d.title}</span>
+                          <Badge
+                            variant={
+                              d.action === 'download_queued' || d.action === 'download' || d.action === 'would_download'
+                                ? 'success'
+                                : d.action === 'download_failed'
+                                  ? 'destructive'
+                                  : d.action === 'needs_confirmation'
+                                    ? 'warning'
+                                    : 'secondary'
+                            }
+                          >
+                            {d.action === 'download_queued' || d.action === 'download'
+                              ? '已投递下载'
+                              : d.action === 'would_download'
+                                ? '命中（试运行）'
+                                : d.action === 'skipped'
+                                  ? '已跳过'
+                                  : d.action === 'needs_confirmation'
+                                    ? '待人工确认'
+                                    : d.action === 'download_failed'
+                                      ? '投递失败'
+                                      : d.action}
+                          </Badge>
+                        </div>
+                        {d.reasons && d.reasons.length > 0 && (
+                          <div className="text-muted-foreground">{d.reasons.join('；')}</div>
+                        )}
+                        {Array.isArray(d.checks) && d.checks.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {d.checks.map((chk, cIdx) => (
+                              <span
+                                key={`${chk.field || cIdx}-${cIdx}`}
+                                className={`rounded px-1.5 py-0.5 text-[10px] ${
+                                  chk.matched
+                                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                                }`}
+                              >
+                                {chk.field || '规则'}：{chk.expected || '—'} / {chk.actual || '—'}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            })()}
           </DialogBody>
           <DialogFooter>
             <Button size="sm" variant="outline" onClick={() => setSelectedRunId(null)}>

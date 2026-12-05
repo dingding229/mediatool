@@ -440,3 +440,31 @@ export async function savePlaybackRetentionDays(
   })
   return unwrap(res)
 }
+
+export async function listMediaUserDevices(id: string) {
+  const res = await openapiClient.GET('/api/v1/media-server/users/{id}/devices', {
+    params: { path: { id } },
+  })
+  return unwrap(res)
+}
+
+export async function listMediaUserHistory(id: string, page = 1, pageSize = 20) {
+  const res = await openapiClient.GET('/api/v1/media-server/users/{id}/history', {
+    params: { path: { id }, query: { page, pageSize } },
+  })
+  return unwrap(res)
+}
+
+export async function listPlayerAccessEvents(page = 1, pageSize = 25) {
+  const res = await openapiClient.GET('/api/v1/player-access/events', {
+    params: { query: { page, pageSize } },
+  })
+  return unwrap(res)
+}
+
+export async function triggerProcessingGc() {
+  const res = await openapiClient.POST('/api/v1/media-server/native/processing/gc', {
+    params: { header: CSRF_HEADER },
+  })
+  return unwrap(res)
+}

@@ -26,6 +26,7 @@ import {
   backupDeleteGuard,
   backupStateMeta,
   cancelOpsRequest,
+  cleanupOpsDrill,
   clearCacheKind,
   clearLogs,
   controlTask,
@@ -124,6 +125,7 @@ export function OpsPage() {
 
   // Jobs state (S1-26)
   const [jobStateFilter, setJobStateFilter] = useState('all')
+  const [hideRoutineSuccess, setHideRoutineSuccess] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
 
   // Trends state
@@ -233,6 +235,25 @@ export function OpsPage() {
   })
 
   // Mutations
+  const cancelJobMutation = useMutation({
+    mutationFn: async (jobId: string) => {
+      const ctrl = await getTaskControlStatus('jobs', jobId)
+      return controlTask('jobs', jobId, 'cancel', ctrl.revision)
+    },
+    onSuccess: () => {
+      toast.success('已提交取消后台任务')
+      void queryClient.invalidateQueries({ queryKey: ['ops', 'jobs'] })
+    },
+  })
+
+  const cleanupDrillMutation = useMutation({
+    mutationFn: (id: string) => cleanupOpsDrill(id),
+    onSuccess: () => {
+      toast.success('已清理恢复演练临时库')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
+    },
+  })
+
   const backupMutation = useMutation({
     mutationFn: () => createOpsBackup(),
     onSuccess: () => {
@@ -524,6 +545,15 @@ export function OpsPage() {
                 <SelectItem value="failed">执行失败</SelectItem>
               </SelectContent>
             </Select>
+            <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hideRoutineSuccess}
+                onChange={(e) => setHideRoutineSuccess(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--accent)]"
+              />
+              <span>隐藏例行成功任务</span>
+            </label>
             <Button size="sm" variant="outline" onClick={() => void jobsQuery.refetch()}>
               <RefreshCw className="h-3.5 w-3.5" />
               刷新队列
@@ -538,7 +568,10 @@ export function OpsPage() {
             <EmptyState icon={Activity} title="当前无后台任务" description="系统后台队列空闲。" />
           ) : (
             <div className="divide-y divide-border rounded-xl border border-border bg-card">
-              {jobsItems.map((job) => (
+              {(hideRoutineSuccess
+                ? jobsItems.filter((j) => !(j.state === 'succeeded' && /^(system\.|site_metrics\.|ops\.)/.test(j.kind)))
+                : jobsItems
+              ).map((job) => (
                 <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
@@ -589,6 +622,16 @@ export function OpsPage() {
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                         重试
+                      </AsyncActionButton>
+                    )}
+                    {(job.state === 'pending' || job.state === 'running') && (
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        pending={cancelJobMutation.isPending && cancelJobMutation.variables === job.id}
+                        onClick={() => cancelJobMutation.mutate(job.id)}
+                      >
+                        取消任务
                       </AsyncActionButton>
                     )}
                     <Button size="sm" variant="outline" onClick={() => setSelectedJobId(job.id)}>
@@ -910,6 +953,43 @@ export function OpsPage() {
                   </div>
                 </CardContent>
               </Card>
+
+              {/* 恢复演练记录与清理临时库 */}
+              {(overviewQuery.data?.drills?.length ?? 0) > 0 && (
+                <Card data-testid="ops-drills-card">
+                  <CardHeader>
+                    <CardTitle>备份恢复演练记录</CardTitle>
+                    <CardDescription>查看历史沙箱恢复演练结果；异常中断的演练可手动清理临时库。</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="divide-y divide-border rounded-xl border border-border text-xs">
+                      {(overviewQuery.data?.drills ?? []).map((dr) => (
+                        <div key={dr.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-medium">{dr.id.slice(0, 12)}…</span>
+                              <Badge variant={dr.state === 'succeeded' ? 'success' : dr.state === 'failed' ? 'destructive' : 'secondary'}>
+                                {dr.state === 'succeeded' ? '演练通过' : dr.state === 'failed' ? '演练失败' : dr.state}
+                              </Badge>
+                            </div>
+                            {dr.message && <div className="text-[11px] text-muted-foreground">{dr.message}</div>}
+                          </div>
+                          {dr.state !== 'succeeded' && (
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={cleanupDrillMutation.isPending && cleanupDrillMutation.variables === dr.id}
+                              onClick={() => cleanupDrillMutation.mutate(dr.id)}
+                            >
+                              清理临时库
+                            </AsyncActionButton>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
             </div>
           )}
 

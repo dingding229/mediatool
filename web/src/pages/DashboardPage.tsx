@@ -238,10 +238,25 @@ export function DashboardPage() {
       ? `${formatBytes(runtime.diskAvailableBytes)} / ${formatBytes(runtime.diskTotalBytes)}`
       : formatBytes(runtime?.diskAvailableBytes)
   const serverMetrics = [
-    { label: '系统负载', value: runtime?.load1 !== undefined ? runtime.load1.toFixed(2) : '—', icon: Cpu },
+    {
+      label: '系统负载 (1/5/15m)',
+      value:
+        runtime?.load1 !== undefined
+          ? `${runtime.load1.toFixed(2)} / ${(runtime.load5 ?? 0).toFixed(2)} / ${(runtime.load15 ?? 0).toFixed(2)}`
+          : '—',
+      icon: Cpu,
+    },
     { label: '已用内存', value: memoryText, icon: Server },
     { label: '可用磁盘', value: diskText, icon: HardDrive },
     { label: '连续运行', value: formatUptime(runtime?.uptimeSeconds), icon: Sparkles },
+  ]
+
+  const quickStatCards = [
+    { label: 'PT 站点', value: summary?.counts?.sites ?? 0, to: '/sites', tab: 'accounts' },
+    { label: '活跃订阅', value: summary?.counts?.subscriptions ?? 0, to: '/subscriptions', tab: undefined },
+    { label: '下载任务', value: summary?.counts?.downloads ?? 0, to: '/downloads', tab: 'tasks' },
+    { label: '媒体文件', value: summary?.counts?.mediaFiles ?? 0, to: '/library', tab: undefined },
+    { label: '今日搜索', value: summary?.counts?.todaySearches ?? 0, to: '/search', tab: undefined },
   ]
 
   const recentSearches = recentSearchesQuery.data ?? []
@@ -533,6 +548,21 @@ export function DashboardPage() {
         ))}
       </div>
 
+      {/* 业务规模 5 项快捷统计卡 */}
+      <div data-testid="dashboard-quick-stats" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {quickStatCards.map((card) => (
+          <button
+            key={card.label}
+            type="button"
+            onClick={() => go(card.to, card.tab)}
+            className="flex flex-col items-start rounded-xl border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-secondary/50 cursor-pointer"
+          >
+            <span className="text-xs text-muted-foreground">{card.label}</span>
+            <span className="mt-1 text-xl font-bold tabular-nums text-foreground">{card.value}</span>
+          </button>
+        ))}
+      </div>
+
       {/* 待处理事项 + 服务器状态 */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -632,6 +662,7 @@ export function DashboardPage() {
             <CardTitle>服务器状态</CardTitle>
             <CardDescription>
               媒体文件 {summary?.counts?.mediaFiles ?? 0} 条 · 今日搜索 {summary?.counts?.todaySearches ?? 0} 次
+              {runtime?.sampledAt ? ` · 采样于 ${new Date(runtime.sampledAt).toLocaleTimeString('zh-CN')}` : ''}
             </CardDescription>
           </CardHeader>
           <CardContent>

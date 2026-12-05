@@ -237,6 +237,14 @@ export async function drillOpsBackup(id: string) {
   return unwrap(res)
 }
 
+export async function cleanupOpsDrill(id: string) {
+  const res = await openapiClient.POST('/api/v1/ops/drills/{id}/cleanup', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  return unwrap(res)
+}
+
 export async function deleteOpsBackup(id: string) {
   const res = await openapiClient.POST('/api/v1/ops/backups/{id}/delete', {
     params: { path: { id }, header: CSRF_HEADER },

@@ -18,9 +18,11 @@ import {
   catalog,
   dangerousScope,
   formatPluginInstanceLabel,
+  getPluginWorkflowDefinition,
   inspect,
   instances,
   listPluginRuns,
+  listPluginWorkflowRuns,
   listPluginWorkflows,
   operate,
   operatePluginWorkflow,
@@ -92,6 +94,10 @@ export function PluginsPage() {
   const [installedQ, setInstalledQ] = useState('')
   const [catalogQ, setCatalogQ] = useState('')
   const [reviewTarget, setReviewTarget] = useState<PluginInstance | null>(null)
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState<string>('')
+  const [workflowDagText, setWorkflowDagText] = useState('{"id":"example","steps":[]}')
+  const [workflowNotice, setWorkflowNotice] = useState('')
+  const [workflowError, setWorkflowError] = useState('')
   const [installTarget, setInstallTarget] = useState<PluginDefinition | null>(null)
 
   const installedQuery = useQuery({
@@ -109,6 +115,68 @@ export function PluginsPage() {
     queryKey: ['plugins', 'workflows'],
     queryFn: listPluginWorkflows,
     enabled: tab === 'workflows',
+  })
+
+  const workflowDetailQuery = useQuery({
+    queryKey: ['plugins', 'workflow-detail', selectedWorkflowId],
+    queryFn: () => getPluginWorkflowDefinition(selectedWorkflowId),
+    enabled: tab === 'workflows' && Boolean(selectedWorkflowId),
+  })
+
+  const workflowRunsQuery = useQuery({
+    queryKey: ['plugins', 'workflow-runs', selectedWorkflowId],
+    queryFn: () => listPluginWorkflowRuns(selectedWorkflowId, 1, 25),
+    enabled: tab === 'workflows' && Boolean(selectedWorkflowId),
+  })
+
+  useEffect(() => {
+    const def = workflowDetailQuery.data as { dag?: unknown } | undefined
+    if (def?.dag) {
+      setWorkflowDagText(JSON.stringify(def.dag, null, 2))
+    }
+  }, [workflowDetailQuery.data])
+
+  const workflowOpMutation = useMutation({
+    mutationFn: async (params: { operation: 'save' | 'approve' | 'run' | 'cancel'; runId?: string }) => {
+      setWorkflowError('')
+      setWorkflowNotice('')
+      let graph: unknown
+      if (params.operation === 'save') {
+        if (new TextEncoder().encode(workflowDagText).length > 16384) {
+          throw new Error('DAG JSON 大小超过 16 KiB 上限')
+        }
+        graph = JSON.parse(workflowDagText)
+      }
+      const def = workflowDetailQuery.data as { dag?: { id?: string }; fingerprint?: string; revision?: number } | undefined
+      return operatePluginWorkflow({
+        operation: params.operation,
+        workflowId: def?.dag?.id || selectedWorkflowId || undefined,
+        runId: params.runId || '',
+        fingerprint: def?.fingerprint || '',
+        revision: def?.revision ?? 0,
+        dag: graph as never,
+        confirm: true,
+      })
+    },
+    onSuccess: (_data, vars) => {
+      setWorkflowNotice(
+        vars.operation === 'run'
+          ? '已受理运行请求，请刷新运行状态核对进度'
+          : vars.operation === 'save'
+            ? '工作流定义已保存（需重新批准后方可运行）'
+            : vars.operation === 'approve'
+              ? '当前版本工作流已批准'
+              : '已提交取消工作流请求',
+      )
+      void queryClient.invalidateQueries({ queryKey: ['plugins', 'workflows'] })
+      if (selectedWorkflowId) {
+        void queryClient.invalidateQueries({ queryKey: ['plugins', 'workflow-detail', selectedWorkflowId] })
+        void queryClient.invalidateQueries({ queryKey: ['plugins', 'workflow-runs', selectedWorkflowId] })
+      }
+    },
+    onError: (err) => {
+      setWorkflowError(err instanceof Error ? err.message : '工作流操作失败')
+    },
   })
 
   const runWorkflowMutation = useMutation({
@@ -363,16 +431,37 @@ export function PluginsPage() {
         </TabsContent>
         <TabsContent value="workflows" className="space-y-4">
           <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Workflow className="h-4 w-4 text-primary" />
-                插件自动化工作流
-              </CardTitle>
-              <CardDescription>
-                查看由内置插件声明或编排的自动化工作流与最近执行状态，支持手动触发运行。
-              </CardDescription>
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <Workflow className="h-4 w-4 text-primary" />
+                  插件自动化工作流（DAG 编排）
+                </CardTitle>
+                <CardDescription>
+                  编排插件按步骤协作（最多 32 步）；保存后清除原批准，需显式批准后方可运行。
+                </CardDescription>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setSelectedWorkflowId('')
+                  setWorkflowDagText('{"id":"example","steps":[]}')
+                  setWorkflowError('')
+                  setWorkflowNotice('')
+                }}
+              >
+                新建工作流
+              </Button>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-4">
+              {workflowError && <ErrorState title="工作流操作失败" error={new Error(workflowError)} />}
+              {workflowNotice && (
+                <div role="status" className="rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2 text-xs text-foreground">
+                  {workflowNotice}
+                </div>
+              )}
+
               {workflowsQuery.isLoading ? (
                 <LoadingSkeleton rows={3} cards={0} />
               ) : workflowsQuery.isError ? (
@@ -382,11 +471,9 @@ export function PluginsPage() {
                   onRetry={() => void workflowsQuery.refetch()}
                 />
               ) : (workflowsQuery.data ?? []).length === 0 ? (
-                <EmptyState
-                  icon={Workflow}
-                  title="暂无已注册的插件工作流"
-                  description="安装并启用支持工作流的内置插件后，可在此查看与触发自动化流程。"
-                />
+                <div className="rounded-xl border border-border bg-secondary/35 p-4 text-center text-xs text-muted-foreground">
+                  暂无已保存的插件工作流，可在下方直接编写 JSON DAG 定义并保存。
+                </div>
               ) : (
                 <div className="divide-y divide-border rounded-xl border border-border">
                   {(workflowsQuery.data ?? []).map((wf) => (
@@ -400,18 +487,128 @@ export function PluginsPage() {
                         </div>
                         <div className="font-mono text-[11px] text-muted-foreground">{wf.id}</div>
                       </div>
-                      <AsyncActionButton
-                        size="sm"
-                        variant="outline"
-                        disabled={!wf.enabled}
-                        pending={runWorkflowMutation.isPending && runWorkflowMutation.variables === wf.id}
-                        onClick={() => runWorkflowMutation.mutate(wf.id)}
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                        立即执行
-                      </AsyncActionButton>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant={selectedWorkflowId === wf.id ? 'default' : 'outline'}
+                          onClick={() => setSelectedWorkflowId(wf.id)}
+                        >
+                          编辑 / 详情
+                        </Button>
+                        <AsyncActionButton
+                          size="sm"
+                          variant="outline"
+                          disabled={!wf.enabled}
+                          pending={runWorkflowMutation.isPending && runWorkflowMutation.variables === wf.id}
+                          onClick={() => runWorkflowMutation.mutate(wf.id)}
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          立即执行
+                        </AsyncActionButton>
+                      </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* DAG JSON 编辑器 */}
+              <div className="space-y-2 rounded-xl border border-border bg-secondary/20 p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="workflow-dag-editor" className="font-medium text-foreground">
+                    工作流定义（JSON DAG，上限 16 KiB）
+                  </label>
+                  {selectedWorkflowId && (
+                    <span className="font-mono text-[11px] text-muted-foreground">当前：{selectedWorkflowId}</span>
+                  )}
+                </div>
+                <textarea
+                  id="workflow-dag-editor"
+                  aria-label="工作流定义 JSON"
+                  rows={7}
+                  value={workflowDagText}
+                  onChange={(e) => setWorkflowDagText(e.target.value)}
+                  className="w-full rounded-lg border border-input bg-background p-2.5 font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <AsyncActionButton
+                    size="sm"
+                    variant="outline"
+                    disabled={!selectedWorkflowId}
+                    pending={workflowOpMutation.isPending && workflowOpMutation.variables?.operation === 'approve'}
+                    onClick={() => workflowOpMutation.mutate({ operation: 'approve' })}
+                  >
+                    批准当前版本
+                  </AsyncActionButton>
+                  <AsyncActionButton
+                    size="sm"
+                    variant="outline"
+                    disabled={!selectedWorkflowId}
+                    pending={workflowOpMutation.isPending && workflowOpMutation.variables?.operation === 'run'}
+                    onClick={() => workflowOpMutation.mutate({ operation: 'run' })}
+                  >
+                    手动运行工作流
+                  </AsyncActionButton>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!selectedWorkflowId}
+                    onClick={() => void workflowRunsQuery.refetch()}
+                  >
+                    核对运行状态
+                  </Button>
+                  <AsyncActionButton
+                    size="sm"
+                    pending={workflowOpMutation.isPending && workflowOpMutation.variables?.operation === 'save'}
+                    onClick={() => workflowOpMutation.mutate({ operation: 'save' })}
+                  >
+                    保存工作流
+                  </AsyncActionButton>
+                </div>
+              </div>
+
+              {selectedWorkflowId && (
+                <div className="space-y-2 text-xs">
+                  <div className="font-medium text-foreground">工作流运行记录</div>
+                  {workflowRunsQuery.isLoading ? (
+                    <LoadingSkeleton rows={2} cards={0} />
+                  ) : !Array.isArray(workflowRunsQuery.data) || workflowRunsQuery.data.length === 0 ? (
+                    <div className="rounded-lg border border-border bg-secondary/25 p-3 text-muted-foreground">
+                      暂无工作流运行记录
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-border rounded-xl border border-border">
+                      {(workflowRunsQuery.data as Array<{ id: string; state: string }>).map((r) => (
+                        <div key={r.id} className="flex items-center justify-between gap-2 px-3.5 py-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono">{r.id.slice(0, 12)}…</span>
+                            <Badge variant={r.state === 'succeeded' ? 'success' : r.state === 'failed' ? 'destructive' : 'secondary'}>
+                              {r.state === 'pending'
+                                ? '等待运行'
+                                : r.state === 'running'
+                                  ? '运行中'
+                                  : r.state === 'succeeded'
+                                    ? '已完成'
+                                    : r.state === 'failed'
+                                      ? '失败'
+                                      : r.state === 'canceled'
+                                        ? '已取消'
+                                        : r.state}
+                            </Badge>
+                          </div>
+                          {(r.state === 'pending' || r.state === 'running') && (
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={workflowOpMutation.isPending && workflowOpMutation.variables?.runId === r.id}
+                              onClick={() => workflowOpMutation.mutate({ operation: 'cancel', runId: r.id })}
+                            >
+                              取消工作流
+                            </AsyncActionButton>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </CardContent>

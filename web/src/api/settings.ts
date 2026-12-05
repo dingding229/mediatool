@@ -420,3 +420,18 @@ export async function saveIdleUpdateSettings(
   })
   return unwrap(res)
 }
+
+export async function saveUpdateCheckSettings(
+  body: paths['/api/v1/system/updates/settings']['put']['requestBody']['content']['application/json'],
+) {
+  const res = await openapiClient.PUT('/api/v1/system/updates/settings', {
+    params: { header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export async function checkIdleUpdateConditions() {
+  const res = await openapiClient.GET('/api/v1/system/online-update/idle/check')
+  return unwrap(res)
+}

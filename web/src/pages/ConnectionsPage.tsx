@@ -153,6 +153,8 @@ export function ConnectionsPage() {
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingRecord, setEditingRecord] = useState<ConnectionRecord | null>(null)
   const [editorKind, setEditorKind] = useState<ConnectionKind>('clouddrive2')
+  const [clearSecretKeys, setClearSecretKeys] = useState<Record<string, boolean>>({})
+  const [notifPage, setNotifPage] = useState(1)
   const [name, setName] = useState('')
   const [enabled, setEnabled] = useState(true) // S1-12: 新建默认启用
   const [settingsValues, setSettingsValues] = useState<Record<string, string>>({})
@@ -204,6 +206,7 @@ export function ConnectionsPage() {
     }
     setSettingsValues(nextSettings)
     setSecretValues({})
+    setClearSecretKeys({})
     saveMutation.reset()
     setEditorOpen(true)
   }
@@ -220,6 +223,9 @@ export function ConnectionsPage() {
       const secretsPayload: Record<string, string> = {}
       for (const [k, v] of Object.entries(secretValues)) {
         if (v.trim() !== '') secretsPayload[k] = v.trim()
+      }
+      for (const [k, shouldClear] of Object.entries(clearSecretKeys)) {
+        if (shouldClear && !(k in secretsPayload)) secretsPayload[k] = ''
       }
       const payload = {
         kind: editorKind,
@@ -242,8 +248,8 @@ export function ConnectionsPage() {
   })
 
   const notificationsQuery = useQuery({
-    queryKey: ['connections', 'notifications'],
-    queryFn: () => listNotificationHistory(1, 25),
+    queryKey: ['connections', 'notifications', notifPage],
+    queryFn: () => listNotificationHistory(notifPage, 25),
     enabled: activeTab === 'notifications',
   })
 
@@ -615,6 +621,24 @@ export function ConnectionsPage() {
                     ))}
                   </div>
                 )}
+                {((notificationsQuery.data ?? []).length >= 25 || notifPage > 1) && (
+                  <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                    <span>第 {notifPage} 页</span>
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" variant="outline" disabled={notifPage <= 1} onClick={() => setNotifPage((p) => Math.max(1, p - 1))}>
+                        上一页
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={(notificationsQuery.data ?? []).length < 25}
+                        onClick={() => setNotifPage((p) => p + 1)}
+                      >
+                        下一页
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </CardContent>
             </Card>
           </TabsContent>
@@ -678,18 +702,39 @@ export function ConnectionsPage() {
               const val = field.secret ? (secretValues[field.key] ?? '') : (settingsValues[field.key] ?? '')
               return (
                 <div key={field.key} className="space-y-1.5">
-                  <label htmlFor={inputId} className="text-xs font-medium text-muted-foreground">
-                    {field.label}
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor={inputId} className="text-xs font-medium text-muted-foreground">
+                      {field.label}
+                    </label>
+                    {field.secret && editingRecord?.secretFields?.includes(field.key) && (
+                      <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(clearSecretKeys[field.key])}
+                          onChange={(e) => {
+                            const checked = e.target.checked
+                            setClearSecretKeys((prev) => ({ ...prev, [field.key]: checked }))
+                            if (checked) {
+                              setSecretValues((prev) => ({ ...prev, [field.key]: '' }))
+                            }
+                          }}
+                        />
+                        <span>清除已保存值</span>
+                      </label>
+                    )}
+                  </div>
                   <Input
                     id={inputId}
                     type={field.secret ? 'password' : 'text'}
                     autoComplete={field.secret ? 'new-password' : 'off'}
+                    disabled={Boolean(clearSecretKeys[field.key])}
                     value={val}
                     placeholder={
-                      field.secret && editingRecord?.secretFields?.includes(field.key)
-                        ? '已保存，留空保持不变'
-                        : field.placeholder
+                      clearSecretKeys[field.key]
+                        ? '保存后将清除该已保存密钥'
+                        : field.secret && editingRecord?.secretFields?.includes(field.key)
+                          ? '已保存，留空保持不变'
+                          : field.placeholder
                     }
                     onChange={(e) => {
                       const next = e.target.value

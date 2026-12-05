@@ -20,6 +20,7 @@ import {
   approveFileBatch,
   approveStrmRepair,
   buildFileBatchPreviewItems,
+  diagnoseCloudStorageFile,
   executeFileOperation,
   getPlaybackPreflight,
   getStrmRepair,
@@ -93,6 +94,9 @@ export function FilesPage() {
   const [selectedPaths, setSelectedPaths] = useState<string[]>([])
   const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null)
   const [renameDest, setRenameDest] = useState('')
+  const [diagInput, setDiagInput] = useState('')
+  const [diagResult, setDiagResult] = useState<Record<string, unknown> | null>(null)
+  const [repairAssetIdsText, setRepairAssetIdsText] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null)
 
   const [strmPath, setStrmPath] = useState('/115/Movies/Dune.Part.Two.2024.mkv')
@@ -203,8 +207,28 @@ export function FilesPage() {
     },
   })
 
+  const diagnoseFileMutation = useMutation({
+    mutationFn: () => {
+      const val = diagInput.trim()
+      return diagnoseCloudStorageFile(val.startsWith('/') ? { path: val } : { pickCode: val })
+    },
+    onSuccess: (res) => {
+      setDiagResult(res as Record<string, unknown>)
+      toast.success('单文件 302 链路诊断完成')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '单文件诊断失败')
+    },
+  })
+
   const repairPreviewMutation = useMutation({
-    mutationFn: () => previewStrmRepair([]),
+    mutationFn: () => {
+      const ids = repairAssetIdsText
+        .split(/[\s,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      return previewStrmRepair(ids)
+    },
     onSuccess: (res) => {
       setActiveRepair(res)
       toast.success('STRM 批量修复预检已生成')
@@ -905,6 +929,44 @@ export function FilesPage() {
             </CardContent>
           </Card>
 
+          <Card data-testid="strm-diagnose-card">
+            <CardHeader>
+              <CardTitle>单文件 302 链路诊断</CardTitle>
+              <CardDescription>输入云盘文件路径（如 /115/Media/movie.mkv）或 115 pickCode，验证 302 直链解析状态。</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              <form
+                className="flex flex-col gap-2 sm:flex-row"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (diagInput.trim()) diagnoseFileMutation.mutate()
+                }}
+              >
+                <Input
+                  aria-label="诊断文件路径或 pickCode"
+                  value={diagInput}
+                  onChange={(e) => setDiagInput(e.target.value)}
+                  placeholder="/115/Media/movie.mkv 或 pickCode"
+                />
+                <AsyncActionButton
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  pending={diagnoseFileMutation.isPending}
+                  disabled={!diagInput.trim()}
+                >
+                  诊断此文件
+                </AsyncActionButton>
+              </form>
+              {diagResult && (
+                <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-secondary/40 p-3 font-mono text-[11px] text-foreground">
+                  {JSON.stringify(diagResult, null, 2)}
+                </pre>
+              )}
+            </CardContent>
+          </Card>
+
           <Card data-testid="strm-repair-card">
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
               <div>
@@ -913,15 +975,24 @@ export function FilesPage() {
                   仅校验并修复缺失或异常的受管 STRM 文件，严格保留稳定解析入口与 302 直链语义（绝不引入中转、HLS 或转码）。
                 </CardDescription>
               </div>
-              <AsyncActionButton
-                size="sm"
-                variant="outline"
-                pending={repairPreviewMutation.isPending}
-                onClick={() => repairPreviewMutation.mutate()}
-              >
-                <Wrench className="h-3.5 w-3.5" />
-                扫描并预检 STRM 修复
-              </AsyncActionButton>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  aria-label="指定修复资产 ID"
+                  value={repairAssetIdsText}
+                  onChange={(e) => setRepairAssetIdsText(e.target.value)}
+                  placeholder="可选：指定资产 ID（逗号分隔，留空扫描全部）"
+                  className="h-8 w-64 text-xs"
+                />
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  pending={repairPreviewMutation.isPending}
+                  onClick={() => repairPreviewMutation.mutate()}
+                >
+                  <Wrench className="h-3.5 w-3.5" />
+                  扫描并预检 STRM 修复
+                </AsyncActionButton>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
               {!activeRepair ? (

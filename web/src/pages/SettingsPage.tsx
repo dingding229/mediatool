@@ -20,6 +20,7 @@ import {
 import {
   buildIdleUpdatePayload,
   changeAdminPassword,
+  checkIdleUpdateConditions,
   controlOnlineUpdate,
   createExternalApiKey,
   DEFAULT_IDLE_END_TIME,
@@ -46,6 +47,7 @@ import {
   saveAccessSettings,
   saveApplicationSettings,
   saveIdleUpdateSettings,
+  saveUpdateCheckSettings,
   triggerUpdateCheck,
   validateAutomationSettings,
   validateIdleUpdateWindow,
@@ -79,6 +81,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/sonner'
+import { usePWAInstallPrompt } from '@/pwa/register'
 import { useTabSearch } from '@/router/use-tab-search'
 
 type SettingsTab = 'general' | 'naming' | 'automation' | 'api' | 'mobile' | 'security' | 'about'
@@ -99,6 +102,11 @@ export function SettingsPage() {
   const { activeTab: tab, setTab } = useTabSearch('general', SETTINGS_TABS)
 
   // General & Access state
+  const { canInstall, installed: pwaInstalled, promptInstall } = usePWAInstallPrompt()
+  const [autoCheckEnabled, setAutoCheckEnabled] = useState(true)
+  const [autoCheckIntervalHours, setAutoCheckIntervalHours] = useState('12')
+  const [idleCheckResult, setIdleCheckResult] = useState<{ ready?: boolean; checks?: Array<{ name?: string; passed?: boolean; reason?: string; message?: string }> } | null>(null)
+
   const [managementUrl, setManagementUrl] = useState('')
   const [memberUrl, setMemberUrl] = useState('')
   const [playbackUrl, setPlaybackUrl] = useState('')
@@ -201,6 +209,34 @@ export function SettingsPage() {
     queryKey: queryKeys.system.updates,
     queryFn: getUpdateStatus,
     enabled: tab === 'about',
+  })
+
+  useEffect(() => {
+    const cfg = updatesQuery.data?.settings
+    if (!cfg) return
+    setAutoCheckEnabled(Boolean(cfg.enabled))
+    if (cfg.intervalHours) setAutoCheckIntervalHours(String(cfg.intervalHours))
+  }, [updatesQuery.data])
+
+  const saveUpdateSettingsMutation = useMutation({
+    mutationFn: () =>
+      saveUpdateCheckSettings({
+        enabled: autoCheckEnabled,
+        intervalHours: Math.max(1, Math.min(168, Number.parseInt(autoCheckIntervalHours, 10) || 12)),
+        revision: updatesQuery.data?.settings?.revision ?? 1,
+      }),
+    onSuccess: () => {
+      toast.success('自动检查更新设置已保存')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.system.updates })
+    },
+  })
+
+  const checkIdleMutation = useMutation({
+    mutationFn: () => checkIdleUpdateConditions(),
+    onSuccess: (res) => {
+      setIdleCheckResult(res as { ready?: boolean; checks?: Array<{ name?: string; passed?: boolean; reason?: string; message?: string }> })
+      toast.success('已完成闲时更新条件只读诊断')
+    },
   })
 
   const onlineUpdateQuery = useQuery({
@@ -1148,8 +1184,29 @@ export function SettingsPage() {
                 工作台已针对 375px 手机视口与 HTTPS PWA 优化，可直接通过浏览器「添加到主屏幕」使用。
               </CardDescription>
             </CardHeader>
-            <CardContent className="text-xs text-muted-foreground">
-              iOS Safari：点击底部分享图标 →「添加到主屏幕」；Android Chrome：点击右上角菜单 →「安装应用」。
+            <CardContent className="space-y-3 text-xs text-muted-foreground">
+              <p>
+                iOS Safari：点击底部分享图标 →「添加到主屏幕」；Android Chrome / 桌面浏览器：点击下方安装按钮或地址栏安装图标。
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {pwaInstalled ? (
+                  <Badge variant="success">已安装为应用</Badge>
+                ) : canInstall ? (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      void promptInstall().then((ok) => {
+                        if (ok) toast.success('已发起安装到主屏幕')
+                      })
+                    }}
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    安装到主屏幕
+                  </Button>
+                ) : (
+                  <Badge variant="secondary">当前浏览器未触发安装提示（需 HTTPS 或尚未支持）</Badge>
+                )}
+              </div>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1276,6 +1333,14 @@ export function SettingsPage() {
                       <AsyncActionButton
                         size="sm"
                         variant="outline"
+                        pending={checkIdleMutation.isPending}
+                        onClick={() => checkIdleMutation.mutate()}
+                      >
+                        检查执行条件
+                      </AsyncActionButton>
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
                         disabled={Boolean(sess.current)}
                         pending={revokeSessionMutation.isPending && revokeSessionMutation.variables === sess.id}
                         onClick={() => revokeSessionMutation.mutate(sess.id)}
@@ -1365,6 +1430,39 @@ export function SettingsPage() {
                   暂无缓存的更新日志，点击右上角「检查更新」获取最新版本的发布说明。
                 </p>
               )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/25 px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+                    <Switch
+                      aria-label="自动检查更新"
+                      checked={autoCheckEnabled}
+                      onCheckedChange={setAutoCheckEnabled}
+                    />
+                    <span>定时自动检查更新</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-muted-foreground">间隔（小时）</span>
+                    <Input
+                      aria-label="自动检查间隔小时"
+                      type="number"
+                      min={1}
+                      max={168}
+                      value={autoCheckIntervalHours}
+                      onChange={(e) => setAutoCheckIntervalHours(e.target.value)}
+                      className="h-7 w-20 text-xs"
+                    />
+                  </div>
+                </div>
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  pending={saveUpdateSettingsMutation.isPending}
+                  onClick={() => saveUpdateSettingsMutation.mutate()}
+                >
+                  保存检查设置
+                </AsyncActionButton>
+              </div>
             </CardContent>
           </Card>
 
@@ -1473,6 +1571,14 @@ export function SettingsPage() {
                       </label>
                       <AsyncActionButton
                         size="sm"
+                        variant="outline"
+                        pending={checkIdleMutation.isPending}
+                        onClick={() => checkIdleMutation.mutate()}
+                      >
+                        检查执行条件
+                      </AsyncActionButton>
+                      <AsyncActionButton
+                        size="sm"
                         disabled={!idlePassword || !idleRiskConfirmed}
                         pending={saveIdleUpdateMutation.isPending}
                         onClick={() => saveIdleUpdateMutation.mutate({ enabled: true })}
@@ -1480,6 +1586,21 @@ export function SettingsPage() {
                         保存闲时更新设置
                       </AsyncActionButton>
                     </div>
+                    {idleCheckResult && (
+                      <div className="space-y-1.5 rounded-lg border border-border bg-secondary/30 p-3 text-[11px]">
+                        <div className="font-medium text-foreground">
+                          闲时更新条件诊断：{idleCheckResult.ready ? '满足执行条件' : '暂不满足执行条件'}
+                        </div>
+                        {(idleCheckResult.checks ?? []).map((chk, idx) => (
+                          <div key={`${chk.name || idx}-${idx}`} className="flex items-center justify-between gap-2">
+                            <span className="text-muted-foreground">{chk.name || `检查项 ${idx + 1}`}</span>
+                            <span className={chk.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                              {chk.passed ? '通过' : chk.reason || chk.message || '未通过'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

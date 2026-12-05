@@ -150,6 +150,8 @@ export function OrganizePage() {
   const [lastScanId, setLastScanId] = useState<string | null>(null)
   const [scheduleRoot, setScheduleRoot] = useState('/115/Media')
   const [scheduleCron, setScheduleCron] = useState('0 */6 * * *')
+  const [scheduleWatchChanges, setScheduleWatchChanges] = useState(false)
+  const [detailAsset, setDetailAsset] = useState<(typeof assets)[number] | null>(null)
 
   const [historyQueryText, setHistoryQueryText] = useState('')
 
@@ -593,7 +595,13 @@ export function OrganizePage() {
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-sm font-medium text-foreground">{a.title || a.id}</span>
+                          <button
+                            type="button"
+                            onClick={() => setDetailAsset(a)}
+                            className="truncate text-left text-sm font-medium text-foreground hover:text-primary hover:underline cursor-pointer"
+                          >
+                            {a.title || a.id}
+                          </button>
                           <Badge variant="secondary">{a.mediaType === 'series' ? '剧集' : '电影'}</Badge>
                           <Badge variant="outline">{formatOrganizeState(a.state)}</Badge>
                         </div>
@@ -930,6 +938,15 @@ export function OrganizePage() {
                   placeholder="0 */6 * * *"
                   className="font-mono sm:w-44"
                 />
+                <label className="inline-flex shrink-0 items-center gap-1.5 px-2 text-xs text-muted-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={scheduleWatchChanges}
+                    onChange={(e) => setScheduleWatchChanges(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[var(--accent)]"
+                  />
+                  <span>CD2 变化推送</span>
+                </label>
                 <AsyncActionButton
                   type="submit"
                   size="sm"
@@ -1091,6 +1108,48 @@ export function OrganizePage() {
             >
               保存身份
             </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 资产详情弹窗 */}
+      <Dialog open={Boolean(detailAsset)} onOpenChange={(o) => !o && setDetailAsset(null)}>
+        <DialogContent className="max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle>已入库资产详情</DialogTitle>
+            <DialogDescription>{detailAsset?.title || detailAsset?.id}</DialogDescription>
+          </DialogHeader>
+          {detailAsset && (
+            <DialogBody className="space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{detailAsset.mediaType === 'series' ? '剧集' : '电影'}</Badge>
+                <Badge variant="outline">{formatOrganizeState(detailAsset.state)}</Badge>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted-foreground">源路径</div>
+                <div className="mt-0.5 break-all rounded-lg border border-border bg-secondary/40 p-2 font-mono text-[11px]">
+                  {detailAsset.path || '—'}
+                </div>
+              </div>
+            </DialogBody>
+          )}
+          <DialogFooter>
+            {detailAsset && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const target = detailAsset
+                  setDetailAsset(null)
+                  openIdentityEditor({ kind: 'asset', item: target })
+                }}
+              >
+                修正身份
+              </Button>
+            )}
+            <Button size="sm" onClick={() => setDetailAsset(null)}>
+              关闭
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

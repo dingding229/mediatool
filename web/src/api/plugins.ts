@@ -302,3 +302,17 @@ export async function operatePluginWorkflow(input: PluginWorkflowOperationInput)
   })
   return unwrap(res)
 }
+
+export async function getPluginWorkflowDefinition(id: string) {
+  const res = await openapiClient.GET('/api/v1/plugins/workflows/{id}', {
+    params: { path: { id } },
+  })
+  return unwrap(res)
+}
+
+export async function listPluginWorkflowRuns(id: string, page = 1, pageSize = 25) {
+  const res = await openapiClient.GET('/api/v1/plugins/workflows/{id}/runs', {
+    params: { path: { id }, query: { page, pageSize } },
+  })
+  return unwrap(res)
+}

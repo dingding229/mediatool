@@ -113,9 +113,12 @@ export function SitesPage() {
 
   // 模板选择状态（AGENTS.md: 仅在管理员选择后加载，不暴露来源/提交/版本选择器）
   const [templateSearch, setTemplateSearch] = useState('')
+  const [templatePage, setTemplatePage] = useState(1)
   const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>([])
   const [justLoadedCount, setJustLoadedCount] = useState(0)
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [detailAccount, setDetailAccount] = useState<SiteAccountView | null>(null)
+  const [failedIcons, setFailedIcons] = useState<Record<string, boolean>>({})
 
   const accountsQuery = useQuery({
     queryKey: queryKeys.sites.accounts,
@@ -499,8 +502,8 @@ export function SitesPage() {
                       <th className="px-2.5 py-2.5 text-right">分享率</th>
                       <th className="px-2.5 py-2.5 text-right">魔力/积分</th>
                       <th className="px-2.5 py-2.5 text-right">做种</th>
-                      <th className="hidden px-2.5 py-2.5 xl:table-cell">等级</th>
-                      <th className="hidden px-2.5 py-2.5 xl:table-cell">最后刷新</th>
+                      <th className="hidden px-2.5 py-2.5 2xl:table-cell">等级</th>
+                      <th className="hidden px-2.5 py-2.5 2xl:table-cell">最后刷新</th>
                       <th className="sticky right-0 z-10 bg-card px-3 py-2.5 text-right shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.12)]">
                         操作
                       </th>
@@ -519,8 +522,29 @@ export function SitesPage() {
                           className="group transition-colors hover:bg-secondary/25"
                         >
                           <td className="px-3 py-2.5">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-foreground">{acc.name}</span>
+                            <div className="flex items-center gap-2">
+                              {sid && !failedIcons[sid] ? (
+                                <img
+                                  src={`/api/v1/pt/templates/${encodeURIComponent(sid)}/favicon`}
+                                  alt=""
+                                  width={18}
+                                  height={18}
+                                  loading="lazy"
+                                  onError={() => setFailedIcons((prev) => ({ ...prev, [sid]: true }))}
+                                  className="h-4.5 w-4.5 shrink-0 rounded"
+                                />
+                              ) : (
+                                <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded bg-secondary text-[10px] font-semibold text-muted-foreground">
+                                  {(acc.name || sid || '?').slice(0, 1).toUpperCase()}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setDetailAccount(acc)}
+                                className="font-semibold text-foreground hover:text-primary hover:underline cursor-pointer text-left"
+                              >
+                                {acc.name}
+                              </button>
                               {sid && (
                                 <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                                   {sid}
@@ -585,10 +609,10 @@ export function SitesPage() {
                               ? `${metric.seeding} 项 · ${formatSiteBytes(metric.seedingBytes)}`
                               : '—'}
                           </td>
-                          <td className="hidden whitespace-nowrap px-2.5 py-2.5 text-muted-foreground xl:table-cell">
+                          <td className="hidden whitespace-nowrap px-2.5 py-2.5 text-muted-foreground 2xl:table-cell">
                             {metric?.level || '—'}
                           </td>
-                          <td className="hidden whitespace-nowrap px-2.5 py-2.5 tabular-nums text-muted-foreground xl:table-cell">
+                          <td className="hidden whitespace-nowrap px-2.5 py-2.5 tabular-nums text-muted-foreground 2xl:table-cell">
                             {formatCollectedAt(metric?.collectedAt)}
                           </td>
                           <td className="sticky right-0 z-10 whitespace-nowrap bg-card px-3 py-2.5 text-right shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.12)] group-hover:bg-secondary/25">
@@ -872,7 +896,10 @@ export function SitesPage() {
                 <Input
                   aria-label="筛选站点模板"
                   value={templateSearch}
-                  onChange={(e) => setTemplateSearch(e.target.value)}
+                  onChange={(e) => {
+                    setTemplateSearch(e.target.value)
+                    setTemplatePage(1)
+                  }}
                   placeholder="搜索模板名称或域名"
                   className="h-8 w-48 text-xs"
                 />
@@ -898,39 +925,149 @@ export function SitesPage() {
                 />
               ) : templateItems.length === 0 ? (
                 <EmptyState icon={Globe} title="未匹配到内置站点模板" description="请尝试更改关键词后重新筛选。" />
-              ) : (
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                  {templateItems.map((tpl) => {
-                    const checked = selectedTemplateIds.includes(tpl.id)
-                    return (
-                      <label
-                        key={tpl.id}
-                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-3 text-xs transition-colors ${
-                          checked
-                            ? 'border-primary bg-[var(--accent-soft)]'
-                            : 'border-border bg-card hover:bg-secondary/50'
-                        }`}
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleSelectTemplate(tpl.id)}
-                            className="h-4 w-4 accent-[var(--accent)]"
-                          />
-                          <div className="min-w-0">
-                            <div className="truncate font-medium text-foreground">{tpl.name || tpl.id}</div>
-                            {tpl.domain && (
-                              <div className="truncate text-[11px] text-muted-foreground">{tpl.domain}</div>
-                            )}
+              ) : (() => {
+                const loadedList = templateItems.filter((t) => t.loaded)
+                const availableList = templateItems.filter((t) => !t.loaded)
+                const TPL_PAGE_SIZE = 24
+                const totalPages = Math.max(1, Math.ceil(availableList.length / TPL_PAGE_SIZE))
+                const curPage = Math.min(templatePage, totalPages)
+                const pagedAvailable = availableList.slice((curPage - 1) * TPL_PAGE_SIZE, curPage * TPL_PAGE_SIZE)
+                return (
+                  <div className="space-y-5">
+                    {loadedList.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs font-medium text-foreground">
+                          <span>已加载模板（{loadedList.length}）</span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                          {loadedList.map((tpl) => {
+                            const checked = selectedTemplateIds.includes(tpl.id)
+                            return (
+                              <label
+                                key={tpl.id}
+                                className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-3 text-xs transition-colors ${
+                                  checked
+                                    ? 'border-primary bg-[var(--accent-soft)]'
+                                    : 'border-border bg-card hover:bg-secondary/50'
+                                }`}
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleSelectTemplate(tpl.id)}
+                                    className="h-4 w-4 accent-[var(--accent)]"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="truncate font-medium text-foreground">{tpl.name || tpl.id}</div>
+                                    {tpl.domain && (
+                                      <div className="truncate text-[11px] text-muted-foreground">{tpl.domain}</div>
+                                    )}
+                                  </div>
+                                </div>
+                                <Badge variant="success">已加载</Badge>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-medium text-foreground">可加载模板（{availableList.length}）</span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-[11px]"
+                            disabled={pagedAvailable.length === 0}
+                            onClick={() => {
+                              const ids = pagedAvailable.map((t) => t.id)
+                              setSelectedTemplateIds((prev) => Array.from(new Set([...prev, ...ids])).slice(0, 30))
+                            }}
+                          >
+                            全选本页
+                          </Button>
+                          {selectedTemplateIds.length > 0 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-[11px]"
+                              onClick={() => setSelectedTemplateIds([])}
+                            >
+                              清空选择
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      {pagedAvailable.length === 0 ? (
+                        <div className="rounded-xl border border-border bg-secondary/30 px-4 py-4 text-center text-xs text-muted-foreground">
+                          当前筛选下无未加载模板
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                          {pagedAvailable.map((tpl) => {
+                            const checked = selectedTemplateIds.includes(tpl.id)
+                            return (
+                              <label
+                                key={tpl.id}
+                                className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-3 text-xs transition-colors ${
+                                  checked
+                                    ? 'border-primary bg-[var(--accent-soft)]'
+                                    : 'border-border bg-card hover:bg-secondary/50'
+                                }`}
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleSelectTemplate(tpl.id)}
+                                    className="h-4 w-4 accent-[var(--accent)]"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="truncate font-medium text-foreground">{tpl.name || tpl.id}</div>
+                                    {tpl.domain && (
+                                      <div className="truncate text-[11px] text-muted-foreground">{tpl.domain}</div>
+                                    )}
+                                  </div>
+                                </div>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      )}
+                      {availableList.length > TPL_PAGE_SIZE && (
+                        <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
+                          <span className="tabular-nums">
+                            第 {curPage} / {totalPages} 页 · 共 {availableList.length} 项
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={curPage <= 1}
+                              onClick={() => setTemplatePage(curPage - 1)}
+                            >
+                              上一页
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={curPage >= totalPages}
+                              onClick={() => setTemplatePage(curPage + 1)}
+                            >
+                              下一页
+                            </Button>
                           </div>
                         </div>
-                        {tpl.loaded && <Badge variant="success">已加载</Badge>}
-                      </label>
-                    )
-                  })}
-                </div>
-              )}
+                      )}
+                    </div>
+                  </div>
+                )
+              })()}
             </CardContent>
           </Card>
         </TabsContent>
@@ -1121,6 +1258,81 @@ export function SitesPage() {
           if (deleteTarget) deleteAccountMutation.mutate(deleteTarget)
         }}
       />
+
+      {/* 站点数据与趋势详情弹窗 */}
+      <Dialog open={Boolean(detailAccount)} onOpenChange={(o) => !o && setDetailAccount(null)}>
+        <DialogContent className="max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>站点数据详情：{detailAccount?.name}</DialogTitle>
+            <DialogDescription>查看该站点的最近采集快照、上传下载与做种统计。</DialogDescription>
+          </DialogHeader>
+          {detailAccount && (() => {
+            const m = metricsByAccountId.get(detailAccount.id)
+            const st = siteStatusMeta(detailAccount, m)
+            return (
+              <DialogBody className="space-y-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={st.variant}>{st.label}</Badge>
+                  {m?.username && <Badge variant="outline">站内用户：{m.username}</Badge>}
+                  {m?.level && <Badge variant="secondary">{m.level}</Badge>}
+                </div>
+                {st.detail && <div className="text-muted-foreground">{st.detail}</div>}
+                <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-secondary/35 p-3 tabular-nums">
+                  <div>
+                    <div className="text-[11px] text-muted-foreground">上传量</div>
+                    <div className="font-semibold text-foreground">{m?.synced ? formatSiteBytes(m.uploaded) : '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-muted-foreground">下载量</div>
+                    <div className="font-semibold text-foreground">{m?.synced ? formatSiteBytes(m.downloaded) : '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-muted-foreground">分享率</div>
+                    <div className="font-semibold text-foreground">{m?.synced ? formatSiteNumber(m.ratio, 2) : '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-muted-foreground">魔力 / 积分</div>
+                    <div className="font-semibold text-foreground">{m?.synced ? formatSiteNumber(m.bonus, 1) : '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-muted-foreground">做种数 / 体积</div>
+                    <div className="font-semibold text-foreground">
+                      {m?.synced && m.seeding !== null ? `${m.seeding} 项 · ${formatSiteBytes(m.seedingBytes)}` : '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-muted-foreground">最近采集时间</div>
+                    <div className="font-semibold text-foreground">{formatCollectedAt(m?.collectedAt)}</div>
+                  </div>
+                </div>
+                {m?.notes && m.notes.length > 0 && (
+                  <div className="rounded-lg border border-border bg-card p-2.5 text-[11px] text-muted-foreground">
+                    采集说明：{m.notes.join('；')}
+                  </div>
+                )}
+              </DialogBody>
+            )
+          })()}
+          <DialogFooter>
+            {detailAccount && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const target = detailAccount
+                  setDetailAccount(null)
+                  openEditAccount(target, { focusCookie: true })
+                }}
+              >
+                编辑账号 / Cookie
+              </Button>
+            )}
+            <Button size="sm" onClick={() => setDetailAccount(null)}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

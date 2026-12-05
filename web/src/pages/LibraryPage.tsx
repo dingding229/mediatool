@@ -255,6 +255,19 @@ export function LibraryPage() {
           </nav>
 
           <div className="flex items-center gap-2">
+            {crumbs.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const cur = crumbs[crumbs.length - 1]
+                  if (cur) setActiveDetailId(cur.id)
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                编辑当前{crumbs.length === 1 ? '剧集' : '季'}元数据
+              </Button>
+            )}
             {crumbs.length >= 2 && seriesCrumb && (
               <Button
                 size="sm"

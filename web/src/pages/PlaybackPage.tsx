@@ -41,8 +41,11 @@ import {
   listIpBlocklist,
   listLibraryMappings,
   listMediaUsers,
+  listMediaUserDevices,
+  listMediaUserHistory,
   listNativeSessions,
   listPlaybackEvents,
+  listPlayerAccessEvents,
   listPlayerObservations,
   listProcessingTasks,
   normalizePlayerAccessMode,
@@ -55,6 +58,7 @@ import {
   savePlaybackRetentionDays,
   savePlayerAccessPolicy,
   saveProcessingSettings,
+  triggerProcessingGc,
   updateIpBlockRule,
   updateMediaUser,
   type IpBlockCheckResult,
@@ -146,6 +150,10 @@ export function PlaybackPage() {
   const [editUserExpiresAt, setEditUserExpiresAt] = useState('')
   const [editUserGrants, setEditUserGrants] = useState<Array<{ libraryId: string; canPlay: boolean; canDownload: boolean }>>([])
 
+  // S24: User activity drawer + UA events sub-tab
+  const [activityUser, setActivityUser] = useState<MediaUser | null>(null)
+  const [playersSubTab, setPlayersSubTab] = useState<'observations' | 'events'>('observations')
+
   // S23-03: Manual UA rule creation in players tab
   const [manualRuleList, setManualRuleList] = useState<'whitelist' | 'blacklist'>('whitelist')
   const [manualRuleLabel, setManualRuleLabel] = useState('')
@@ -230,7 +238,30 @@ export function PlaybackPage() {
   const observationsQuery = useQuery({
     queryKey: queryKeys.playback.observations(1),
     queryFn: () => listPlayerObservations(1, 25),
-    enabled: tab === 'players',
+    enabled: tab === 'players' && playersSubTab === 'observations',
+  })
+  const playerEventsQuery = useQuery({
+    queryKey: ['playback', 'player-events', 1],
+    queryFn: () => listPlayerAccessEvents(1, 25),
+    enabled: tab === 'players' && playersSubTab === 'events',
+  })
+  const activityDevicesQuery = useQuery({
+    queryKey: ['playback', 'user-devices', activityUser?.id ?? ''],
+    queryFn: () => listMediaUserDevices(activityUser!.id),
+    enabled: Boolean(activityUser),
+  })
+  const activityHistoryQuery = useQuery({
+    queryKey: ['playback', 'user-history', activityUser?.id ?? ''],
+    queryFn: () => listMediaUserHistory(activityUser!.id, 1, 20),
+    enabled: Boolean(activityUser),
+  })
+
+  const gcProcessingMutation = useMutation({
+    mutationFn: () => triggerProcessingGc(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playback.processing })
+      toast.success('已触发截图缓存清理任务')
+    },
   })
 
   const processingQuery = useQuery({
@@ -908,7 +939,13 @@ export function PlaybackPage() {
                     <div key={u.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-foreground">{u.displayName || u.username}</span>
+                          <button
+                            type="button"
+                            onClick={() => setActivityUser(u)}
+                            className="text-sm font-semibold text-foreground hover:text-primary hover:underline cursor-pointer"
+                          >
+                            {u.displayName || u.username}
+                          </button>
                           <Badge variant={u.enabled ? 'success' : 'secondary'}>{u.enabled ? '启用' : '停用'}</Badge>
                         </div>
                         <div className="text-muted-foreground tabular-nums">
@@ -1042,20 +1079,54 @@ export function PlaybackPage() {
               {(ipsQuery.data?.items?.length ?? 0) === 0 ? (
                 <EmptyState icon={Globe} title="暂无 IP 地理统计" description="播放记录产生后，将基于离线地理库汇总来源 IP 与地区。" />
               ) : (
-                <div className="divide-y divide-border rounded-xl border border-border">
-                  {(ipsQuery.data?.items ?? []).map((row) => {
-                    const region = row.location || [row.country, row.province, row.city].filter(Boolean).join(' ')
+                <div className="space-y-4">
+                  {/* 地区分布水平条形图 */}
+                  {(() => {
+                    const counts = new Map<string, number>()
+                    for (const row of ipsQuery.data?.items ?? []) {
+                      const region = row.province || row.city || row.country || row.location || '未知地区'
+                      counts.set(region, (counts.get(region) ?? 0) + (row.count ?? 0))
+                    }
+                    const top = Array.from(counts.entries())
+                      .sort((a, b) => b[1] - a[1])
+                      .slice(0, 6)
+                    const max = top[0]?.[1] || 1
+                    if (top.length === 0) return null
                     return (
-                      <div key={row.ip} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono font-medium text-foreground">{row.ip}</span>
-                          {region && <Badge variant="secondary">{region}</Badge>}
-                          {row.isp && <span className="text-muted-foreground">{row.isp}</span>}
-                        </div>
-                        <span className="text-muted-foreground tabular-nums">播放 {row.count} 次</span>
+                      <div className="space-y-2 rounded-xl border border-border bg-secondary/25 p-3 text-xs">
+                        <div className="font-medium text-foreground">地区播放次数排行</div>
+                        {top.map(([region, cnt]) => (
+                          <div key={region} className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="truncate text-foreground">{region}</span>
+                              <span className="tabular-nums text-muted-foreground">{cnt} 次</span>
+                            </div>
+                            <div className="h-2 overflow-hidden rounded-full bg-secondary">
+                              <div
+                                className="h-full rounded-full bg-primary/80"
+                                style={{ width: `${Math.max(4, Math.round((cnt / max) * 100))}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )
-                  })}
+                  })()}
+                  <div className="divide-y divide-border rounded-xl border border-border">
+                    {(ipsQuery.data?.items ?? []).map((row) => {
+                      const region = row.location || [row.country, row.province, row.city].filter(Boolean).join(' ')
+                      return (
+                        <div key={row.ip} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-medium text-foreground">{row.ip}</span>
+                            {region && <Badge variant="secondary">{region}</Badge>}
+                            {row.isp && <span className="text-muted-foreground">{row.isp}</span>}
+                          </div>
+                          <span className="text-muted-foreground tabular-nums">播放 {row.count} 次</span>
+                        </div>
+                      )
+                    })}
+                  </div>
                 </div>
               )}
             </CardContent>
@@ -1363,19 +1434,67 @@ export function PlaybackPage() {
           </Card>
 
           <Card>
-            <CardHeader className="flex-row items-center justify-between space-y-0">
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
               <div>
-                <CardTitle>观测到的播放器 UA</CardTitle>
+                <CardTitle>
+                  {playersSubTab === 'observations' ? '观测到的播放器 UA' : '播放器准入访问明细'}
+                </CardTitle>
                 <CardDescription className="mt-1">
-                  将观测到的客户端 User-Agent 加入白名单或黑名单时，可自由选择完全匹配、前缀匹配或包含匹配
+                  {playersSubTab === 'observations'
+                    ? '将观测到的客户端 User-Agent 加入白名单或黑名单时，可自由选择完全匹配、前缀匹配或包含匹配'
+                    : '查看最近播放器访问的放行/拦截决策与来源地址'}
                 </CardDescription>
               </div>
-              <Badge variant={accessPolicyQuery.data?.enabled ? 'success' : 'secondary'}>
-                {accessPolicyQuery.data?.enabled ? '策略已启用' : '策略未启用'}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant={playersSubTab === 'observations' ? 'default' : 'outline'}
+                  onClick={() => setPlayersSubTab('observations')}
+                >
+                  访问汇总
+                </Button>
+                <Button
+                  size="sm"
+                  variant={playersSubTab === 'events' ? 'default' : 'outline'}
+                  onClick={() => setPlayersSubTab('events')}
+                >
+                  访问明细
+                </Button>
+                <Badge variant={accessPolicyQuery.data?.enabled ? 'success' : 'secondary'}>
+                  {accessPolicyQuery.data?.enabled ? '策略已启用' : '策略未启用'}
+                </Badge>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
-              {observationsQuery.isLoading ? (
+              {playersSubTab === 'events' ? (
+                playerEventsQuery.isLoading ? (
+                  <LoadingSkeleton rows={4} cards={0} />
+                ) : playerEventsQuery.isError ? (
+                  <ErrorState title="访问明细加载失败" error={playerEventsQuery.error} />
+                ) : (playerEventsQuery.data?.items?.length ?? 0) === 0 ? (
+                  <EmptyState icon={Shield} title="暂无访问明细记录" description="播放器发起播放或媒体请求后，准入放行/拒绝明细将显示于此。" />
+                ) : (
+                  <div className="divide-y divide-border rounded-xl border border-border">
+                    {(playerEventsQuery.data?.items ?? []).map((ev, idx) => (
+                      <div key={ev.id || idx} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant={ev.allowed ? 'success' : 'destructive'}>{ev.allowed ? '放行' : '拦截'}</Badge>
+                            <span className="truncate font-mono text-foreground">{ev.userAgent || '—'}</span>
+                          </div>
+                          <div className="text-muted-foreground">
+                            IP {ev.clientIp || '—'} · HTTP {ev.httpStatus || '—'}
+                            {ev.reason ? ` · ${ev.reason}` : ''}
+                          </div>
+                        </div>
+                        <span className="text-[11px] tabular-nums text-muted-foreground">
+                          {ev.createdAt ? new Date(ev.createdAt).toLocaleString('zh-CN') : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : observationsQuery.isLoading ? (
                 <LoadingSkeleton rows={4} cards={0} />
               ) : observationsQuery.isError ? (
                 <ErrorState title="UA 观测记录加载失败" error={observationsQuery.error} />
@@ -1609,6 +1728,14 @@ export function PlaybackPage() {
                 <AsyncActionButton
                   size="sm"
                   variant="outline"
+                  pending={gcProcessingMutation.isPending}
+                  onClick={() => gcProcessingMutation.mutate()}
+                >
+                  清理截图缓存
+                </AsyncActionButton>
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
                   pending={bulkRetryMutation.isPending}
                   pendingLabel="重试中..."
                   onClick={() => setBulkRetryOpen(true)}
@@ -1673,6 +1800,81 @@ export function PlaybackPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* 媒体用户活动详情弹窗（设备 + 观看历史） */}
+      <Dialog open={Boolean(activityUser)} onOpenChange={(o) => !o && setActivityUser(null)}>
+        <DialogContent className="max-w-[580px]">
+          <DialogHeader>
+            <DialogTitle>用户活动详情：{activityUser?.displayName || activityUser?.username}</DialogTitle>
+            <DialogDescription>
+              账号 {activityUser?.username} · 权限 {activityUser?.grants?.length ?? 0} 项
+              {activityUser?.maxStreams ? ` · 同时播放上限 ${activityUser.maxStreams}` : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="max-h-[60vh] space-y-4 overflow-y-auto text-xs">
+            <div className="space-y-2">
+              <div className="font-medium text-foreground">登录设备</div>
+              {activityDevicesQuery.isLoading ? (
+                <LoadingSkeleton rows={2} cards={0} />
+              ) : (activityDevicesQuery.data?.items?.length ?? 0) === 0 ? (
+                <div className="rounded-lg border border-border bg-secondary/30 p-3 text-muted-foreground">暂无设备记录</div>
+              ) : (
+                <div className="divide-y divide-border rounded-lg border border-border">
+                  {(activityDevicesQuery.data?.items ?? []).map((dev) => (
+                    <div key={dev.deviceId} className="flex items-center justify-between gap-2 px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-foreground">{dev.deviceName || dev.deviceId}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {dev.client || '未知客户端'} · {dev.lastIp || '—'}
+                        </div>
+                      </div>
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        pending={
+                          revokeDeviceMutation.isPending &&
+                          revokeDeviceMutation.variables?.deviceId === dev.deviceId
+                        }
+                        onClick={() => {
+                          if (activityUser) {
+                            revokeDeviceMutation.mutate({ userId: activityUser.id, deviceId: dev.deviceId })
+                          }
+                        }}
+                      >
+                        撤销设备
+                      </AsyncActionButton>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="space-y-2">
+              <div className="font-medium text-foreground">近期观看历史</div>
+              {activityHistoryQuery.isLoading ? (
+                <LoadingSkeleton rows={2} cards={0} />
+              ) : (activityHistoryQuery.data?.items?.length ?? 0) === 0 ? (
+                <div className="rounded-lg border border-border bg-secondary/30 p-3 text-muted-foreground">暂无观看历史</div>
+              ) : (
+                <div className="divide-y divide-border rounded-lg border border-border">
+                  {(activityHistoryQuery.data?.items ?? []).map((h, idx) => (
+                    <div key={h.id || idx} className="flex items-center justify-between gap-2 px-3 py-2">
+                      <span className="truncate font-medium text-foreground">{h.name || h.itemId}</span>
+                      <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                        {h.playedAt ? new Date(h.playedAt).toLocaleString('zh-CN') : '—'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" onClick={() => setActivityUser(null)}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 编辑媒体用户弹窗 */}
       <Dialog open={Boolean(editUserTarget)} onOpenChange={(o) => !o && setEditUserTarget(null)}>

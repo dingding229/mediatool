@@ -20,12 +20,14 @@ import {
   formatCleanupStatus,
   formatDownloadTmdbLabel,
   getDownloadCleanupEligibility,
+  importManualDownload,
   listDownloadTasks,
   listManualDownloads,
   listTransferTasks,
   reconcileDownloadCleanup,
   retryManualDownload,
   syncDownloads,
+  uploadManualTorrentFile,
   type DownloadTask,
   type ManualDownloadTask,
   type TransferTask,
@@ -126,6 +128,9 @@ export function DownloadsPage() {
   const page = Math.max(1, Number(searchParams.page) || 1)
 
   const [manualUrl, setManualUrl] = useState('')
+  const [importManualTarget, setImportManualTarget] = useState<ManualDownloadTask | null>(null)
+  const [importTmdbId, setImportTmdbId] = useState('')
+  const [importMediaType, setImportMediaType] = useState<'movie' | 'series'>('movie')
   const [cleanupTarget, setCleanupTarget] = useState<DownloadTask | null>(null)
   const [cleanupHrSatisfied, setCleanupHrSatisfied] = useState(false)
   const [transferAction, setTransferAction] = useState<{
@@ -211,6 +216,35 @@ export function DownloadsPage() {
       setManualUrl('')
       invalidateAll()
       toast.success('手动下载任务已提交')
+    },
+  })
+
+  const uploadTorrentMutation = useMutation({
+    mutationFn: (file: File) => uploadManualTorrentFile(file),
+    onSuccess: () => {
+      invalidateAll()
+      toast.success('种子文件已上传并提交至下载器')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '上传种子文件失败')
+    },
+  })
+
+  const importManualMutation = useMutation({
+    mutationFn: () => {
+      if (!importManualTarget) throw new Error('未选择手动下载任务')
+      const tmdbId = Number.parseInt(importTmdbId.trim(), 10)
+      if (!Number.isFinite(tmdbId) || tmdbId <= 0) throw new Error('请填写有效的 TMDB ID')
+      return importManualDownload(importManualTarget.id, { tmdbId, mediaType: importMediaType, confirm: true })
+    },
+    onSuccess: () => {
+      setImportManualTarget(null)
+      setImportTmdbId('')
+      invalidateAll()
+      toast.success('已按所选 TMDB 身份提交入库')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : '选择身份入库失败')
     },
   })
 
@@ -610,6 +644,21 @@ export function DownloadsPage() {
                   <Plus className="h-3.5 w-3.5" />
                   提交下载
                 </AsyncActionButton>
+                <label className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary/60">
+                  <CloudUpload className="h-3.5 w-3.5" />
+                  <span>{uploadTorrentMutation.isPending ? '上传中...' : '上传 .torrent'}</span>
+                  <input
+                    type="file"
+                    accept=".torrent"
+                    className="hidden"
+                    disabled={uploadTorrentMutation.isPending}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) uploadTorrentMutation.mutate(f)
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
               </form>
 
               {manualQuery.isLoading ? (
@@ -635,10 +684,23 @@ export function DownloadsPage() {
                           </div>
                           {m.message && <div className="text-muted-foreground">{m.message}</div>}
                         </div>
-                        <Button size="sm" variant="outline" onClick={() => setRetryManualTarget(m)}>
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          重试
-                        </Button>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setImportManualTarget(m)
+                              setImportTmdbId('')
+                              setImportMediaType('movie')
+                            }}
+                          >
+                            选择身份入库
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => setRetryManualTarget(m)}>
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            重试
+                          </Button>
+                        </div>
                       </div>
                     )
                   })}
@@ -757,6 +819,64 @@ export function DownloadsPage() {
           }
         }}
       />
+
+      {/* 手动下载选择身份入库弹窗 */}
+      <Dialog open={Boolean(importManualTarget)} onOpenChange={(o) => !o && setImportManualTarget(null)}>
+        <DialogContent className="max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>选择身份后入库</DialogTitle>
+            <DialogDescription>为「{importManualTarget?.title || importManualTarget?.id}」指定 TMDB 作品身份并触发入库。</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <label className="text-muted-foreground">媒体类型</label>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={importMediaType === 'movie' ? 'default' : 'outline'}
+                  onClick={() => setImportMediaType('movie')}
+                >
+                  电影
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={importMediaType === 'series' ? 'default' : 'outline'}
+                  onClick={() => setImportMediaType('series')}
+                >
+                  剧集
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="manual-import-tmdb" className="text-muted-foreground">
+                TMDB ID
+              </label>
+              <Input
+                id="manual-import-tmdb"
+                inputMode="numeric"
+                value={importTmdbId}
+                onChange={(e) => setImportTmdbId(e.target.value.replace(/\D/g, ''))}
+                placeholder="如 693134"
+              />
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setImportManualTarget(null)}>
+              取消
+            </Button>
+            <AsyncActionButton
+              size="sm"
+              pending={importManualMutation.isPending}
+              disabled={!importTmdbId.trim()}
+              onClick={() => importManualMutation.mutate()}
+            >
+              确认入库
+            </AsyncActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 手动下载重试确认弹窗 */}
       <ConfirmDialog

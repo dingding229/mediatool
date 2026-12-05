@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { CheckCircle2, KeyRound, Lock, Moon, ShieldCheck, Sun, User } from 'lucide-react'
+import { CheckCircle2, Eye, EyeOff, KeyRound, Lock, Moon, ShieldCheck, Sun, User } from 'lucide-react'
 import { getAuthSetup, loginAdministrator, registerAdministrator } from '@/api/auth'
 import { APIError, formatApiError } from '@/api/client'
 import { queryKeys } from '@/api/query-client'
@@ -46,7 +46,16 @@ export function LoginPage() {
 
   const passwordChanged = String(search.passwordChanged ?? '') === '1'
   const sessionExpired = String(search.expired ?? '') === '1' || String(search.sessionRevoked ?? '') === '1'
-  const redirectTarget = sanitizeRedirectPath(typeof search.redirect === 'string' ? search.redirect : undefined, '/dashboard')
+  const restoreId = typeof search.restore === 'string' && search.restore.trim() ? search.restore.trim() : ''
+  const redirectTarget = sanitizeRedirectPath(
+    typeof search.redirect === 'string'
+      ? search.redirect
+      : restoreId
+        ? `/ops?tab=maintenance&restore=${encodeURIComponent(restoreId)}`
+        : undefined,
+    '/dashboard',
+  )
+  const [showLoginPw, setShowLoginPw] = useState(false)
 
   const setupQuery = useQuery({
     queryKey: queryKeys.auth.setup,
@@ -153,6 +162,15 @@ export function LoginPage() {
             </div>
           )}
 
+          {restoreId && (
+            <div
+              role="status"
+              className="mb-3 rounded-xl border border-primary/30 bg-primary/10 px-3 py-2.5 text-xs text-foreground"
+            >
+              数据库恢复已完成（任务 {restoreId.slice(0, 12)}…），既有会话已注销，请重新登录以核对恢复结果。
+            </div>
+          )}
+
           {registrationOpen ? (
             <Tabs value={mode} onValueChange={(v) => setMode(v as 'login' | 'register')}>
               <TabsList className="grid w-full grid-cols-2">
@@ -213,12 +231,20 @@ export function LoginPage() {
                   <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
                     id="login-password"
-                    type="password"
+                    type={showLoginPw ? 'text' : 'password'}
                     autoComplete="current-password"
-                    className="pl-9"
+                    className="pl-9 pr-9"
                     placeholder="请输入密码"
                     {...loginForm.register('password')}
                   />
+                  <button
+                    type="button"
+                    aria-label={showLoginPw ? '隐藏密码' : '显示密码'}
+                    onClick={() => setShowLoginPw((v) => !v)}
+                    className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    {showLoginPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
                 </div>
                 {loginForm.formState.errors.password && (
                   <p className="text-xs text-rose-600 dark:text-rose-400">{loginForm.formState.errors.password.message}</p>
