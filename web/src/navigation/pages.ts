@@ -180,6 +180,7 @@ export const WORKSPACES: WorkspaceDef[] = [
     tabs: [
       { id: 'installed', label: '已安装', keywords: '实例 别名 权限确认' },
       { id: 'catalog', label: '插件目录', keywords: '内置插件 安装 搜索' },
+      { id: 'workflows', label: '自动化工作流', keywords: '工作流 DAG 编排 审批 运行' },
     ],
   },
   {
