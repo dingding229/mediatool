@@ -71,9 +71,8 @@ func (a *API) saveIntegration(w http.ResponseWriter, r *http.Request) {
 				fail(w, 400, "template_not_loaded", "请先加载站点模板")
 				return
 			}
-			in.Name = t.Name
-			if id == "" {
-				in.Enabled = true
+			if strings.TrimSpace(in.Name) == "" {
+				in.Name = t.Name
 			}
 			in.Settings["endpoint"] = t.Domain
 		}

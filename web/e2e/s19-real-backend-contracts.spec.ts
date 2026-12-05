@@ -150,6 +150,9 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
     expect(updatedUser.data.displayName).toBe('S19修改后名')
     expect(updatedUser.data.grants ?? []).toEqual(grants)
 
+    // 等待用户列表刷新回读出最新 revision 后再点击注销会话
+    await expect(userRow).toContainText('S19修改后名')
+
     // S19-11: 通过 UI 点击注销会话，校验发送真实 revision 且返回 200
     const revokeReqPromise = page.waitForRequest(
       (req) =>
