@@ -366,21 +366,21 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
     try {
       await page.goto('/ops?tab=jobs')
       const jobRow = page
-        .locator('div')
-        .filter({ hasText: 'system.check' })
+        .locator('div.flex')
+        .filter({ hasText: 's19 fixture failure' })
         .filter({ has: page.getByRole('button', { name: '重试' }) })
         .first()
       await expect(jobRow).toBeVisible()
       const ctrlReqPromise = page.waitForRequest(
-        (req) => req.url().includes(`/api/v1/tasks/jobs/${jobId}/control`) && req.method() === 'POST',
+        (req) => req.url().includes(`/api/v1/tasks/jobs/${jobId}/retry`) && req.method() === 'POST',
       )
       const ctrlResPromise = page.waitForResponse(
-        (res) => res.url().includes(`/api/v1/tasks/jobs/${jobId}/control`) && res.request().method() === 'POST',
+        (res) => res.url().includes(`/api/v1/tasks/jobs/${jobId}/retry`) && res.request().method() === 'POST',
       )
       await jobRow.getByRole('button', { name: '重试' }).click()
       const ctrlReq = await ctrlReqPromise
-      const ctrlBody = ctrlReq.postDataJSON() as { action?: string; revision?: number }
-      expect(ctrlBody.action).toBe('retry')
+      const ctrlBody = ctrlReq.postDataJSON() as { confirm?: boolean; revision?: number }
+      expect(ctrlBody.confirm).toBe(true)
       expect(ctrlBody.revision).toBe(3)
       const ctrlRes = await ctrlResPromise
       expect([200, 202]).toContain(ctrlRes.status())
