@@ -303,14 +303,18 @@ func TestS19TransferReconcileRetryAdvancesState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	resID := jobs.UUID()
 	dlID := jobs.UUID()
 	dlFileID := jobs.UUID()
 	trID := jobs.UUID()
 	jobID := jobs.UUID()
-	if _, err := store.DB.Exec(ctx, `INSERT INTO download_tasks(id,integration_id,external_hash,title,state)VALUES($1,$2,'s19hash001','S19 Transfer','completed')`, dlID, cloud.ID); err != nil {
+	if _, err := store.DB.Exec(ctx, `INSERT INTO resources(id,account_id,torrent_id,title,download_hint_ciphertext)VALUES($1,$2,'s19','S19 Transfer',decode('00','hex'))`, resID, cloud.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB.Exec(ctx, `INSERT INTO download_files(id,task_id,relative_path,size_bytes)VALUES($1,$2,'S19.mkv',1234)`, dlFileID, dlID); err != nil {
+	if _, err := store.DB.Exec(ctx, `INSERT INTO download_tasks(id,resource_id,integration_id,download_state,details)VALUES($1,$2,$3,'local_complete','{}'::jsonb)`, dlID, resID, cloud.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.Exec(ctx, `INSERT INTO download_files(id,task_id,file_index,relative_path,size_bytes,local_path,media_state)VALUES($1,$2,0,'S19.mkv',1234,'/tmp/S19.mkv','pending')`, dlFileID, dlID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.DB.Exec(ctx, `INSERT INTO transfer_tasks(id,download_file_id,integration_id,destination,device_id,state)VALUES($1,$2,$3,'/115/S19/retry.mkv','s19dev','failed')`, trID, dlFileID, cloud.ID); err != nil {

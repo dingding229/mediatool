@@ -398,6 +398,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
 
     // --- S19-08: 下载页传输重试发送 action=reconcile + allowRestartIfAbsent=true ---
     const trCloudId = randomUUID()
+    const trResId = randomUUID()
     const trDlId = randomUUID()
     const trDlFileId = randomUUID()
     const trId = randomUUID()
@@ -405,10 +406,12 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
     execTestSql(`
       INSERT INTO integrations(id, kind, name, enabled, settings, credentials_ciphertext, last_check_state)
       VALUES ('${trCloudId}', 'clouddrive2', 's19-e2e-cd2', false, '{"endpoint":"http://127.0.0.1:1","cloudRoot":"/115/S19"}'::jsonb, decode('00', 'hex'), 'ready');
-      INSERT INTO download_tasks(id, integration_id, external_hash, title, state)
-      VALUES ('${trDlId}', '${trCloudId}', 's19e2ehash08', 'S19 Transfer E2E', 'completed');
-      INSERT INTO download_files(id, task_id, relative_path, size_bytes)
-      VALUES ('${trDlFileId}', '${trDlId}', 'S19E2E.mkv', 1024);
+      INSERT INTO resources(id, account_id, torrent_id, title, download_hint_ciphertext)
+      VALUES ('${trResId}', '${trCloudId}', 's19e2e08', 'S19 Transfer E2E', decode('00', 'hex'));
+      INSERT INTO download_tasks(id, resource_id, integration_id, download_state, details)
+      VALUES ('${trDlId}', '${trResId}', '${trCloudId}', 'local_complete', '{}'::jsonb);
+      INSERT INTO download_files(id, task_id, file_index, relative_path, size_bytes, local_path, media_state)
+      VALUES ('${trDlFileId}', '${trDlId}', 0, 'S19E2E.mkv', 1024, '/tmp/S19E2E.mkv', 'pending');
       INSERT INTO transfer_tasks(id, download_file_id, integration_id, destination, device_id, state)
       VALUES ('${trId}', '${trDlFileId}', '${trCloudId}', '/115/S19/e2e-retry.mkv', 's19dev', 'failed');
       INSERT INTO jobs(id, kind, queue, state, payload, idempotency_key)
@@ -442,6 +445,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
         DELETE FROM transfer_tasks WHERE id = '${trId}';
         DELETE FROM download_files WHERE id = '${trDlFileId}';
         DELETE FROM download_tasks WHERE id = '${trDlId}';
+        DELETE FROM resources WHERE id = '${trResId}';
         DELETE FROM integrations WHERE id = '${trCloudId}';
       `)
     }
