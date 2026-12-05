@@ -828,7 +828,7 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
     await page.getByRole('option', { name: '近 30 天' }).click()
     await expect.poll(() => statsDaysSeen.includes('30')).toBe(true)
     await expect.poll(() => ipDaysSeen.includes('30')).toBe(true)
-    await expect(page.getByText('42')).toBeVisible()
+    await expect(page.getByText('42', { exact: true })).toBeVisible()
 
     // t11: IP 黑名单新增与删除
     await page.getByRole('tab', { name: /IP 黑名单/ }).click()
