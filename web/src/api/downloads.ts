@@ -325,3 +325,43 @@ export async function inspectManualDownload(id: string) {
   })
   return unwrap(res)
 }
+
+export async function getDownloadSourcePreview(id: string, searchRunId?: string): Promise<Record<string, unknown>> {
+  const res = await openapiClient.GET('/api/v1/downloads/{id}/source-preview', {
+    params: { path: { id }, query: searchRunId ? { searchRunId } : undefined },
+  })
+  const raw = unwrap(res)
+  return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+}
+
+export async function reconfirmDownloadSource(
+  id: string,
+  body: {
+    confirmInitialIdentity?: boolean
+    confirmSourceBinding?: boolean
+    controlRevision?: number
+    planDigest?: string
+    searchRunId?: string
+  },
+) {
+  const res = await openapiClient.POST('/api/v1/downloads/{id}/reconfirm-source', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
+export async function retryPipelineItem(kind: 'downloads' | 'transfers', id: string) {
+  const res = await openapiClient.POST('/api/v1/pipeline/{kind}/{id}/retry', {
+    params: { path: { kind, id }, header: CSRF_HEADER },
+  })
+  return unwrap(res)
+}
+
+export async function getTransferOutputPreview(id: string): Promise<Record<string, unknown>> {
+  const res = await openapiClient.GET('/api/v1/transfers/{id}/output-preview', {
+    params: { path: { id } },
+  })
+  const raw = unwrap(res)
+  return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+}

@@ -20,13 +20,17 @@ import {
   formatCleanupStatus,
   formatDownloadTmdbLabel,
   getDownloadCleanupEligibility,
+  getDownloadSourcePreview,
+  getTransferOutputPreview,
   importManualDownload,
   inspectManualDownload,
   listDownloadTasks,
   listManualDownloads,
   listTransferTasks,
   reconcileDownloadCleanup,
+  reconfirmDownloadSource,
   retryManualDownload,
+  retryPipelineItem,
   syncDownloads,
   uploadManualTorrentFile,
   type DownloadTask,
@@ -269,6 +273,37 @@ export function DownloadsPage() {
   const transfersTotal = transfersQuery.data?.total
   const transfersTotalPages = Math.max(1, Math.ceil((transfersTotal ?? 0) / PAGE_SIZE))
 
+  const [sourcePreviewData, setSourcePreviewData] = useState<{ id: string; payload: Record<string, unknown> } | null>(null)
+  const [transferPreviewData, setTransferPreviewData] = useState<{ id: string; payload: Record<string, unknown> } | null>(null)
+
+  const sourcePreviewMutation = useMutation({
+    mutationFn: async (id: string) => ({ id, payload: await getDownloadSourcePreview(id) }),
+    onSuccess: (res) => setSourcePreviewData(res),
+  })
+
+  const reconfirmSourceMutation = useMutation({
+    mutationFn: (id: string) =>
+      reconfirmDownloadSource(id, { confirmInitialIdentity: true, confirmSourceBinding: true }),
+    onSuccess: () => {
+      toast.success('已重新确认下载来源绑定')
+      setSourcePreviewData(null)
+      void queryClient.invalidateQueries({ queryKey: ['downloads'] })
+    },
+  })
+
+  const retryPipelineMutation = useMutation({
+    mutationFn: (p: { kind: 'downloads' | 'transfers'; id: string }) => retryPipelineItem(p.kind, p.id),
+    onSuccess: () => {
+      toast.success('已提交流水线重试')
+      void queryClient.invalidateQueries({ queryKey: ['downloads'] })
+    },
+  })
+
+  const transferOutputPreviewMutation = useMutation({
+    mutationFn: async (id: string) => ({ id, payload: await getTransferOutputPreview(id) }),
+    onSuccess: (res) => setTransferPreviewData(res),
+  })
+
   const inspectManualMutation = useMutation({
     mutationFn: (id: string) => inspectManualDownload(id),
     onSuccess: () => {
@@ -450,6 +485,26 @@ export function DownloadsPage() {
                                 核对清理状态
                               </AsyncActionButton>
                             )}
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={sourcePreviewMutation.isPending && sourcePreviewMutation.variables === task.id}
+                              onClick={() => sourcePreviewMutation.mutate(task.id)}
+                            >
+                              来源预览
+                            </AsyncActionButton>
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={
+                                retryPipelineMutation.isPending &&
+                                retryPipelineMutation.variables?.kind === 'downloads' &&
+                                retryPipelineMutation.variables?.id === task.id
+                              }
+                              onClick={() => retryPipelineMutation.mutate({ kind: 'downloads', id: task.id })}
+                            >
+                              重试流水线
+                            </AsyncActionButton>
                             <Button
                               size="sm"
                               variant="outline"
@@ -552,6 +607,26 @@ export function DownloadsPage() {
                         </div>
 
                         <div className="flex flex-wrap shrink-0 items-center gap-1.5">
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={transferOutputPreviewMutation.isPending && transferOutputPreviewMutation.variables === tr.id}
+                            onClick={() => transferOutputPreviewMutation.mutate(tr.id)}
+                          >
+                            输出预览
+                          </AsyncActionButton>
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={
+                              retryPipelineMutation.isPending &&
+                              retryPipelineMutation.variables?.kind === 'transfers' &&
+                              retryPipelineMutation.variables?.id === tr.id
+                            }
+                            onClick={() => retryPipelineMutation.mutate({ kind: 'transfers', id: tr.id })}
+                          >
+                            重试流水线
+                          </AsyncActionButton>
                           <Button
                             size="sm"
                             variant="outline"
@@ -569,6 +644,26 @@ export function DownloadsPage() {
                             恢复
                           </Button>
                           {tr.flow?.retryable && (
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={sourcePreviewMutation.isPending && sourcePreviewMutation.variables === task.id}
+                              onClick={() => sourcePreviewMutation.mutate(task.id)}
+                            >
+                              来源预览
+                            </AsyncActionButton>
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={
+                                retryPipelineMutation.isPending &&
+                                retryPipelineMutation.variables?.kind === 'downloads' &&
+                                retryPipelineMutation.variables?.id === task.id
+                              }
+                              onClick={() => retryPipelineMutation.mutate({ kind: 'downloads', id: task.id })}
+                            >
+                              重试流水线
+                            </AsyncActionButton>
                             <Button
                               size="sm"
                               variant="outline"
@@ -836,6 +931,55 @@ export function DownloadsPage() {
           }
         }}
       />
+
+      {/* 来源预览与重新确认弹窗 */}
+      <Dialog open={Boolean(sourcePreviewData)} onOpenChange={(o) => !o && setSourcePreviewData(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>下载来源预览与恢复</DialogTitle>
+            <DialogDescription>核对当前下载任务对应的来源文件后可重新确认来源绑定。</DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-secondary/40 p-3 font-mono text-[11px]">
+              {sourcePreviewData ? JSON.stringify(sourcePreviewData.payload, null, 2) : ''}
+            </pre>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setSourcePreviewData(null)}>
+              关闭
+            </Button>
+            {sourcePreviewData && (
+              <AsyncActionButton
+                size="sm"
+                pending={reconfirmSourceMutation.isPending}
+                onClick={() => reconfirmSourceMutation.mutate(sourcePreviewData.id)}
+              >
+                重新确认来源
+              </AsyncActionButton>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 转存输出预览弹窗 */}
+      <Dialog open={Boolean(transferPreviewData)} onOpenChange={(o) => !o && setTransferPreviewData(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>上传入库输出预览</DialogTitle>
+            <DialogDescription>查看该任务目标入库路径与输出映射。</DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-secondary/40 p-3 font-mono text-[11px]">
+              {transferPreviewData ? JSON.stringify(transferPreviewData.payload, null, 2) : ''}
+            </pre>
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" onClick={() => setTransferPreviewData(null)}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 手动下载选择身份入库弹窗 */}
       <Dialog open={Boolean(importManualTarget)} onOpenChange={(o) => !o && setImportManualTarget(null)}>

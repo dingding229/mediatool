@@ -47,6 +47,7 @@ import {
   listCache,
   listJobs,
   listOpsRestores,
+  listSystemOperations,
   mapLogEntry,
   matchesConfirmPhrase,
   normalizeTrendRows,
@@ -298,6 +299,12 @@ export function OpsPage() {
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '删除备份失败')
     },
+  })
+
+  const systemOpsQuery = useQuery({
+    queryKey: ['ops', 'system-operations'],
+    queryFn: listSystemOperations,
+    enabled: tab === 'health',
   })
 
   const resumeMaintenanceMutation = useMutation({
@@ -744,6 +751,40 @@ export function OpsPage() {
               )}
             </div>
           )}
+
+          <Card data-testid="ops-system-operations-card">
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle className="text-sm">近期系统关键操作</CardTitle>
+                <CardDescription>展示后端登记的系统级关键操作与异常追踪摘要。</CardDescription>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => void systemOpsQuery.refetch()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                刷新
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs">
+              {systemOpsQuery.isLoading ? (
+                <LoadingSkeleton rows={2} cards={0} />
+              ) : (systemOpsQuery.data?.length ?? 0) === 0 ? (
+                <div className="rounded-lg border border-border bg-secondary/35 p-3 text-muted-foreground">
+                  近期无系统关键操作记录。
+                </div>
+              ) : (
+                <div className="divide-y divide-border rounded-lg border border-border">
+                  {(systemOpsQuery.data ?? []).slice(0, 15).map((op) => (
+                    <div key={op.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <div className="min-w-0">
+                        <span className="font-mono text-foreground">{op.kind || op.id}</span>
+                        {op.message && <span className="ml-2 text-muted-foreground">{op.message}</span>}
+                      </div>
+                      <Badge variant="secondary">{op.state || 'recorded'}</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* 3. 运行趋势（9 项时序折线图，缺失采样不补零） */}

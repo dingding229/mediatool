@@ -609,3 +609,30 @@ export async function resumeOpsMaintenance(revision?: number) {
   })
   return unwrap(res)
 }
+
+export interface SystemOperationRecord {
+  id: string
+  kind?: string
+  state?: string
+  message?: string
+  updatedAt?: string
+}
+
+export async function listSystemOperations(): Promise<SystemOperationRecord[]> {
+  const res = await openapiClient.GET('/api/v1/system/operations')
+  const raw = unwrap(res)
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+      ? (raw as { items: unknown[] }).items
+      : []
+  return list
+    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+    .map((x, idx) => ({
+      id: typeof x.id === 'string' ? x.id : String(idx),
+      kind: typeof x.kind === 'string' ? x.kind : typeof x.operation === 'string' ? x.operation : undefined,
+      state: typeof x.state === 'string' ? x.state : typeof x.status === 'string' ? x.status : undefined,
+      message: typeof x.message === 'string' ? x.message : undefined,
+      updatedAt: typeof x.updatedAt === 'string' ? x.updatedAt : typeof x.createdAt === 'string' ? x.createdAt : undefined,
+    }))
+}

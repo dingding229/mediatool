@@ -16,6 +16,7 @@ import {
 import {
   buildPluginConfigModel,
   catalog,
+  createPluginApiKey,
   dangerousScope,
   formatPluginInstanceLabel,
   getPluginWorkflowDefinition,
@@ -27,6 +28,7 @@ import {
   operate,
   operatePluginWorkflow,
   reviewPlan,
+  revokePluginApiKey,
   runPluginExtension,
   staticPluginForm,
   staticPluginRunnableExtensions,
@@ -704,6 +706,26 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
   const [configModel, setConfigModel] = useState<Record<string, unknown>>({})
   const [configDirty, setConfigDirty] = useState(false)
   const [lastRunOutput, setLastRunOutput] = useState<string>('')
+  const [newApiKeyName, setNewApiKeyName] = useState('')
+  const [createdApiKey, setCreatedApiKey] = useState<{ id?: string; key?: string; token?: string; name?: string } | null>(null)
+  const [revokeKeyId, setRevokeKeyId] = useState('')
+
+  const createApiKeyMutation = useMutation({
+    mutationFn: () => createPluginApiKey(id, { name: newApiKeyName.trim() || '插件访问密钥' }),
+    onSuccess: (res) => {
+      setCreatedApiKey(res)
+      setNewApiKeyName('')
+      toast.success('已创建插件访问密钥（仅展示一次，请妥善保存）')
+    },
+  })
+
+  const revokeApiKeyMutation = useMutation({
+    mutationFn: (keyId: string) => revokePluginApiKey(id, keyId),
+    onSuccess: () => {
+      toast.success('已吊销该插件访问密钥')
+      setRevokeKeyId('')
+    },
+  })
 
   const detailQuery = useQuery({
     queryKey: queryKeys.plugins.detail(id),
@@ -1095,6 +1117,53 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
                   </div>
                 </div>
               )}
+            </CardContent>
+          </Card>
+
+          <Card data-testid="plugin-api-keys-card">
+            <CardHeader>
+              <CardTitle>插件访问密钥（API Key）</CardTitle>
+              <CardDescription>为该插件实例签发受控外部访问密钥，或按密钥标识立即吊销。</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  aria-label="新插件密钥名称"
+                  value={newApiKeyName}
+                  onChange={(e) => setNewApiKeyName(e.target.value)}
+                  placeholder="密钥备注名（如 webhook-client）"
+                />
+                <AsyncActionButton
+                  size="sm"
+                  pending={createApiKeyMutation.isPending}
+                  onClick={() => createApiKeyMutation.mutate()}
+                >
+                  创建密钥
+                </AsyncActionButton>
+              </div>
+              {createdApiKey && (createdApiKey.token || createdApiKey.key) && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 font-mono text-[11px] break-all">
+                  新签发密钥（仅显示一次）：{createdApiKey.token || createdApiKey.key}
+                  {createdApiKey.id ? `（ID：${createdApiKey.id}）` : ''}
+                </div>
+              )}
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  aria-label="待吊销密钥标识"
+                  value={revokeKeyId}
+                  onChange={(e) => setRevokeKeyId(e.target.value)}
+                  placeholder="输入密钥 ID 执行吊销"
+                />
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  disabled={!revokeKeyId.trim()}
+                  pending={revokeApiKeyMutation.isPending}
+                  onClick={() => revokeApiKeyMutation.mutate(revokeKeyId.trim())}
+                >
+                  吊销密钥
+                </AsyncActionButton>
+              </div>
             </CardContent>
           </Card>
 

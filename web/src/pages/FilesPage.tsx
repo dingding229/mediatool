@@ -26,6 +26,7 @@ import {
   getPlaybackPreflight,
   getStrmRepair,
   identifyFile,
+  listFileOperations,
   listFileRoots,
   listFiles,
   listManagedStrmOutputs,
@@ -34,6 +35,7 @@ import {
   previewStrm,
   previewStrmRepair,
   reconcileFileBatch,
+  reconcileFileOperation,
   retryStrmRepair,
   type FileBatchRecord,
   type FileEntry,
@@ -315,6 +317,20 @@ export function FilesPage() {
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '删除文件失败')
+    },
+  })
+
+  const fileOpsQuery = useQuery({
+    queryKey: ['files', 'operations'],
+    queryFn: listFileOperations,
+    enabled: tab === 'tools',
+  })
+
+  const reconcileFileOpMutation = useMutation({
+    mutationFn: (id: string) => reconcileFileOperation(id),
+    onSuccess: () => {
+      toast.success('已完成文件操作对账')
+      void queryClient.invalidateQueries({ queryKey: ['files', 'operations'] })
     },
   })
 
@@ -961,6 +977,52 @@ export function FilesPage() {
                   </div>
                 </div>
               ) : null}
+            </CardContent>
+          </Card>
+
+          <Card data-testid="file-operations-card">
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <div>
+                <CardTitle>文件操作记录与对账</CardTitle>
+                <CardDescription>查看近期文件移动/删除/导入操作记录，并对不确定状态执行对账核验。</CardDescription>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => void fileOpsQuery.refetch()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                刷新记录
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs">
+              {fileOpsQuery.isLoading ? (
+                <LoadingSkeleton rows={2} cards={0} />
+              ) : (fileOpsQuery.data?.length ?? 0) === 0 ? (
+                <div className="rounded-xl border border-border bg-secondary/35 p-3 text-muted-foreground">
+                  暂无文件操作记录。
+                </div>
+              ) : (
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(fileOpsQuery.data ?? []).slice(0, 15).map((op) => (
+                    <div key={op.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-foreground">{op.operation || op.id}</span>
+                          <Badge variant="secondary">{op.state || 'unknown'}</Badge>
+                        </div>
+                        {(op.source || op.message) && (
+                          <div className="truncate text-[11px] text-muted-foreground">{op.source || op.message}</div>
+                        )}
+                      </div>
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        pending={reconcileFileOpMutation.isPending && reconcileFileOpMutation.variables === op.id}
+                        onClick={() => reconcileFileOpMutation.mutate(op.id)}
+                      >
+                        对账
+                      </AsyncActionButton>
+                    </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
 

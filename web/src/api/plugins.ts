@@ -328,3 +328,30 @@ export async function listPluginWorkflowRuns(
   })
   return unwrap(res)
 }
+
+export interface CreatedPluginApiKey {
+  id?: string
+  key?: string
+  token?: string
+  name?: string
+}
+
+export async function createPluginApiKey(
+  id: string,
+  body: { name?: string; routes?: string[] | null; expiresAt?: string },
+): Promise<CreatedPluginApiKey> {
+  const res = await openapiClient.POST('/api/v1/plugins/{id}/api-keys', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: { confirm: true, ...body },
+  })
+  const raw = unwrap(res)
+  return raw && typeof raw === 'object' ? (raw as CreatedPluginApiKey) : {}
+}
+
+export async function revokePluginApiKey(id: string, key: string) {
+  const res = await openapiClient.POST('/api/v1/plugins/{id}/api-keys/{key}/revoke', {
+    params: { path: { id, key }, header: CSRF_HEADER },
+    body: { confirm: true },
+  })
+  return unwrap(res)
+}

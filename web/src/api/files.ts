@@ -250,6 +250,45 @@ export async function getLibraryOutputContent(id: string, path: string): Promise
   return JSON.stringify(raw, null, 2)
 }
 
+export interface FileOperationItem {
+  id: string
+  operation?: string
+  state?: string
+  source?: string
+  destination?: string
+  message?: string
+  updatedAt?: string
+}
+
+export async function listFileOperations(): Promise<FileOperationItem[]> {
+  const res = await openapiClient.GET('/api/v1/files/operations')
+  const raw = unwrap(res)
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+      ? (raw as { items: unknown[] }).items
+      : []
+  return list
+    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+    .map((x, idx) => ({
+      id: typeof x.id === 'string' ? x.id : String(idx),
+      operation: typeof x.operation === 'string' ? x.operation : undefined,
+      state: typeof x.state === 'string' ? x.state : undefined,
+      source: typeof x.source === 'string' ? x.source : undefined,
+      destination: typeof x.destination === 'string' ? x.destination : undefined,
+      message: typeof x.message === 'string' ? x.message : undefined,
+      updatedAt: typeof x.updatedAt === 'string' ? x.updatedAt : undefined,
+    }))
+}
+
+export async function reconcileFileOperation(id: string) {
+  const res = await openapiClient.POST('/api/v1/files/operations/{id}/reconcile', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: {},
+  })
+  return unwrap(res)
+}
+
 export async function getStrmRepair(id: string): Promise<StrmRepairBatch> {
   const res = await openapiClient.GET('/api/v1/strm/repairs/{id}', {
     params: { path: { id } },
