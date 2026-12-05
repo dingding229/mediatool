@@ -502,7 +502,7 @@ export function SitesPage() {
                       <th className="px-2.5 py-2.5 text-right">分享率</th>
                       <th className="px-2.5 py-2.5 text-right">魔力/积分</th>
                       <th className="px-2.5 py-2.5 text-right">做种</th>
-                      <th className="hidden px-2.5 py-2.5 2xl:table-cell">等级</th>
+                      <th className="hidden px-2.5 py-2.5 xl:table-cell">等级</th>
                       <th className="hidden px-2.5 py-2.5 2xl:table-cell">最后刷新</th>
                       <th className="sticky right-0 z-10 bg-card px-3 py-2.5 text-right shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.12)]">
                         操作
@@ -609,7 +609,7 @@ export function SitesPage() {
                               ? `${metric.seeding} 项 · ${formatSiteBytes(metric.seedingBytes)}`
                               : '—'}
                           </td>
-                          <td className="hidden whitespace-nowrap px-2.5 py-2.5 text-muted-foreground 2xl:table-cell">
+                          <td className="hidden whitespace-nowrap px-2.5 py-2.5 text-muted-foreground xl:table-cell">
                             {metric?.level || '—'}
                           </td>
                           <td className="hidden whitespace-nowrap px-2.5 py-2.5 tabular-nums text-muted-foreground 2xl:table-cell">

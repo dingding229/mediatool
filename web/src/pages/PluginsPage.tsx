@@ -515,7 +515,7 @@ export function PluginsPage() {
               <div className="space-y-2 rounded-xl border border-border bg-secondary/20 p-3.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="workflow-dag-editor" className="font-medium text-foreground">
-                    工作流定义（JSON DAG，上限 16 KiB）
+                    工作流定义 JSON（DAG，上限 16 KiB）
                   </label>
                   {selectedWorkflowId && (
                     <span className="font-mono text-[11px] text-muted-foreground">当前：{selectedWorkflowId}</span>
