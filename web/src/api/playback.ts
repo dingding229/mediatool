@@ -172,10 +172,10 @@ export async function changeMediaUserPassword(
   return unwrap(res)
 }
 
-export async function revokeMediaUserSessions(id: string, revision?: number) {
+export async function revokeMediaUserSessions(id: string, revision: number) {
   const res = await openapiClient.POST('/api/v1/media-server/users/{id}/sessions/revoke', {
     params: { path: { id }, header: CSRF_HEADER },
-    body: revision !== undefined ? { revision } : {},
+    body: { revision },
   })
   return unwrap(res)
 }
