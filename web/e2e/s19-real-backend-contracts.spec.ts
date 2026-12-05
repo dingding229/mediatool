@@ -13,7 +13,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
     const dashJson = (await dashResp.json()) as { data?: { pending?: { failedJobs?: number } } }
     expect(typeof dashJson.data?.pending?.failedJobs).toBe('number')
 
-    const rtResp = await page.request.get('/api/v1/system/runtime-summary')
+    const rtResp = await page.request.get('/api/v1/system/runtime')
     expect(rtResp.status()).toBe(200)
 
     // S19-19: 后端对非法请求返回中文错误（不透出英文 invalid player UA policy / unsupported public setting）

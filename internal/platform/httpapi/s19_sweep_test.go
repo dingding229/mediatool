@@ -62,8 +62,8 @@ func TestS19DashboardAndRuntimeSummaryExcludeRecoveredFailedJobs(t *testing.T) {
 		t.Fatalf("expected 1 unresolved failed job in dashboard summary, got %d (body=%s)", dash.Data.Pending.FailedJobs, w.Body.String())
 	}
 
-	// 2) /api/v1/system/runtime-summary
-	req2 := httptest.NewRequest("GET", "/api/v1/system/runtime-summary", nil)
+	// 2) /api/v1/system/runtime
+	req2 := httptest.NewRequest("GET", "/api/v1/system/runtime", nil)
 	req2.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	w2 := httptest.NewRecorder()
 	h.ServeHTTP(w2, req2)
