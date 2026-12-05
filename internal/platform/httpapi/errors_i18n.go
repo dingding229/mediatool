@@ -1,9 +1,20 @@
 package httpapi
 
 import (
+	"errors"
+	"github.com/jackc/pgx/v5"
+	"net/http"
 	"strings"
 	"unicode"
 )
+
+func failOpsRequestLookup(w http.ResponseWriter, err error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 404, "task_not_found", "操作记录不存在")
+		return
+	}
+	fail(w, 503, "tasks_unavailable", "读取操作记录失败，请稍后重试")
+}
 
 func containsCJK(s string) bool {
 	for _, r := range s {

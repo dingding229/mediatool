@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"encoding/json"
+	"media-tool/internal/modules/accounts"
 	"media-tool/internal/modules/jobs"
 	"media-tool/internal/platform/auth"
+	"media-tool/tests/fixtures"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,6 +16,9 @@ func TestS19DashboardAndRuntimeSummaryExcludeRecoveredFailedJobs(t *testing.T) {
 	ctx, store := pluginHTTPFixture(t)
 	c := cfg()
 	token := legacyAdminCookie(c.SessionKey, time.Now().Add(time.Hour))
+	if _, err := fixtures.Register(t, ctx, accounts.Repository{DB: store.DB}, "s19_admin", "synthetic-password", token); err != nil {
+		t.Fatal(err)
+	}
 
 	// Site A: 2 older failed jobs followed by 1 succeeded job -> auto-recovered (0 unresolved).
 	// Site B: 1 failed job with no later succeeded job -> 1 unresolved.

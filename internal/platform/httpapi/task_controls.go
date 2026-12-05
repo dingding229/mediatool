@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"media-tool/internal/modules/acquisition"
 	"media-tool/internal/modules/jobs"
 	"media-tool/internal/modules/manualdownloads"
@@ -225,11 +224,7 @@ func (a *API) verifyTask(ctx context.Context, j jobs.Job) (jobs.Verification, er
 func (a *API) directTaskControl(w http.ResponseWriter, r *http.Request, kind, id string) {
 	var state string
 	if err := a.Deps.DB.QueryRow(r.Context(), `SELECT state FROM ops_requests WHERE id=$1`, id).Scan(&state); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			fail(w, 404, "task_not_found", "操作记录不存在")
-			return
-		}
-		fail(w, 503, "tasks_unavailable", "读取操作记录失败，请稍后重试")
+		failOpsRequestLookup(w, err)
 		return
 	}
 	result := jobs.ControlResult{ID: id, State: state, Revision: 1, Reason: "同步操作仅沿原批准范围核对", ExternalEffects: "已发生的宿主操作不能撤销"}
