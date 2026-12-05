@@ -317,3 +317,11 @@ export async function retryManualDownload(
   const data = unwrap(res)
   return { queued: Boolean(data.queued) }
 }
+
+export async function inspectManualDownload(id: string) {
+  const res = await openapiClient.POST('/api/v1/downloads/manual/{id}/inspect', {
+    params: { path: { id }, header: CSRF_HEADER },
+    body: {},
+  })
+  return unwrap(res)
+}

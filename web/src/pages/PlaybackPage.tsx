@@ -27,6 +27,7 @@ import {
   buildPlayerAccessPolicyPayload,
   changeMediaUserPassword,
   checkIpBlockRule,
+  clearPlayerObservations,
   createMediaUser,
   deleteIpBlockRule,
   deleteMediaUser,
@@ -235,6 +236,14 @@ export function PlaybackPage() {
     queryFn: getPlayerAccessPolicy,
     enabled: tab === 'players',
   })
+  const clearObservationsMutation = useMutation({
+    mutationFn: () => clearPlayerObservations(accessPolicyQuery.data?.revision),
+    onSuccess: () => {
+      toast.success('已清空播放器 UA 观测记录')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playback.observations })
+    },
+  })
+
   const observationsQuery = useQuery({
     queryKey: queryKeys.playback.observations(1),
     queryFn: () => listPlayerObservations(1, 25),
@@ -1460,6 +1469,17 @@ export function PlaybackPage() {
                 >
                   访问明细
                 </Button>
+                {playersSubTab === 'observations' && (
+                  <AsyncActionButton
+                    size="sm"
+                    variant="outline"
+                    pending={clearObservationsMutation.isPending}
+                    disabled={(observationsQuery.data?.items?.length ?? 0) === 0}
+                    onClick={() => clearObservationsMutation.mutate()}
+                  >
+                    清空观测记录
+                  </AsyncActionButton>
+                )}
                 <Badge variant={accessPolicyQuery.data?.enabled ? 'success' : 'secondary'}>
                   {accessPolicyQuery.data?.enabled ? '策略已启用' : '策略未启用'}
                 </Badge>

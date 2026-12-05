@@ -431,9 +431,21 @@ export async function saveUpdateCheckSettings(
   return unwrap(res)
 }
 
+export interface IdleUpdateConditionItem {
+  key?: string
+  label?: string
+  name?: string
+  passed?: boolean
+  reason?: string
+  message?: string
+}
+
 export interface IdleUpdateCheckResult {
   ready?: boolean
-  checks?: Array<{ name?: string; passed?: boolean; reason?: string; message?: string }>
+  timezone?: string
+  checkedAt?: string
+  conditions?: IdleUpdateConditionItem[]
+  checks?: IdleUpdateConditionItem[]
 }
 
 export async function checkIdleUpdateConditions(): Promise<IdleUpdateCheckResult> {
@@ -443,4 +455,11 @@ export async function checkIdleUpdateConditions(): Promise<IdleUpdateCheckResult
   const raw = unwrap(res)
   if (!raw || typeof raw !== 'object') return {}
   return raw as IdleUpdateCheckResult
+}
+
+export async function dismissUpdateNotice() {
+  const res = await openapiClient.POST('/api/v1/system/updates/notice', {
+    params: { header: CSRF_HEADER },
+  })
+  return unwrap(res)
 }

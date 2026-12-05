@@ -601,3 +601,11 @@ export async function controlTask(
   })
   return unwrap(res)
 }
+
+export async function resumeOpsMaintenance(revision?: number) {
+  const res = await openapiClient.POST('/api/v1/ops/resume', {
+    params: { header: CSRF_HEADER },
+    body: { confirm: true, revision },
+  })
+  return unwrap(res)
+}

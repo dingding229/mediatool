@@ -468,3 +468,11 @@ export async function triggerProcessingGc() {
   })
   return unwrap(res)
 }
+
+export async function clearPlayerObservations(revision?: number) {
+  const res = await openapiClient.POST('/api/v1/player-access/observations/clear', {
+    params: { header: CSRF_HEADER },
+    body: { confirm: true, revision },
+  })
+  return unwrap(res)
+}

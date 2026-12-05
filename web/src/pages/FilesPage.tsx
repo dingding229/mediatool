@@ -22,6 +22,7 @@ import {
   buildFileBatchPreviewItems,
   diagnoseCloudStorageFile,
   executeFileOperation,
+  getLibraryOutputContent,
   getPlaybackPreflight,
   getStrmRepair,
   identifyFile,
@@ -100,6 +101,7 @@ export function FilesPage() {
   const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null)
 
   const [strmPath, setStrmPath] = useState('/115/Movies/Dune.Part.Two.2024.mkv')
+  const [strmBodyPreview, setStrmBodyPreview] = useState<{ title: string; content: string } | null>(null)
   const [strmPreview, setStrmPreview] = useState<StrmPreviewResult | null>(null)
   const [strmQueryText, setStrmQueryText] = useState('')
 
@@ -313,6 +315,16 @@ export function FilesPage() {
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '删除文件失败')
+    },
+  })
+
+  const readStrmBodyMutation = useMutation({
+    mutationFn: async (item: { id: string; title: string; strmPath: string }) => {
+      const content = await getLibraryOutputContent(item.id, item.strmPath)
+      return { title: item.title, content }
+    },
+    onSuccess: (res) => {
+      setStrmBodyPreview(res)
     },
   })
 
@@ -767,19 +779,42 @@ export function FilesPage() {
                         </div>
                       </div>
                       {item.strmPath && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setStrmPath(item.strmPath)
-                            strmPreviewMutation.mutate()
-                          }}
-                        >
-                          预览 STRM
-                        </Button>
+                        <div className="flex items-center gap-1.5">
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={readStrmBodyMutation.isPending && readStrmBodyMutation.variables?.id === item.id}
+                            onClick={() => readStrmBodyMutation.mutate(item)}
+                          >
+                            查看正文
+                          </AsyncActionButton>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setStrmPath(item.strmPath)
+                              strmPreviewMutation.mutate()
+                            }}
+                          >
+                            预览 STRM
+                          </Button>
+                        </div>
                       )}
                     </div>
                   ))}
+                </div>
+              )}
+              {strmBodyPreview && (
+                <div className="mt-3 space-y-1.5 rounded-xl border border-border bg-secondary/30 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-foreground">STRM 正文：{strmBodyPreview.title}</span>
+                    <Button size="sm" variant="ghost" onClick={() => setStrmBodyPreview(null)}>
+                      关闭
+                    </Button>
+                  </div>
+                  <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] text-foreground">
+                    {strmBodyPreview.content}
+                  </pre>
                 </div>
               )}
             </CardContent>

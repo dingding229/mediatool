@@ -21,6 +21,7 @@ import {
   formatDownloadTmdbLabel,
   getDownloadCleanupEligibility,
   importManualDownload,
+  inspectManualDownload,
   listDownloadTasks,
   listManualDownloads,
   listTransferTasks,
@@ -267,6 +268,14 @@ export function DownloadsPage() {
   const transfers = transfersQuery.data?.items ?? []
   const transfersTotal = transfersQuery.data?.total
   const transfersTotalPages = Math.max(1, Math.ceil((transfersTotal ?? 0) / PAGE_SIZE))
+
+  const inspectManualMutation = useMutation({
+    mutationFn: (id: string) => inspectManualDownload(id),
+    onSuccess: () => {
+      toast.success('已完成手动下载内容识别探测')
+      void queryClient.invalidateQueries({ queryKey: ['downloads', 'manual'] })
+    },
+  })
 
   const manualTasks = manualQuery.data?.items ?? []
   const manualTotal = manualQuery.data?.total
@@ -685,6 +694,14 @@ export function DownloadsPage() {
                           {m.message && <div className="text-muted-foreground">{m.message}</div>}
                         </div>
                         <div className="flex items-center gap-1.5">
+                          <AsyncActionButton
+                            size="sm"
+                            variant="outline"
+                            pending={inspectManualMutation.isPending && inspectManualMutation.variables === m.id}
+                            onClick={() => inspectManualMutation.mutate(m.id)}
+                          >
+                            识别探测
+                          </AsyncActionButton>
                           <Button
                             size="sm"
                             variant="outline"

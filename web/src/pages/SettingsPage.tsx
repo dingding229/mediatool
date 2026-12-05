@@ -27,6 +27,7 @@ import {
   DEFAULT_IDLE_QUIET_MINUTES,
   DEFAULT_IDLE_START_TIME,
   deleteExternalApiKey,
+  dismissUpdateNotice,
   executeOnlineUpdate,
   EXTERNAL_API_SCOPES,
   getAccessSettings,
@@ -53,6 +54,7 @@ import {
   validateIdleUpdateWindow,
   validateNamingTemplates,
   type ApplicationSettingsValue,
+  type IdleUpdateCheckResult,
   type ExternalApiKeyItem,
   type NamingPreviewResult,
 } from '@/api/settings'
@@ -105,7 +107,7 @@ export function SettingsPage() {
   const { canInstall, installed: pwaInstalled, promptInstall } = usePWAInstallPrompt()
   const [autoCheckEnabled, setAutoCheckEnabled] = useState(true)
   const [autoCheckIntervalHours, setAutoCheckIntervalHours] = useState('12')
-  const [idleCheckResult, setIdleCheckResult] = useState<{ ready?: boolean; checks?: Array<{ name?: string; passed?: boolean; reason?: string; message?: string }> } | null>(null)
+  const [idleCheckResult, setIdleCheckResult] = useState<IdleUpdateCheckResult | null>(null)
 
   const [managementUrl, setManagementUrl] = useState('')
   const [memberUrl, setMemberUrl] = useState('')
@@ -235,6 +237,14 @@ export function SettingsPage() {
     onSuccess: (res) => {
       setIdleCheckResult(res)
       toast.success('已完成闲时更新条件只读诊断')
+    },
+  })
+
+  const dismissNoticeMutation = useMutation({
+    mutationFn: () => dismissUpdateNotice(),
+    onSuccess: () => {
+      toast.success('已确认当前新版本提醒')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.system.updates })
     },
   })
 
@@ -1389,9 +1399,21 @@ export function SettingsPage() {
             </CardHeader>
             <CardContent className="space-y-3 text-xs text-muted-foreground">
               {updatesQuery.data?.hasUpdate ? (
-                <Badge variant="warning">
-                  发现新版本：{updatesQuery.data.noticeVersion || latestRelease?.version || '新版本'}
-                </Badge>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="warning">
+                    发现新版本：{updatesQuery.data.noticeVersion || latestRelease?.version || '新版本'}
+                  </Badge>
+                  {updatesQuery.data.noticeVersion && (
+                    <AsyncActionButton
+                      size="sm"
+                      variant="ghost"
+                      pending={dismissNoticeMutation.isPending}
+                      onClick={() => dismissNoticeMutation.mutate()}
+                    >
+                      已知晓此版本
+                    </AsyncActionButton>
+                  )}
+                </div>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
                   <CheckCircle2 className="h-3.5 w-3.5" />
@@ -1586,13 +1608,13 @@ export function SettingsPage() {
                       </AsyncActionButton>
                     </div>
                     {idleCheckResult && (
-                      <div className="space-y-1.5 rounded-lg border border-border bg-secondary/30 p-3 text-[11px]">
+                      <div className="space-y-1.5 rounded-lg border border-border bg-secondary/30 p-3 text-[11px]" data-testid="idle-check-result">
                         <div className="font-medium text-foreground">
                           闲时更新条件诊断：{idleCheckResult.ready ? '满足执行条件' : '暂不满足执行条件'}
                         </div>
-                        {(idleCheckResult.checks ?? []).map((chk, idx) => (
-                          <div key={`${chk.name || idx}-${idx}`} className="flex items-center justify-between gap-2">
-                            <span className="text-muted-foreground">{chk.name || `检查项 ${idx + 1}`}</span>
+                        {(idleCheckResult.conditions ?? idleCheckResult.checks ?? []).map((chk, idx) => (
+                          <div key={`${chk.key || chk.name || idx}-${idx}`} className="flex items-center justify-between gap-2">
+                            <span className="text-muted-foreground">{chk.label || chk.name || chk.key || `检查项 ${idx + 1}`}</span>
                             <span className={chk.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
                               {chk.passed ? '通过' : chk.reason || chk.message || '未通过'}
                             </span>

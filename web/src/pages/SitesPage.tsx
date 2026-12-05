@@ -79,7 +79,11 @@ function formatSiteBytes(bytes: number | null | undefined): string {
 
 function formatSiteNumber(val: number | null | undefined, digits = 2): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return '—'
-  return Number.isInteger(val) ? String(val) : val.toFixed(digits)
+  const frac = Number.isInteger(val) ? 0 : digits
+  return val.toLocaleString('en-US', {
+    minimumFractionDigits: frac,
+    maximumFractionDigits: frac,
+  })
 }
 
 function formatCollectedAt(iso: string | null | undefined): string {
@@ -581,7 +585,7 @@ export function SitesPage() {
                             </div>
                             {status.detail && (
                               <div
-                                className={`mt-0.5 line-clamp-1 text-[11px] ${
+                                className={`mt-0.5 break-words text-[11px] leading-snug ${
                                   status.variant === 'destructive'
                                     ? 'text-rose-600 dark:text-rose-400'
                                     : 'text-muted-foreground'
@@ -606,7 +610,7 @@ export function SitesPage() {
                           </td>
                           <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-foreground">
                             {metric?.synced && metric.seeding !== null
-                              ? `${metric.seeding} 项 · ${formatSiteBytes(metric.seedingBytes)}`
+                              ? `${metric.seeding.toLocaleString('en-US')} 项 · ${formatSiteBytes(metric.seedingBytes)}`
                               : '—'}
                           </td>
                           <td className="hidden whitespace-nowrap px-2.5 py-2.5 text-muted-foreground xl:table-cell">

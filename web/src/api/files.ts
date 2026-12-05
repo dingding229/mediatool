@@ -238,6 +238,18 @@ export async function diagnoseCloudStorageFile(
   return unwrap(res) as Record<string, unknown>
 }
 
+export async function getLibraryOutputContent(id: string, path: string): Promise<string> {
+  const res = await openapiClient.GET('/api/v1/library/outputs/{id}/content', {
+    params: { path: { id }, query: { path } },
+  })
+  const raw = unwrap(res)
+  if (typeof raw === 'string') return raw
+  if (raw && typeof raw === 'object' && 'content' in raw && typeof (raw as { content?: unknown }).content === 'string') {
+    return (raw as { content: string }).content
+  }
+  return JSON.stringify(raw, null, 2)
+}
+
 export async function getStrmRepair(id: string): Promise<StrmRepairBatch> {
   const res = await openapiClient.GET('/api/v1/strm/repairs/{id}', {
     params: { path: { id } },

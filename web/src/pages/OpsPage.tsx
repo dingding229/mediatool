@@ -55,6 +55,7 @@ import {
   previewWebRestore,
   queryLogs,
   reconcileWebRestore,
+  resumeOpsMaintenance,
   saveOpsPolicy,
   setLogLevel,
   TREND_METRIC_DEFS,
@@ -296,6 +297,14 @@ export function OpsPage() {
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '删除备份失败')
+    },
+  })
+
+  const resumeMaintenanceMutation = useMutation({
+    mutationFn: () => resumeOpsMaintenance(overviewQuery.data?.mode?.revision),
+    onSuccess: () => {
+      toast.success('已恢复后台调度与维护暂停状态')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ops.overview })
     },
   })
 
@@ -895,14 +904,26 @@ export function OpsPage() {
                     <CardTitle>备份与监控维护策略</CardTitle>
                     <CardDescription>配置自动备份计划、保留份数与资源告警阈值。</CardDescription>
                   </div>
-                  <AsyncActionButton
-                    size="sm"
-                    disabled={!policyBackupCron.trim() || !policyCronValid}
-                    pending={savePolicyMutation.isPending}
-                    onClick={() => savePolicyMutation.mutate()}
-                  >
-                    保存维护策略
-                  </AsyncActionButton>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {overviewQuery.data?.mode?.paused && (
+                      <AsyncActionButton
+                        size="sm"
+                        variant="outline"
+                        pending={resumeMaintenanceMutation.isPending}
+                        onClick={() => resumeMaintenanceMutation.mutate()}
+                      >
+                        恢复维护暂停
+                      </AsyncActionButton>
+                    )}
+                    <AsyncActionButton
+                      size="sm"
+                      disabled={!policyBackupCron.trim() || !policyCronValid}
+                      pending={savePolicyMutation.isPending}
+                      onClick={() => savePolicyMutation.mutate()}
+                    >
+                      保存维护策略
+                    </AsyncActionButton>
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <CronScheduleField
