@@ -413,7 +413,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
       INSERT INTO download_files(id, task_id, file_index, relative_path, size_bytes, local_path, media_state)
       VALUES ('${trDlFileId}', '${trDlId}', 0, 'S19E2E.mkv', 1024, '/tmp/S19E2E.mkv', 'pending');
       INSERT INTO transfer_tasks(id, download_file_id, integration_id, destination, device_id, state)
-      VALUES ('${trId}', '${trDlFileId}', '${trCloudId}', '/115/S19/e2e-retry.mkv', 's19dev', 'failed');
+      VALUES ('${trId}', '${trDlFileId}', '${trCloudId}', '/115/S19/e2e-retry.mkv', 's19dev', 'pending');
       INSERT INTO jobs(id, kind, queue, state, payload, idempotency_key)
       VALUES ('${trJobId}', 'transfer.upload', 'transfer', 'failed', jsonb_build_object('transferId', '${trId}'), 'transfer:${trId}');
     `)

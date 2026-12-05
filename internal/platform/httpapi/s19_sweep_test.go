@@ -317,7 +317,7 @@ func TestS19TransferReconcileRetryAdvancesState(t *testing.T) {
 	if _, err := store.DB.Exec(ctx, `INSERT INTO download_files(id,task_id,file_index,relative_path,size_bytes,local_path,media_state)VALUES($1,$2,0,'S19.mkv',1234,'/tmp/S19.mkv','pending')`, dlFileID, dlID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB.Exec(ctx, `INSERT INTO transfer_tasks(id,download_file_id,integration_id,destination,device_id,state)VALUES($1,$2,$3,'/115/S19/retry.mkv','s19dev','failed')`, trID, dlFileID, cloud.ID); err != nil {
+	if _, err := store.DB.Exec(ctx, `INSERT INTO transfer_tasks(id,download_file_id,integration_id,destination,device_id,state)VALUES($1,$2,$3,'/115/S19/retry.mkv','s19dev','paused')`, trID, dlFileID, cloud.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.DB.Exec(ctx, `INSERT INTO jobs(id,kind,queue,state,payload,idempotency_key)VALUES($1,'transfer.upload','transfer','failed',jsonb_build_object('transferId',$2::text),$3)`, jobID, trID, "transfer:"+trID); err != nil {
