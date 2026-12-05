@@ -75,8 +75,8 @@ test.describe('S21 真后端读契约与全路由零报错验证（零 API Mock�
     // S21-03: 运维任务队列「排队中」筛选发送 state=pending 并以中文徽章展示预置 pending 任务
     const pendingJobId = randomUUID()
     execTestSql(`
-      INSERT INTO jobs(id, kind, queue, state, payload, created_at, updated_at)
-      VALUES ('${pendingJobId}', 'system.check', 'default', 'pending', '{"source":"s21-pending"}'::jsonb, now(), now());
+      INSERT INTO jobs(id, kind, queue, state, payload, available_at, created_at, updated_at)
+      VALUES ('${pendingJobId}', 'system.check', 'default', 'pending', '{"source":"s21-pending"}'::jsonb, now() + interval '1 hour', now(), now());
     `)
     try {
       await page.goto('/ops?tab=jobs')
