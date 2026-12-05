@@ -213,7 +213,7 @@ export function FilesPage() {
       return diagnoseCloudStorageFile(val.startsWith('/') ? { path: val } : { pickCode: val })
     },
     onSuccess: (res) => {
-      setDiagResult(res as Record<string, unknown>)
+      setDiagResult(res)
       toast.success('单文件 302 链路诊断完成')
     },
     onError: (err) => {

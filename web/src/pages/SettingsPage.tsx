@@ -233,7 +233,7 @@ export function SettingsPage() {
   const checkIdleMutation = useMutation({
     mutationFn: () => checkIdleUpdateConditions(),
     onSuccess: (res) => {
-      setIdleCheckResult(res as { ready?: boolean; checks?: Array<{ name?: string; passed?: boolean; reason?: string; message?: string }> })
+      setIdleCheckResult(res)
       toast.success('已完成闲时更新条件只读诊断')
     },
   })

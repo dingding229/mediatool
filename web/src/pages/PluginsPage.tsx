@@ -130,7 +130,7 @@ export function PluginsPage() {
   })
 
   useEffect(() => {
-    const def = workflowDetailQuery.data as { dag?: unknown } | undefined
+    const def = workflowDetailQuery.data
     if (def?.dag) {
       setWorkflowDagText(JSON.stringify(def.dag, null, 2))
     }
@@ -147,7 +147,7 @@ export function PluginsPage() {
         }
         graph = JSON.parse(workflowDagText)
       }
-      const def = workflowDetailQuery.data as { dag?: { id?: string }; fingerprint?: string; revision?: number } | undefined
+      const def = workflowDetailQuery.data
       return operatePluginWorkflow({
         operation: params.operation,
         workflowId: def?.dag?.id || selectedWorkflowId || undefined,

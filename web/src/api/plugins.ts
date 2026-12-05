@@ -303,11 +303,19 @@ export async function operatePluginWorkflow(input: PluginWorkflowOperationInput)
   return unwrap(res)
 }
 
-export async function getPluginWorkflowDefinition(id: string) {
+export interface PluginWorkflowDefinitionDetail {
+  dag?: { id?: string; [key: string]: unknown }
+  fingerprint?: string
+  revision?: number
+}
+
+export async function getPluginWorkflowDefinition(id: string): Promise<PluginWorkflowDefinitionDetail> {
   const res = await openapiClient.GET('/api/v1/plugins/workflows', {
     params: { query: { view: 'definition', workflowId: id } },
   })
-  return unwrap(res)
+  const raw = unwrap(res)
+  if (!raw || typeof raw !== 'object') return {}
+  return raw as PluginWorkflowDefinitionDetail
 }
 
 export async function listPluginWorkflowRuns(

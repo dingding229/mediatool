@@ -431,9 +431,16 @@ export async function saveUpdateCheckSettings(
   return unwrap(res)
 }
 
-export async function checkIdleUpdateConditions() {
+export interface IdleUpdateCheckResult {
+  ready?: boolean
+  checks?: Array<{ name?: string; passed?: boolean; reason?: string; message?: string }>
+}
+
+export async function checkIdleUpdateConditions(): Promise<IdleUpdateCheckResult> {
   const res = await openapiClient.POST('/api/v1/system/online-update/idle/check', {
     params: { header: CSRF_HEADER },
   })
-  return unwrap(res)
+  const raw = unwrap(res)
+  if (!raw || typeof raw !== 'object') return {}
+  return raw as IdleUpdateCheckResult
 }
