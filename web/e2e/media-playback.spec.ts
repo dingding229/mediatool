@@ -859,7 +859,7 @@ test.describe('S4 Batch 4 Media & Playback E2E (Library / Organize / Files / Pla
 
     await page.getByRole('button', { name: '批量重试失败任务' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '确认批量重试' }).click()
-    await expect.poll(() => bulkRetryBody).toEqual({ bulk: true, confirmed: true, state: '' })
+    await expect.poll(() => bulkRetryBody).toEqual({ bulk: true, confirmed: true, kind: 'probe', state: '' })
     await expect(page.getByRole('button', { name: '批量重试失败任务' })).toBeEnabled()
 
     // 跳转设置检查（S1-17）
