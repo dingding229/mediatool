@@ -216,11 +216,19 @@ export function SitesPage() {
 
   const saveAccountMutation = useMutation({
     mutationFn: async () => {
-      const settings: Record<string, string> = { siteId }
+      const settings: Record<string, string> = { definitionId: siteId }
+      if (editing?.settings && typeof editing.settings === 'object') {
+        for (const k of ['endpoint', 'userId', 'rssState', 'rssSource']) {
+          const val = (editing.settings as Record<string, unknown>)[k]
+          if (typeof val === 'string' && val.trim()) {
+            settings[k] = val
+          }
+        }
+      }
       if (userAgent.trim()) settings.userAgent = userAgent.trim()
-      if (rssUrl.trim()) settings.rssUrl = rssUrl.trim()
       const secrets: Record<string, string> = {}
       if (cookie.trim()) secrets.cookie = cookie.trim()
+      if (rssUrl.trim()) secrets.rssUrl = rssUrl.trim()
 
       if (editing) {
         return updateSiteAccount(editing.id, {

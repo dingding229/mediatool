@@ -463,7 +463,7 @@ export function OpsPage() {
   })
 
   const retryJobMutation = useMutation({
-    mutationFn: (id: string) => controlTask('job', id, 'retry'),
+    mutationFn: (id: string) => controlTask('jobs', id, 'retry', 1),
     onSuccess: () => {
       toast.success('已重新排队该后台任务')
       void queryClient.invalidateQueries({ queryKey: ['ops', 'jobs'] })

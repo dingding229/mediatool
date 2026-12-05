@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"golang.org/x/sys/unix"
+	"media-tool/internal/modules/jobs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -91,10 +92,10 @@ func (a *API) runtimeSummary(w http.ResponseWriter, r *http.Request) {
 			"sites":         "SELECT count(*) FROM integrations WHERE kind='ptsite' AND enabled",
 			"subscriptions": "SELECT count(*) FROM subscriptions WHERE enabled",
 			"downloads":     "SELECT count(*) FROM download_tasks WHERE download_state NOT IN ('failed','cancelled')",
-			"transfers":     "SELECT count(*) FROM transfer_tasks WHERE state NOT IN ('failed','completed','cancelled')",
+			"transfers":     "SELECT count(*) FROM transfer_tasks WHERE state NOT IN ('failed','imported','cancelled')",
 			"media":         "SELECT count(*) FROM media_assets",
 			"todaySearches": "SELECT count(*) FROM search_runs WHERE created_at >= date_trunc('day',now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'",
-			"failedJobs":    "SELECT count(*) FROM jobs WHERE state='failed'",
+			"failedJobs":    "SELECT count(*) FROM jobs WHERE " + jobs.UnresolvedFailedWhereSQL(),
 		} {
 			var n int64
 			if err := a.Deps.DB.QueryRow(r.Context(), sql).Scan(&n); err == nil {

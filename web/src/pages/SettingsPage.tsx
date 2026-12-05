@@ -367,6 +367,7 @@ export function SettingsPage() {
         password: updatePassword,
         confirm: updateRiskConfirmed,
         version: updatesQuery.data?.noticeVersion || updatesQuery.data?.result?.latest?.version || undefined,
+        digest: updatesQuery.data?.result?.latest?.digest || undefined,
       }),
     onSuccess: () => {
       toast.success('在线更新任务已启动')
@@ -421,7 +422,7 @@ export function SettingsPage() {
       if (newPassword !== confirmPassword) {
         return Promise.reject(new Error('两次输入的新密码不一致'))
       }
-      return changeAdminPassword({ currentPassword, newPassword })
+      return changeAdminPassword({ currentPassword, newPassword, confirmPassword })
     },
     onSuccess: () => {
       queryClient.clear()

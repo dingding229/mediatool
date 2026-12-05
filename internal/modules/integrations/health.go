@@ -103,13 +103,14 @@ func (m *Manager) RunHealth(ctx context.Context, logger *slog.Logger) {
 	defer ticker.Stop()
 	var lastWarning time.Time
 	for {
-		release, err := workgate.BeginWork(ctx, m.Repository.DB)
+		tickCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		release, err := workgate.BeginWork(tickCtx, m.Repository.DB)
 		if err == nil {
-			err = m.ScheduleHealth(ctx)
+			err = m.ScheduleHealth(tickCtx)
 			if err == nil {
 				results := make(chan error, 3)
 				for range 3 {
-					go func() { _, e := m.checkHealth(ctx, "", false, logger); results <- e }()
+					go func() { _, e := m.checkHealth(tickCtx, "", false, logger); results <- e }()
 				}
 				for range 3 {
 					if e := <-results; e != nil {
@@ -119,6 +120,7 @@ func (m *Manager) RunHealth(ctx context.Context, logger *slog.Logger) {
 			}
 			release()
 		}
+		cancel()
 		if err != nil && ctx.Err() == nil && time.Since(lastWarning) >= time.Hour {
 			logger.Warn("connection heartbeat scheduling unavailable", "module", "integrations")
 			lastWarning = time.Now()

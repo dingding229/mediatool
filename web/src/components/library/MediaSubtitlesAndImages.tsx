@@ -131,7 +131,8 @@ export function MediaSubtitlesAndImages({
   })
 
   const deleteSubMutation = useMutation({
-    mutationFn: (entry: SubtitleEntry) => deleteAssetSubtitle(entry.assetId || assetId, entry.id),
+    mutationFn: (entry: SubtitleEntry) =>
+      deleteAssetSubtitle(entry.assetId || assetId, entry.id, entry.revision),
     onSuccess: () => {
       setDeleteSubTarget(null)
       onRefresh()

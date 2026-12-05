@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"media-tool/internal/modules/classification"
+	"media-tool/internal/modules/jobs"
 	"net/http"
 	"time"
 )
@@ -40,11 +41,11 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		(SELECT count(*) FROM download_tasks),
 		(SELECT count(*) FROM media_assets),
 		(SELECT count(*) FROM search_runs WHERE created_at >= date_trunc('day', now())),
-		(SELECT count(*) FROM jobs WHERE state='failed'),
+		(SELECT count(*) FROM jobs WHERE ` + jobs.UnresolvedFailedWhereSQL() + `),
 		(SELECT count(*) FROM library_candidates WHERE state IN ('pending','needs_output_reconciliation','needs_confirmation')),
 		(SELECT count(*) FROM ops_alerts WHERE state='active' AND acknowledged_at IS NULL),
-		(SELECT count(*) FROM transfer_tasks WHERE state IN ('queued','running','failed','needs_action')),
-		(SELECT count(*) FROM manual_download_tasks WHERE state IN ('queued','downloading','needs_action'))
+		(SELECT count(*) FROM transfer_tasks WHERE state IN ('pending','starting','uploading','verified','artifacts_pending','failed','paused','uncertain','needs_output_reconciliation')),
+		(SELECT count(*) FROM manual_download_tasks WHERE state IN ('pending','submitting','downloading','uncertain','failed','blocked'))
 	`).Scan(
 		&hasStorage, &hasDownloader, &hasTMDB, &hasSites,
 		&sitesCount, &subsCount, &downloadsCount,
@@ -57,10 +58,12 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hasClassification := false
-	if policy, err := (classification.Repository{DB: a.Deps.DB}).Get(ctx); err == nil && len(policy.Value.Groups) > 0 {
-		hasClassification = true
+	policy, err := (classification.Repository{DB: a.Deps.DB}).Get(ctx)
+	if err != nil {
+		fail(w, 503, "dashboard_unavailable", "读取分类配置状态失败")
+		return
 	}
+	hasClassification := len(policy.Value.Groups) > 0
 
 	steps := []dashboardOnboardingStep{
 		{Key: "storage", Done: hasStorage},

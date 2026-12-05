@@ -204,12 +204,16 @@ func (s *Service) Run(ctx context.Context) {
 	defer ticker.Stop()
 	s.Logger.Info("release update checker registered", "module", "updatecheck", "defaultIntervalHours", DefaultIntervalHours)
 	for {
-		v, e := s.Get(ctx)
-		if e == nil && shouldCheck(v, time.Now()) {
-			if _, e = s.Check(ctx); e != nil && ctx.Err() == nil {
+		tickCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		v, e := s.Get(tickCtx)
+		if e != nil && ctx.Err() == nil {
+			s.Logger.Warn("读取更新检查配置失败", "module", "updatecheck", "error", e.Error())
+		} else if e == nil && shouldCheck(v, time.Now()) {
+			if _, e = s.Check(tickCtx); e != nil && ctx.Err() == nil {
 				s.Logger.Warn("更新检查暂缓", "module", "updatecheck")
 			}
 		}
+		cancel()
 		select {
 		case <-ctx.Done():
 			return

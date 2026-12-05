@@ -229,7 +229,7 @@ export function FilesPage() {
   })
 
   const repairRetryMutation = useMutation({
-    mutationFn: (id: string) => retryStrmRepair(id),
+    mutationFn: (id: string) => retryStrmRepair(id, activeRepair?.digest ?? ''),
     onSuccess: (res) => {
       setActiveRepair(res)
       toast.success('已重试失败的 STRM 修复项')

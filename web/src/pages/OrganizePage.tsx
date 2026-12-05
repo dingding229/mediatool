@@ -92,6 +92,7 @@ export function OrganizePage() {
   const [idMediaType, setIdMediaType] = useState<'movie' | 'series'>('movie')
   const [idTmdbId, setIdTmdbId] = useState('')
   const [idSeason, setIdSeason] = useState('1')
+  const [idEpisodes, setIdEpisodes] = useState('1')
 
   // S1-04: Pure mutation ScanPanel state (zero storage locks)
   const [scanRoot, setScanRoot] = useState('/115/Media')
@@ -148,12 +149,15 @@ export function OrganizePage() {
       setIdMediaType(target.item.mediaType === 'series' ? 'series' : 'movie')
       setIdTmdbId('')
       setIdSeason('1')
+      setIdEpisodes('1')
     } else {
       const rec = recognizedById[target.item.id]
       const match = rec?.selected ?? rec?.matches?.[0]
       setIdMediaType(match?.mediaType === 'series' ? 'series' : 'movie')
       setIdTmdbId(match?.id && match.id > 0 ? String(match.id) : '')
       setIdSeason(rec?.hint?.season ? String(rec.hint.season) : '1')
+      const hintEps = rec?.hint?.episodes?.filter((n) => Number.isFinite(n) && n > 0) ?? []
+      setIdEpisodes(hintEps.length > 0 ? hintEps.join(',') : '1')
     }
     identityMutation.reset()
   }
@@ -166,12 +170,26 @@ export function OrganizePage() {
         throw new Error('请填写有效的 TMDB ID')
       }
       const season = idMediaType === 'series' ? Math.max(1, Number.parseInt(idSeason, 10) || 1) : 0
+      const parsedEpisodes =
+        idMediaType === 'series'
+          ? Array.from(
+              new Set(
+                idEpisodes
+                  .split(/[,，\s]+/)
+                  .map((s) => Number.parseInt(s.trim(), 10))
+                  .filter((n) => Number.isFinite(n) && n > 0),
+              ),
+            )
+          : []
       if (identityTarget.kind === 'candidate') {
+        if (idMediaType === 'series' && parsedEpisodes.length === 0) {
+          throw new Error('剧集入库确认请填写至少一个有效集数（如 1 或 1,2）')
+        }
         return confirmCandidate(identityTarget.item.id, {
           tmdbId,
           mediaType: idMediaType,
           season,
-          episodes: [],
+          episodes: parsedEpisodes,
           migrateOutputs: false,
           revision: identityTarget.item.revision,
         })
@@ -863,17 +881,32 @@ export function OrganizePage() {
               </div>
             </div>
             {idMediaType === 'series' && (
-              <div className="space-y-1.5">
-                <label htmlFor="identity-season" className="text-xs font-medium text-muted-foreground">
-                  季数
-                </label>
-                <Input
-                  id="identity-season"
-                  type="number"
-                  min={1}
-                  value={idSeason}
-                  onChange={(e) => setIdSeason(e.target.value)}
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label htmlFor="identity-season" className="text-xs font-medium text-muted-foreground">
+                    季数
+                  </label>
+                  <Input
+                    id="identity-season"
+                    type="number"
+                    min={1}
+                    value={idSeason}
+                    onChange={(e) => setIdSeason(e.target.value)}
+                  />
+                </div>
+                {identityTarget?.kind === 'candidate' && (
+                  <div className="space-y-1.5">
+                    <label htmlFor="identity-episodes" className="text-xs font-medium text-muted-foreground">
+                      集数（逗号分隔）
+                    </label>
+                    <Input
+                      id="identity-episodes"
+                      value={idEpisodes}
+                      onChange={(e) => setIdEpisodes(e.target.value)}
+                      placeholder="如 1 或 1,2"
+                    />
+                  </div>
+                )}
               </div>
             )}
           </DialogBody>

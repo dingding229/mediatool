@@ -168,7 +168,9 @@ export function DownloadsPage() {
 
   const transferControlMutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'pause' | 'resume' | 'retry' | 'cancel' }) =>
-      controlTransferTask(id, { action }),
+      action === 'retry'
+        ? controlTransferTask(id, { action: 'reconcile', allowRestartIfAbsent: true })
+        : controlTransferTask(id, { action }),
     onSuccess: () => {
       setTransferAction(null)
       invalidateAll()

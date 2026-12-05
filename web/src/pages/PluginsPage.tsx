@@ -153,13 +153,20 @@ export function PluginsPage() {
   })
 
   const toggleMutation = useMutation({
-    mutationFn: ({ inst, nextEnabled }: { inst: PluginInstance; nextEnabled: boolean }) =>
-      operate({
+    mutationFn: async ({ inst, nextEnabled }: { inst: PluginInstance; nextEnabled: boolean }) => {
+      let fp = catalogQuery.data?.items?.find((c) => c.manifest.id === inst.pluginId)?.fingerprint
+      if (!fp) {
+        const detail = await getPluginDetail(inst.id)
+        fp = detail.definition?.fingerprint
+      }
+      return operate({
         kind: nextEnabled ? 'enable' : 'disable',
         instanceId: inst.id,
         expectedRevision: inst.revision,
+        fingerprint: fp,
         confirm: true,
-      }),
+      })
+    },
     onSuccess: (_data, vars) => {
       toast.success(vars.nextEnabled ? '插件已启用' : '插件已停用')
       void queryClient.invalidateQueries({ queryKey: ['plugins'] })
@@ -176,7 +183,7 @@ export function PluginsPage() {
         new Set([...(plan?.approvedScopes ?? []), ...(plan?.added ?? [])]),
       )
       return operate({
-        kind: 'enable',
+        kind: 'review',
         instanceId: inst.id,
         expectedRevision: inst.revision,
         fingerprint: plan?.fingerprint,
@@ -185,7 +192,7 @@ export function PluginsPage() {
       })
     },
     onSuccess: () => {
-      toast.success('已确认新权限并重新启用插件')
+      toast.success('已确认扩展权限，现在可重新启用插件')
       setReviewTarget(null)
       void queryClient.invalidateQueries({ queryKey: ['plugins'] })
     },
@@ -577,16 +584,22 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
   })
 
   const confirmDetailReviewMutation = useMutation({
-    mutationFn: () =>
-      operate({
-        kind: 'enable',
+    mutationFn: () => {
+      const plan = detailReviewQuery.data
+      const allScopes = Array.from(
+        new Set([...(plan?.approvedScopes ?? []), ...(plan?.added ?? [])]),
+      )
+      return operate({
+        kind: 'review',
         instanceId: id,
         expectedRevision: inst?.revision,
-        fingerprint: detailReviewQuery.data?.fingerprint ?? fingerprint,
+        fingerprint: plan?.fingerprint ?? fingerprint,
+        scopes: allScopes,
         confirm: true,
-      }),
+      })
+    },
     onSuccess: () => {
-      toast.success('已确认扩展权限并启用插件')
+      toast.success('已确认扩展权限，现在可重新启用插件')
       void queryClient.invalidateQueries({ queryKey: ['plugins'] })
     },
     onError: (err) => {

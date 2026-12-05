@@ -195,13 +195,22 @@ func (r *Resolver) ResolveSubtitle(parent context.Context, asset, id, ua, ip str
 		}
 		defer rows.Close()
 		if !rows.Next() {
+			if err := rows.Err(); err != nil {
+				return v, err
+			}
 			return v, pgx.ErrNoRows
 		}
 		e = rows.Scan(&v.id, &v.fullPath, &v.pick, &v.size, &v.updated)
 		return v, e
 	}
 	sub, e := load()
-	if e != nil || !subtitleMatches(evidence.Path, sub.fullPath) {
+	if errors.Is(e, pgx.ErrNoRows) {
+		return nativeplayback.RedirectTarget{}, nativeplayback.ErrNotFound
+	}
+	if e != nil {
+		return nativeplayback.RedirectTarget{}, nativeplayback.ErrUpstream
+	}
+	if !subtitleMatches(evidence.Path, sub.fullPath) {
 		return nativeplayback.RedirectTarget{}, nativeplayback.ErrNotFound
 	}
 	if r.Source == nil {

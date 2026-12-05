@@ -354,6 +354,7 @@ export function PlaybackPage() {
         displayName: editUserDisplayName.trim() || editUserTarget.username,
         password: '',
         enabled: editUserEnabled,
+        grants: editUserTarget.grants ?? [],
         revision: editUserTarget.revision,
       })
     },
@@ -763,7 +764,10 @@ export function PlaybackPage() {
                             revokeSessionsMutation.isPending &&
                             revokeSessionsMutation.variables?.userId === s.userId
                           }
-                          onClick={() => revokeSessionsMutation.mutate({ userId: s.userId })}
+                          onClick={() => {
+                            const matchedUser = (usersQuery.data?.items ?? []).find((u) => u.id === s.userId)
+                            revokeSessionsMutation.mutate({ userId: s.userId, revision: matchedUser?.revision ?? 1 })
+                          }}
                         >
                           注销全部会话
                         </AsyncActionButton>

@@ -319,6 +319,7 @@ export async function controlOnlineUpdate(body: OnlineUpdateControlInput) {
 export async function changeAdminPassword(body: {
   currentPassword: string
   newPassword: string
+  confirmPassword: string
 }): Promise<void> {
   const res = await openapiClient.POST('/api/v1/auth/password', {
     params: { header: CSRF_HEADER },

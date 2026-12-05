@@ -204,10 +204,14 @@ export async function patchAssetSubtitle(
   return unwrap(res)
 }
 
-export async function deleteAssetSubtitle(assetId: string, subtitleId: string): Promise<void> {
+export async function deleteAssetSubtitle(
+  assetId: string,
+  subtitleId: string,
+  revision = 1,
+): Promise<void> {
   const res = await openapiClient.DELETE('/api/v1/media/assets/{id}/subtitles/{subtitleId}', {
     params: { path: { id: assetId, subtitleId }, header: CSRF_HEADER },
-    body: { confirm: true },
+    body: { confirm: true, revision: revision >= 1 ? revision : 1 },
   })
   unwrap(res)
 }

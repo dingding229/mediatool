@@ -92,6 +92,10 @@ func (a *API) listMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, map[string]any{"id": id, "metadata": meta, "assetCount": count})
 	}
+	if rows.Err() != nil {
+		fail(w, 503, "media_unavailable", "媒体索引读取失败")
+		return
+	}
 	write(w, 200, out)
 }
 func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {

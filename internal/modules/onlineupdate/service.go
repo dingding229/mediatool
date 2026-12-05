@@ -398,7 +398,9 @@ func (s *Service) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
-		deferutil.Report(s.reconcileAudits(ctx), "online update terminal audit reconciliation")
+		tickCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		deferutil.Report(s.reconcileAudits(tickCtx), "online update terminal audit reconciliation")
+		cancel()
 		j, e := latest(s.Root)
 		if e == nil && j != nil && !j.Done() {
 			go s.launch(j.ID)

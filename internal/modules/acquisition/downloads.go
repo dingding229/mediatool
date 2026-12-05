@@ -527,9 +527,14 @@ func (e Engine) Reconcile(ctx context.Context) error {
 	for rows.Next() {
 		var id string
 		if checkedErr := rows.Scan(&id); checkedErr != nil {
+			rows.Close()
 			return checkedErr
 		}
 		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
 	}
 	rows.Close()
 	for _, id := range ids {

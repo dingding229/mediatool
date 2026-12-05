@@ -1,4 +1,5 @@
-import { QueryClient } from '@tanstack/react-query'
+import { MutationCache, QueryClient } from '@tanstack/react-query'
+import { toast } from '@/components/ui/sonner'
 import { APIError } from './client'
 
 export const queryKeys = {
@@ -105,6 +106,14 @@ export const queryKeys = {
 
 export function createAppQueryClient() {
   return new QueryClient({
+    mutationCache: new MutationCache({
+      onError(error, _variables, _context, mutation) {
+        // Fallback toast for mutations that do not define their own onError handler (S19-15).
+        if (!mutation.options.onError) {
+          toast.error(error instanceof Error && error.message ? error.message : '操作失败，请稍后重试')
+        }
+      },
+    }),
     defaultOptions: {
       queries: {
         staleTime: 15_000,

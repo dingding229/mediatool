@@ -243,10 +243,10 @@ export async function approveStrmRepair(id: string, digest: string): Promise<Str
   return unwrap(res)
 }
 
-export async function retryStrmRepair(id: string): Promise<StrmRepairBatch> {
+export async function retryStrmRepair(id: string, digest: string): Promise<StrmRepairBatch> {
   const res = await openapiClient.POST('/api/v1/strm/repairs/{id}/retry', {
     params: { path: { id }, header: CSRF_HEADER },
-    body: { confirm: true },
+    body: { confirm: true, digest },
   })
   return unwrap(res)
 }

@@ -383,6 +383,10 @@ func (e Engine) ReconcileCleanup(ctx context.Context, id string) error {
 		}
 		paths = append(paths, p)
 	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return errors.New("文件证据不可读")
+	}
 	rows.Close()
 	fs, err := os.OpenRoot(details.LocalPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
