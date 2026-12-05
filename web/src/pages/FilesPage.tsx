@@ -368,7 +368,7 @@ export function FilesPage() {
                       <SelectContent>
                         {roots.map((r) => (
                           <SelectItem key={r.id} value={r.id}>
-                            {r.name} ({r.kind})
+                            {r.name}（{r.kind === 'clouddrive2' ? 'CloudDrive2' : r.kind === 'open115' ? '115 网盘' : r.kind === 'local' ? '本地目录' : r.kind}）
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -615,7 +615,23 @@ export function FilesPage() {
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-foreground">批量操作预检</span>
                       <span className="font-mono text-[11px] text-muted-foreground">{activeBatch.id}</span>
-                      <Badge variant="info">{activeBatch.state}</Badge>
+                      <Badge variant="info">
+                        {activeBatch.state === 'preview'
+                          ? '待确认'
+                          : activeBatch.state === 'pending'
+                            ? '排队中'
+                            : activeBatch.state === 'running'
+                              ? '执行中'
+                              : activeBatch.state === 'succeeded'
+                                ? '已完成'
+                                : activeBatch.state === 'failed'
+                                  ? '执行失败'
+                                  : activeBatch.state === 'partial'
+                                    ? '部分完成'
+                                    : activeBatch.state === 'needs_reconcile'
+                                      ? '待对账'
+                                      : activeBatch.state}
+                      </Badge>
                     </div>
                     <div className="flex items-center gap-1.5">
                       {activeBatch.state === 'preview' && (
@@ -830,7 +846,13 @@ export function FilesPage() {
                   </div>
                   <div className="rounded-xl bg-secondary/60 p-3.5 text-xs">
                     <div className="text-muted-foreground">当前存储来源</div>
-                    <div className="mt-1 font-semibold">{preflightQuery.data.cloudSource || '未指定'}</div>
+                    <div className="mt-1 font-semibold">
+                      {preflightQuery.data.cloudSource === 'open115'
+                        ? '115 官方网盘'
+                        : preflightQuery.data.cloudSource === 'clouddrive2'
+                          ? 'CloudDrive2'
+                          : preflightQuery.data.cloudSource || '未指定'}
+                    </div>
                   </div>
                   <div className="rounded-xl bg-secondary/60 p-3.5 text-xs">
                     <div className="text-muted-foreground">302 解析超时</div>
@@ -877,7 +899,23 @@ export function FilesPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-medium">{activeRepair.id}</span>
-                      <Badge variant="info">{activeRepair.state}</Badge>
+                      <Badge variant="info">
+                        {activeRepair.state === 'preview'
+                          ? '待确认'
+                          : activeRepair.state === 'pending'
+                            ? '排队中'
+                            : activeRepair.state === 'running'
+                              ? '执行中'
+                              : activeRepair.state === 'succeeded'
+                                ? '已完成'
+                                : activeRepair.state === 'failed'
+                                  ? '执行失败'
+                                  : activeRepair.state === 'partial'
+                                    ? '部分完成'
+                                    : activeRepair.state === 'needs_reconcile'
+                                      ? '待对账'
+                                      : activeRepair.state}
+                      </Badge>
                       <span className="text-muted-foreground tabular-nums">
                         共 {(activeRepair.items ?? []).length} 项
                       </span>

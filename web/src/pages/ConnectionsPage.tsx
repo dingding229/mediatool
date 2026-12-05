@@ -18,6 +18,7 @@ import {
 import {
   createConnection,
   deleteConnection,
+  formatNotificationState,
   getCloudAccountInfo,
   listConnections,
   listNotificationHistory,
@@ -138,10 +139,14 @@ export function ConnectionsPage() {
     queryFn: listConnections,
   })
 
+  const hasEnabledOpen115 = Boolean(
+    connectionsQuery.data?.some((c) => c.kind === 'open115' && c.enabled),
+  )
+
   const cloudInfoQuery = useQuery({
     queryKey: queryKeys.connections.cloudAccount,
     queryFn: getCloudAccountInfo,
-    enabled: activeTab === 'storage',
+    enabled: activeTab === 'storage' && hasEnabledOpen115,
   })
 
   // Editor modal state
@@ -591,7 +596,7 @@ export function ConnectionsPage() {
                           <div className="flex items-center gap-2">
                             <span className="font-medium text-foreground">{n.title}</span>
                             <Badge variant={n.state === 'failed' ? 'destructive' : n.state === 'sent' || n.state === 'succeeded' ? 'success' : 'secondary'}>
-                              {n.state}
+                              {formatNotificationState(n.state)}
                             </Badge>
                           </div>
                           {n.error && <div className="text-[11px] text-rose-600 dark:text-rose-400">{n.error}</div>}

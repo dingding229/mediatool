@@ -68,6 +68,8 @@ function runStateBadge(state: string): { label: string; variant: 'success' | 'wa
       return { label: '运行中', variant: 'info' }
     case 'cancelled':
       return { label: '已取消', variant: 'secondary' }
+    case 'needs_refresh':
+      return { label: '需刷新重试', variant: 'warning' }
     default:
       return { label: state || '尚未运行', variant: 'secondary' }
   }
@@ -897,8 +899,28 @@ export function SubscriptionsPage() {
                   <div key={d.id} className="space-y-1 px-3.5 py-2.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-foreground break-words">{d.title}</span>
-                      <Badge variant={d.action === 'download' || d.action === 'would_download' ? 'success' : 'secondary'}>
-                        {d.action}
+                      <Badge
+                        variant={
+                          d.action === 'download_queued' || d.action === 'download' || d.action === 'would_download'
+                            ? 'success'
+                            : d.action === 'download_failed'
+                              ? 'destructive'
+                              : d.action === 'needs_confirmation'
+                                ? 'warning'
+                                : 'secondary'
+                        }
+                      >
+                        {d.action === 'download_queued' || d.action === 'download'
+                          ? '已投递下载'
+                          : d.action === 'would_download'
+                            ? '命中（试运行）'
+                            : d.action === 'skipped'
+                              ? '已跳过'
+                              : d.action === 'needs_confirmation'
+                                ? '待人工确认'
+                                : d.action === 'download_failed'
+                                  ? '投递失败'
+                                  : d.action}
                       </Badge>
                     </div>
                     {d.reasons && d.reasons.length > 0 && (

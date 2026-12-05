@@ -74,12 +74,36 @@ function downloadStateBadge(state: string): { label: string; variant: 'success' 
     case 'strm_ready':
     case 'completed':
       return { label: state === 'imported' ? '已入库' : state === 'strm_ready' ? 'STRM 就绪' : '已完成', variant: 'success' }
+    case 'verified':
+      return { label: '已校验待入库', variant: 'info' }
+    case 'artifacts_pending':
+    case 'refresh_requested':
+      return { label: state === 'artifacts_pending' ? '待生成元数据' : '待刷新媒体库', variant: 'info' }
+    case 'pending':
+    case 'starting':
+    case 'submitting':
+      return { label: state === 'starting' ? '启动中' : state === 'submitting' ? '提交中' : '排队中', variant: 'secondary' }
     case 'downloading':
     case 'local_complete':
     case 'added':
     case 'uploading':
     case 'running':
       return { label: state === 'local_complete' ? '下载完成' : state === 'uploading' ? '上传中' : '进行中', variant: 'info' }
+    case 'needs_output_reconciliation':
+    case 'output_resume_approved':
+    case 'uncertain':
+    case 'absent_confirmed':
+      return {
+        label:
+          state === 'needs_output_reconciliation'
+            ? '待核对输出'
+            : state === 'output_resume_approved'
+              ? '已批准续传'
+              : state === 'absent_confirmed'
+                ? '目标不存在'
+                : '状态待核对',
+        variant: 'warning',
+      }
     case 'failed':
     case 'blocked':
       return { label: state === 'blocked' ? '已阻塞' : '失败', variant: 'destructive' }

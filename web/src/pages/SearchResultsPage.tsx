@@ -91,8 +91,10 @@ export function SearchResultsPage() {
       sort,
       freeOnly: freeOnly ? 'true' : undefined,
       ignoreMediaIdentity: ignoreMediaIdentity ? 'true' : undefined,
+      page,
+      limit: PAGE_SIZE,
     }),
-    [filterKeyword, siteFilter, sort, freeOnly, ignoreMediaIdentity],
+    [filterKeyword, siteFilter, sort, freeOnly, ignoreMediaIdentity, page],
   )
 
   const runQuery = useQuery({
@@ -146,9 +148,13 @@ export function SearchResultsPage() {
   })
 
   const resources = run?.resources ?? []
-  const totalPages = Math.max(1, Math.ceil(resources.length / PAGE_SIZE))
+  const totalCount = run?.total ?? resources.length
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
-  const pagedResources = resources.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+  const pagedResources =
+    resources.length > PAGE_SIZE
+      ? resources.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+      : resources
 
   const setPage = (nextPage: number) => {
     void navigate({
@@ -412,7 +418,7 @@ export function SearchResultsPage() {
               {totalPages > 1 && (
                 <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
                   <span className="tabular-nums">
-                    第 {safePage} / {totalPages} 页 · 共 {resources.length} 条
+                    第 {safePage} / {totalPages} 页 · 共 {totalCount} 条
                   </span>
                   <div className="flex items-center gap-2">
                     <Button size="sm" variant="outline" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>

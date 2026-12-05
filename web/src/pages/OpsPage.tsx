@@ -518,7 +518,7 @@ export function OpsPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">全部状态</SelectItem>
-                <SelectItem value="queued">排队中</SelectItem>
+                <SelectItem value="pending">排队中</SelectItem>
                 <SelectItem value="running">执行中</SelectItem>
                 <SelectItem value="succeeded">已完成</SelectItem>
                 <SelectItem value="failed">执行失败</SelectItem>
@@ -552,7 +552,25 @@ export function OpsPage() {
                               : 'secondary'
                         }
                       >
-                        {job.state || 'queued'}
+                        {job.state === 'pending'
+                          ? '排队中'
+                          : job.state === 'retry'
+                            ? '等待重试'
+                            : job.state === 'running'
+                              ? '执行中'
+                              : job.state === 'succeeded'
+                                ? '已完成'
+                                : job.state === 'failed'
+                                  ? '执行失败'
+                                  : job.state === 'paused'
+                                    ? '已暂停'
+                                    : job.state === 'cancelled'
+                                      ? '已取消'
+                                      : job.state === 'checking'
+                                        ? '核对中'
+                                        : job.state === 'unknown'
+                                          ? '状态待核对'
+                                          : job.state || '排队中'}
                       </Badge>
                     </div>
                     {job.lastError && (
@@ -612,7 +630,15 @@ export function OpsPage() {
                       </CardHeader>
                       <CardContent>
                         <Badge variant={ok ? 'success' : warn ? 'warning' : 'destructive'}>
-                          {ok ? '正常' : warn ? '降级' : dep.state || '异常'}
+                          {ok
+                            ? '正常'
+                            : warn
+                              ? '降级'
+                              : dep.state === 'not_configured'
+                                ? '未配置'
+                                : dep.state === 'unavailable'
+                                  ? '不可用'
+                                  : dep.state || '异常'}
                         </Badge>
                       </CardContent>
                     </Card>
@@ -719,7 +745,7 @@ export function OpsPage() {
               [
                 ['backups', '备份管理'],
                 ['restore', '恢复与回滚'],
-                ['alerts', `运维告警（${alerts.filter((a) => !a.acknowledged_at).length}）`],
+                ['alerts', `运维告警（${alerts.filter((a) => a.state === 'active' && !a.acknowledged_at).length}）`],
               ] as const
             ).map(([key, label]) => (
               <Button
@@ -1068,7 +1094,20 @@ export function OpsPage() {
                           <div key={req.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                             <div className="space-y-0.5">
                               <span className="font-mono font-medium">{req.id}</span>
-                              <span className="ml-2 text-muted-foreground">{req.kind} · {req.state}</span>
+                              <span className="ml-2 text-muted-foreground">
+                                {req.kind === 'restore' ? '数据恢复' : req.kind === 'rollback' ? '版本回滚' : req.kind} ·{' '}
+                                {req.state === 'preview'
+                                  ? '待审批'
+                                  : req.state === 'approved'
+                                    ? '已批准'
+                                    : req.state === 'cancelled'
+                                      ? '已取消'
+                                      : req.state === 'executed'
+                                        ? '已执行'
+                                        : req.state === 'verified'
+                                          ? '已核验'
+                                          : req.state}
+                              </span>
                             </div>
                             <div className="flex items-center gap-1.5">
                               <AsyncActionButton
@@ -1112,25 +1151,38 @@ export function OpsPage() {
                   <EmptyState icon={CheckCircle2} title="暂无未处理告警" description="系统当前运行平稳。" />
                 ) : (
                   <div className="divide-y divide-border rounded-xl border border-border">
-                    {alerts.map((a) => (
-                      <div key={a.code} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                        <div className="flex items-center gap-2">
-                          <AlertTriangle className="h-4 w-4 text-amber-500" />
-                          <span className="font-medium text-foreground">{a.code}</span>
-                          {a.acknowledged_at && <Badge variant="secondary">已确认</Badge>}
+                    {alerts.map((a) => {
+                      const isActive = a.state === 'active'
+                      return (
+                        <div key={a.code} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {isActive ? (
+                                <AlertTriangle className="h-4 w-4 text-amber-500" />
+                              ) : (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                              )}
+                              <span className="font-medium text-foreground">{a.code}</span>
+                              <Badge variant={isActive ? 'warning' : 'success'}>
+                                {isActive ? '告警中' : '正常'}
+                              </Badge>
+                              {a.acknowledged_at && <Badge variant="secondary">已确认</Badge>}
+                            </div>
+                            {a.message && <div className="text-[11px] text-muted-foreground">{a.message}</div>}
+                          </div>
+                          {isActive && !a.acknowledged_at && (
+                            <AsyncActionButton
+                              size="sm"
+                              variant="outline"
+                              pending={ackAlertMutation.isPending && ackAlertMutation.variables === a.code}
+                              onClick={() => ackAlertMutation.mutate(a.code)}
+                            >
+                              确认已知悉
+                            </AsyncActionButton>
+                          )}
                         </div>
-                        {!a.acknowledged_at && (
-                          <AsyncActionButton
-                            size="sm"
-                            variant="outline"
-                            pending={ackAlertMutation.isPending && ackAlertMutation.variables === a.code}
-                            onClick={() => ackAlertMutation.mutate(a.code)}
-                          >
-                            确认已知悉
-                          </AsyncActionButton>
-                        )}
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </CardContent>

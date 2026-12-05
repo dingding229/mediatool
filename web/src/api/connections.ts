@@ -322,6 +322,24 @@ export interface NotificationDeliveryRow {
   createdAt?: string
 }
 
+export function formatNotificationState(state: string): string {
+  switch (state) {
+    case 'sent':
+    case 'succeeded':
+      return '已发送'
+    case 'failed':
+      return '投递失败'
+    case 'pending':
+      return '待投递'
+    case 'not_configured':
+      return '未配置通知渠道'
+    case 'uncertain':
+      return '状态待核对'
+    default:
+      return state || '未知'
+  }
+}
+
 export async function listNotificationHistory(page = 1, pageSize = 25): Promise<NotificationDeliveryRow[]> {
   const res = await openapiClient.GET('/api/v1/notifications', {
     params: { query: { page, pageSize } },
@@ -338,13 +356,35 @@ export async function listNotificationHistory(page = 1, pageSize = 25): Promise<
     const rec = item as Record<string, unknown>
     const deliveries = Array.isArray(rec.deliveries) ? (rec.deliveries as Array<Record<string, unknown>>) : []
     const firstDel = deliveries[0]
+    const deliveryId =
+      typeof rec.deliveryId === 'string' && rec.deliveryId
+        ? rec.deliveryId
+        : typeof firstDel?.id === 'string' && firstDel.id
+          ? firstDel.id
+          : undefined
+    const state =
+      typeof rec.telegramState === 'string' && rec.telegramState
+        ? rec.telegramState
+        : typeof firstDel?.state === 'string' && firstDel.state
+          ? firstDel.state
+          : typeof rec.state === 'string' && rec.state
+            ? rec.state
+            : 'pending'
+    const error =
+      typeof rec.deliveryError === 'string' && rec.deliveryError
+        ? rec.deliveryError
+        : typeof firstDel?.lastError === 'string' && firstDel.lastError
+          ? firstDel.lastError
+          : typeof rec.lastError === 'string' && rec.lastError
+            ? rec.lastError
+            : undefined
     out.push({
       id: typeof rec.id === 'string' ? rec.id : String(out.length),
-      deliveryId: typeof firstDel?.id === 'string' ? firstDel.id : undefined,
+      deliveryId,
       title: typeof rec.title === 'string' ? rec.title : typeof rec.event === 'string' ? rec.event : '系统通知',
       body: typeof rec.body === 'string' ? rec.body : typeof rec.message === 'string' ? rec.message : undefined,
-      state: typeof firstDel?.state === 'string' ? firstDel.state : typeof rec.state === 'string' ? rec.state : 'sent',
-      error: typeof firstDel?.lastError === 'string' ? firstDel.lastError : typeof rec.lastError === 'string' ? rec.lastError : undefined,
+      state,
+      error,
       createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
     })
   }

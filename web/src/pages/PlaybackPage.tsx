@@ -150,6 +150,7 @@ export function PlaybackPage() {
   const [procEnabled, setProcEnabled] = useState(true)
   const [probeEnabled, setProbeEnabled] = useState(true)
   const [stillsEnabled, setStillsEnabled] = useState(true)
+  const [taskKind, setTaskKind] = useState<'probe' | 'still'>('probe')
   const [taskStateFilter, setTaskStateFilter] = useState('all')
   const [bulkRetryOpen, setBulkRetryOpen] = useState(false)
 
@@ -223,8 +224,12 @@ export function PlaybackPage() {
     enabled: tab === 'processing',
   })
   const processingTasksQuery = useQuery({
-    queryKey: queryKeys.playback.processingTasks('', taskStateFilter === 'all' ? '' : taskStateFilter),
-    queryFn: () => listProcessingTasks({ state: taskStateFilter === 'all' ? undefined : taskStateFilter }),
+    queryKey: queryKeys.playback.processingTasks(taskKind, taskStateFilter === 'all' ? '' : taskStateFilter),
+    queryFn: () =>
+      listProcessingTasks({
+        kind: taskKind,
+        state: taskStateFilter === 'all' ? undefined : taskStateFilter,
+      }),
     enabled: tab === 'processing',
   })
   const appSettingsQuery = useQuery({
@@ -552,6 +557,7 @@ export function PlaybackPage() {
       retryProcessingTasks({
         bulk: true,
         confirmed: true,
+        kind: taskKind,
         state: taskStateFilter === 'all' ? '' : taskStateFilter,
       }),
     onSuccess: (res) => {
@@ -1008,7 +1014,13 @@ export function PlaybackPage() {
                 <div className="divide-y divide-border rounded-xl border border-border">
                   {(eventsQuery.data?.items ?? []).map((ev) => (
                     <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
-                      <span className="font-medium text-foreground">{ev.episodeTitle || ev.itemId || ev.id}</span>
+                      <span className="font-medium text-foreground">
+                        {ev.name
+                          ? ev.episodeTitle
+                            ? `${ev.name} · ${ev.episodeTitle}`
+                            : ev.name
+                          : ev.episodeTitle || ev.itemId || ev.id}
+                      </span>
                       <span className="text-muted-foreground tabular-nums">{ev.client || ev.deviceName || '客户端'}</span>
                     </div>
                   ))}
@@ -1086,7 +1098,7 @@ export function PlaybackPage() {
 
               {(ipBlocklistQuery.data?.items?.length ?? 0) === 0 ? (
                 <div className="rounded-xl border border-border bg-secondary/40 px-4 py-4 text-center text-xs text-muted-foreground">
-                  当前无 IP 封禁规则 · 近期观测 IP 接口状态：{ipsQuery.isSuccess ? '正常' : '加载中'}
+                  当前无 IP 封禁规则，可直接在上方添加 IP 或 CIDR 网段进行拦截。
                 </div>
               ) : (
                 <div className="divide-y divide-border rounded-xl border border-border">
@@ -1380,6 +1392,18 @@ export function PlaybackPage() {
                 </CardDescription>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={taskKind}
+                  onValueChange={(v) => setTaskKind(v === 'still' ? 'still' : 'probe')}
+                >
+                  <SelectTrigger aria-label="预处理任务类型" className="h-8 w-32 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="probe">媒体探测</SelectItem>
+                    <SelectItem value="still">剧照截取</SelectItem>
+                  </SelectContent>
+                </Select>
                 <Select value={taskStateFilter} onValueChange={setTaskStateFilter}>
                   <SelectTrigger aria-label="预处理任务状态" className="h-8 w-32 text-xs">
                     <SelectValue />
@@ -1388,7 +1412,8 @@ export function PlaybackPage() {
                     <SelectItem value="all">全部状态</SelectItem>
                     <SelectItem value="failed">失败</SelectItem>
                     <SelectItem value="pending">待处理</SelectItem>
-                    <SelectItem value="succeeded">已完成</SelectItem>
+                    <SelectItem value="ready">已完成</SelectItem>
+                    <SelectItem value="needs_action">需人工处理</SelectItem>
                   </SelectContent>
                 </Select>
                 <AsyncActionButton
@@ -1406,20 +1431,52 @@ export function PlaybackPage() {
             <CardContent>
               {processingTasksQuery.isLoading ? (
                 <LoadingSkeleton rows={3} cards={0} />
+              ) : processingTasksQuery.isError ? (
+                <ErrorState
+                  title="预处理任务列表加载失败"
+                  error={processingTasksQuery.error}
+                  onRetry={() => void processingTasksQuery.refetch()}
+                />
               ) : (processingTasksQuery.data?.items?.length ?? 0) === 0 ? (
                 <div className="rounded-xl border border-border bg-secondary/40 px-4 py-5 text-center text-xs text-muted-foreground">
                   当前筛选条件下无预处理任务
                 </div>
               ) : (
                 <div className="divide-y divide-border rounded-xl border border-border">
-                  {(processingTasksQuery.data?.items ?? []).map((t) => (
-                    <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
-                      <span className="truncate font-medium text-foreground">{t.name || t.id}</span>
-                      <Badge variant={t.state === 'failed' ? 'destructive' : t.state === 'succeeded' ? 'success' : 'secondary'}>
-                        {t.state}
-                      </Badge>
-                    </div>
-                  ))}
+                  {(processingTasksQuery.data?.items ?? []).map((t) => {
+                    const stateLabel =
+                      t.state === 'ready'
+                        ? '已完成'
+                        : t.state === 'failed'
+                          ? '失败'
+                          : t.state === 'pending'
+                            ? '待处理'
+                            : t.state === 'probing'
+                              ? '探测中'
+                              : t.state === 'grabbing'
+                                ? '截图中'
+                                : t.state === 'needs_action'
+                                  ? '需人工处理'
+                                  : t.state === 'skipped'
+                                    ? '已跳过'
+                                    : t.state
+                    return (
+                      <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                        <span className="truncate font-medium text-foreground">{t.name || t.id}</span>
+                        <Badge
+                          variant={
+                            t.state === 'failed' || t.state === 'needs_action'
+                              ? 'destructive'
+                              : t.state === 'ready'
+                                ? 'success'
+                                : 'secondary'
+                          }
+                        >
+                          {stateLabel}
+                        </Badge>
+                      </div>
+                    )
+                  })}
                 </div>
               )}
             </CardContent>

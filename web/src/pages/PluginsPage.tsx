@@ -826,7 +826,9 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2">
                           <span className="font-medium text-foreground">{ext.id}</span>
-                          <Badge variant="outline">{ext.kind}</Badge>
+                          <Badge variant="outline">
+                            {ext.kind === 'command' ? '命令' : ext.kind === 'service' ? '服务' : ext.kind === 'action' ? '动作' : ext.kind}
+                          </Badge>
                         </div>
                       </div>
                       <AsyncActionButton
@@ -877,7 +879,17 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
                                 : 'secondary'
                           }
                         >
-                          {run.state || 'queued'}
+                          {run.state === 'pending' || !run.state
+                            ? '排队中'
+                            : run.state === 'running'
+                              ? '执行中'
+                              : run.state === 'succeeded'
+                                ? '已完成'
+                                : run.state === 'failed'
+                                  ? '执行失败'
+                                  : run.state === 'canceled' || run.state === 'cancelled'
+                                    ? '已取消'
+                                    : run.state}
                         </Badge>
                       </div>
                     ))}

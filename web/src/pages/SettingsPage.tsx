@@ -1022,7 +1022,9 @@ export function SettingsPage() {
                             {k.revokedAt ? '已撤销' : '有效'}
                           </Badge>
                         </div>
-                        <div className="text-muted-foreground">创建于 {k.createdAt}</div>
+                        <div className="text-muted-foreground">
+                          创建于 {k.createdAt ? new Date(k.createdAt).toLocaleString('zh-CN') : '—'}
+                        </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {!k.revokedAt && (
@@ -1178,7 +1180,7 @@ export function SettingsPage() {
                           {sess.current && <Badge variant="success">当前会话</Badge>}
                         </div>
                         <div className="text-muted-foreground">
-                          IP {sess.ip || '—'} · 创建于 {sess.createdAt}
+                          IP {sess.ip || '—'} · 创建于 {sess.createdAt ? new Date(sess.createdAt).toLocaleString('zh-CN') : '—'}
                         </div>
                       </div>
                       <AsyncActionButton

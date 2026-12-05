@@ -74,6 +74,47 @@ type IdentityTarget =
   | { kind: 'candidate'; item: LibraryCandidate }
   | { kind: 'asset'; item: MediaAssetRow }
 
+function formatOrganizeState(state: string): string {
+  switch (state) {
+    case 'pending':
+      return '待处理'
+    case 'needs_confirmation':
+      return '待确认'
+    case 'needs_output_reconciliation':
+    case 'needs_reconcile':
+      return '待核对输出'
+    case 'confirmed':
+      return '已确认'
+    case 'artifacts_pending':
+      return '待生成元数据'
+    case 'present':
+      return '在线'
+    case 'missing':
+      return '已缺失'
+    case 'running':
+      return '进行中'
+    case 'paused':
+      return '已暂停'
+    case 'succeeded':
+    case 'completed':
+      return '已完成'
+    case 'imported':
+      return '已入库'
+    case 'verified':
+      return '已校验'
+    case 'failed':
+      return '失败'
+    case 'blocked':
+      return '已阻塞'
+    case 'cancelled':
+      return '已取消'
+    case 'uncertain':
+      return '状态待核对'
+    default:
+      return state || '待处理'
+  }
+}
+
 export function OrganizePage() {
   const { activeTab: tab, setTab } = useTabSearch('candidates', VALID_TABS)
   const navigate = useNavigate()
@@ -451,7 +492,7 @@ export function OrganizePage() {
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="truncate text-sm font-medium text-foreground">{c.name}</span>
-                              <Badge variant="secondary">{c.state}</Badge>
+                              <Badge variant="secondary">{formatOrganizeState(c.state)}</Badge>
                               {match?.id && match.id > 0 ? (
                                 <Badge variant="success" className="font-mono text-[11px]">
                                   TMDB {match.id} · {match.title || (match.mediaType === 'series' ? '剧集' : '电影')}
@@ -487,6 +528,27 @@ export function OrganizePage() {
                   })}
                 </div>
               )}
+              {(candidatesQuery.data?.total ?? 0) > PAGE_SIZE && (
+                <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="tabular-nums">
+                    第 {page} / {Math.max(1, Math.ceil((candidatesQuery.data?.total ?? 0) / PAGE_SIZE))} 页 · 共{' '}
+                    {candidatesQuery.data?.total ?? 0} 项
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                      上一页
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={page * PAGE_SIZE >= (candidatesQuery.data?.total ?? 0)}
+                      onClick={() => setPage(page + 1)}
+                    >
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -520,7 +582,7 @@ export function OrganizePage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate text-sm font-medium text-foreground">{a.title || a.id}</span>
                           <Badge variant="secondary">{a.mediaType === 'series' ? '剧集' : '电影'}</Badge>
-                          <Badge variant="outline">{a.state}</Badge>
+                          <Badge variant="outline">{formatOrganizeState(a.state)}</Badge>
                         </div>
                         <div className="truncate font-mono text-[11px] text-muted-foreground">{a.path}</div>
                       </div>
@@ -564,6 +626,27 @@ export function OrganizePage() {
                   ))}
                 </div>
               )}
+              {(assetsQuery.data?.total ?? 0) > PAGE_SIZE && (
+                <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="tabular-nums">
+                    第 {page} / {Math.max(1, Math.ceil((assetsQuery.data?.total ?? 0) / PAGE_SIZE))} 页 · 共{' '}
+                    {assetsQuery.data?.total ?? 0} 项
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                      上一页
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={page * PAGE_SIZE >= (assetsQuery.data?.total ?? 0)}
+                      onClick={() => setPage(page + 1)}
+                    >
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -599,7 +682,7 @@ export function OrganizePage() {
                         <span className="font-medium text-foreground">{h.media?.title || h.destination || h.id}</span>
                         <div className="flex items-center gap-1.5">
                           <Badge variant={h.state === 'succeeded' ? 'success' : h.state === 'failed' ? 'destructive' : 'secondary'}>
-                            {h.state}
+                            {formatOrganizeState(h.state)}
                           </Badge>
                           {h.state === 'failed' && (
                             <AsyncActionButton
@@ -739,7 +822,7 @@ export function OrganizePage() {
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge variant={s.state === 'succeeded' ? 'success' : s.state === 'failed' ? 'destructive' : 'info'}>
-                            {s.state}
+                            {formatOrganizeState(s.state)}
                           </Badge>
                           {(s.state === 'running' || s.state === 'pending') && (
                             <AsyncActionButton
@@ -778,6 +861,27 @@ export function OrganizePage() {
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+                {(scansQuery.data?.total ?? 0) > PAGE_SIZE && (
+                  <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                    <span className="tabular-nums">
+                      第 {page} / {Math.max(1, Math.ceil((scansQuery.data?.total ?? 0) / PAGE_SIZE))} 页 · 共{' '}
+                      {scansQuery.data?.total ?? 0} 条
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                        上一页
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={page * PAGE_SIZE >= (scansQuery.data?.total ?? 0)}
+                        onClick={() => setPage(page + 1)}
+                      >
+                        下一页
+                      </Button>
+                    </div>
                   </div>
                 )}
               </div>
