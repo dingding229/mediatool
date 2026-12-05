@@ -1321,23 +1321,29 @@ export function SettingsPage() {
                   >
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <label className="space-y-1">
-                        <span className="block text-[11px] font-medium text-muted-foreground">开始时间（HH:mm）</span>
+                        <span className="block text-[11px] font-medium text-muted-foreground">开始时间（24 小时制 HH:mm）</span>
                         <Input
-                          type="time"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={5}
+                          placeholder="02:00"
                           aria-label="闲时开始时间"
                           value={idleStartTime}
                           onChange={(e) => setIdleStartTime(e.target.value)}
-                          className="h-8 text-xs font-mono"
+                          className="h-8 text-xs font-mono tabular-nums"
                         />
                       </label>
                       <label className="space-y-1">
-                        <span className="block text-[11px] font-medium text-muted-foreground">结束时间（HH:mm）</span>
+                        <span className="block text-[11px] font-medium text-muted-foreground">结束时间（24 小时制 HH:mm）</span>
                         <Input
-                          type="time"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={5}
+                          placeholder="05:00"
                           aria-label="闲时结束时间"
                           value={idleEndTime}
                           onChange={(e) => setIdleEndTime(e.target.value)}
-                          className="h-8 text-xs font-mono"
+                          className="h-8 text-xs font-mono tabular-nums"
                         />
                       </label>
                       <label className="space-y-1">
