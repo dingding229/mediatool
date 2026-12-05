@@ -73,7 +73,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
       expect([200, 201]).toContain(createPtRes.status())
       const createdPt = (await createPtRes.json()) as { data?: { id?: string; revision?: number } }
       expect(createdPt.data?.id).toBeTruthy()
-      await expect(page.getByText('s19-e2e-pt')).toBeVisible()
+      await expect(page.getByTestId('site-account-row').getByText('s19-e2e-pt')).toBeVisible()
 
       // 清理创建的测试站点账号
       if (createdPt.data?.id) {
