@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import {
   aggregateSiteMetrics,
+  buildPtSiteAccountPayload,
   createSiteAccount,
   deleteSiteAccount,
   extractSiteAccountSettings,
@@ -216,37 +217,19 @@ export function SitesPage() {
 
   const saveAccountMutation = useMutation({
     mutationFn: async () => {
-      const settings: Record<string, string> = { definitionId: siteId }
-      if (editing?.settings && typeof editing.settings === 'object') {
-        for (const k of ['endpoint', 'userId', 'rssState', 'rssSource']) {
-          const val = (editing.settings as Record<string, unknown>)[k]
-          if (typeof val === 'string' && val.trim()) {
-            settings[k] = val
-          }
-        }
-      }
-      if (userAgent.trim()) settings.userAgent = userAgent.trim()
-      const secrets: Record<string, string> = {}
-      if (cookie.trim()) secrets.cookie = cookie.trim()
-      if (rssUrl.trim()) secrets.rssUrl = rssUrl.trim()
-
-      if (editing) {
-        return updateSiteAccount(editing.id, {
-          kind: 'ptsite',
-          name: accountName.trim() || siteId,
-          enabled,
-          settings,
-          secrets,
-          revision: editing.revision,
-        })
-      }
-      return createSiteAccount({
-        kind: 'ptsite',
-        name: accountName.trim() || siteId,
+      const payload = buildPtSiteAccountPayload({
+        siteId,
+        name: accountName,
         enabled,
-        settings,
-        secrets,
+        userAgent,
+        cookie,
+        rssUrl,
+        editing,
       })
+      if (editing) {
+        return updateSiteAccount(editing.id, payload)
+      }
+      return createSiteAccount(payload)
     },
     onSuccess: () => {
       toast.success(editing ? '站点账号已更新' : '站点账号已添加')

@@ -459,16 +459,22 @@ func (e Engine) indexFile(ctx context.Context, connectionID string, file storage
 			var existing string
 			var size int64
 			var raw []byte
-			if rows.Scan(&existing, &size, &raw) != nil {
-				continue
+			if scanErr := rows.Scan(&existing, &size, &raw); scanErr != nil {
+				rows.Close()
+				return "", scanErr
 			}
 			var hashes map[uint32]string
 			if checkedErr := json.Unmarshal(raw, &hashes); checkedErr != nil {
+				rows.Close()
 				return "", checkedErr
 			}
 			if size == file.Size && hashes[2] != "" && strings.EqualFold(hashes[2], file.Hashes[2]) {
 				matches = append(matches, existing)
 			}
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			return "", err
 		}
 		rows.Close()
 		if len(matches) == 1 {

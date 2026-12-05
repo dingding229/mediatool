@@ -275,10 +275,15 @@ func (e Engine) Schedule(ctx context.Context) error {
 	ids := []string{}
 	for rows.Next() {
 		var id string
-		if rows.Scan(&id) != nil {
-			continue
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			rows.Close()
+			return scanErr
 		}
 		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
 	}
 	rows.Close()
 	for _, id := range ids {

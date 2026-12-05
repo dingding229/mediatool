@@ -42,6 +42,7 @@ import {
   getOpsOverview,
   getOpsTrends,
   getSystemHealthStatus,
+  getTaskControlStatus,
   listCache,
   listJobs,
   listOpsRestores,
@@ -463,7 +464,13 @@ export function OpsPage() {
   })
 
   const retryJobMutation = useMutation({
-    mutationFn: (id: string) => controlTask('jobs', id, 'retry', 1),
+    mutationFn: async (id: string) => {
+      const status = await getTaskControlStatus('jobs', id)
+      if (!status.revision || status.revision < 1) {
+        throw new Error('未能获取任务版本号，请刷新任务列表后重试')
+      }
+      return controlTask('jobs', id, 'retry', status.revision)
+    },
     onSuccess: () => {
       toast.success('已重新排队该后台任务')
       void queryClient.invalidateQueries({ queryKey: ['ops', 'jobs'] })

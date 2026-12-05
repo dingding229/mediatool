@@ -284,6 +284,10 @@ func (e Engine) Sync(ctx context.Context) error {
 		}
 		list = append(list, x)
 	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
 	rows.Close()
 	var problems []error
 	for _, x := range list {

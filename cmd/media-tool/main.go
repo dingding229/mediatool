@@ -343,7 +343,9 @@ func runWorker(ctx context.Context, c config.Config, db *pgxpool.Pool, manager *
 		pollDone := make(chan struct{})
 		go func() {
 			defer close(pollDone)
-			_ = (messaging.CommandIngress{DB: db, Connections: manager, Plugins: pluginv2.Store{DB: db, Vault: manager.Repository.Vault}, Owner: jobs.UUID()}).Run(pollCtx)
+			if err := (messaging.CommandIngress{DB: db, Connections: manager, Plugins: pluginv2.Store{DB: db, Vault: manager.Repository.Vault}, Owner: jobs.UUID()}).Run(pollCtx); err != nil && pollCtx.Err() == nil {
+				logger.Warn("messaging command ingress stopped with error", "module", "messaging", "error", err)
+			}
 		}()
 		defer func() { cancelPoll(); <-pollDone }()
 	}
@@ -457,6 +459,7 @@ func runWorker(ctx context.Context, c config.Config, db *pgxpool.Pool, manager *
 				check = trace.With(check, logger)
 				release, gateErr := maintenance.BeginWork(check, db)
 				if gateErr != nil {
+					logger.Warn("maintenance gate unavailable for core reconcile", "module", "scheduler", "error", gateErr)
 					return
 				}
 				defer release()
@@ -475,7 +478,9 @@ func runWorker(ctx context.Context, c config.Config, db *pgxpool.Pool, manager *
 				} else if countProbe < 200 {
 					nativeProbeCursor = ""
 				}
-				if language, err := detailsEngine.Language(check); err == nil {
+				if language, err := detailsEngine.Language(check); err != nil {
+					logger.Warn("TMDB语言配置读取失败，跳过本轮详情调度", "module", "native", "error", err)
+				} else {
 					next, count, scheduleErr := (nativetmdb.Repository{DB: db}).ScheduleBatch(check, language, nativeTMDBCursor)
 					nativeTMDBCursor = next
 					if scheduleErr != nil {
@@ -583,10 +588,13 @@ func runServer(ctx context.Context, c config.Config, db *pgxpool.Pool, rc *redis
 		}
 	}
 	sessionCtx, stopSessions := context.WithCancel(ctx)
-	defer stopSessions()
+	sessionsDone := make(chan struct{})
 	if db != nil {
-		go playbackruntime.MaintainSessions(sessionCtx, db, logger)
+		go func() { defer close(sessionsDone); playbackruntime.MaintainSessions(sessionCtx, db, logger) }()
+	} else {
+		close(sessionsDone)
 	}
+	defer func() { stopSessions(); <-sessionsDone }()
 	var resolver storage.PlaybackResolver
 	if manager != nil {
 		resolver = integrations.DynamicStorage{Manager: manager}
@@ -609,10 +617,16 @@ func runServer(ctx context.Context, c config.Config, db *pgxpool.Pool, rc *redis
 	go func() { defer close(updatesDone); updates.Run(updateCtx) }()
 	defer func() { stopUpdates(); <-updatesDone }()
 	updater := onlineupdate.New(db, updates)
-	go updater.Run(ctx)
+	updaterCtx, stopUpdater := context.WithCancel(ctx)
+	updaterDone := make(chan struct{})
+	go func() { defer close(updaterDone); updater.Run(updaterCtx) }()
+	defer func() { stopUpdater(); <-updaterDone }()
 	idle := idleupdate.New(db, updater, updates)
 	idle.Logger = logger
-	go idle.Run(ctx)
+	idleCtx, stopIdle := context.WithCancel(ctx)
+	idleDone := make(chan struct{})
+	go func() { defer close(idleDone); idle.Run(idleCtx) }()
+	defer func() { stopIdle(); <-idleDone }()
 	signer, signErr := externalapi.NewSigner(c.SecretKey)
 	if signErr != nil && db != nil {
 		return signErr

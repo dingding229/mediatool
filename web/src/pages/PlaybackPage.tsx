@@ -388,8 +388,21 @@ export function PlaybackPage() {
   })
 
   const revokeSessionsMutation = useMutation({
-    mutationFn: ({ userId, revision }: { userId: string; revision?: number }) =>
-      revokeMediaUserSessions(userId, revision),
+    mutationFn: async ({ userId, revision }: { userId: string; revision?: number }) => {
+      let resolvedRevision = revision
+      if (!resolvedRevision || resolvedRevision < 1) {
+        const cached = (usersQuery.data?.items ?? []).find((u) => u.id === userId)
+        resolvedRevision = cached?.revision
+      }
+      if (!resolvedRevision || resolvedRevision < 1) {
+        const fetched = await listMediaUsers(1, 200)
+        resolvedRevision = fetched.items.find((u) => u.id === userId)?.revision
+      }
+      if (!resolvedRevision || resolvedRevision < 1) {
+        throw new Error('未能读取该媒体用户的最新版本号，请刷新页面后重试')
+      }
+      return revokeMediaUserSessions(userId, resolvedRevision)
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['playback', 'sessions'] })
       void queryClient.invalidateQueries({ queryKey: ['playback', 'users'] })
@@ -764,10 +777,7 @@ export function PlaybackPage() {
                             revokeSessionsMutation.isPending &&
                             revokeSessionsMutation.variables?.userId === s.userId
                           }
-                          onClick={() => {
-                            const matchedUser = (usersQuery.data?.items ?? []).find((u) => u.id === s.userId)
-                            revokeSessionsMutation.mutate({ userId: s.userId, revision: matchedUser?.revision ?? 1 })
-                          }}
+                          onClick={() => revokeSessionsMutation.mutate({ userId: s.userId })}
                         >
                           注销全部会话
                         </AsyncActionButton>

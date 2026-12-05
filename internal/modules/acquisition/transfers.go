@@ -52,6 +52,10 @@ func (e Engine) PrepareTransfers(ctx context.Context) error {
 		}
 		items = append(items, item)
 	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
 	rows.Close()
 	for _, item := range items {
 		if !mediaext.IsVideo(item.name) {

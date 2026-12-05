@@ -550,7 +550,7 @@ func write(w http.ResponseWriter, status int, data any) {
 	}
 }
 func fail(w http.ResponseWriter, status int, code, message string) {
-	if checkedErr := httpjson.Write(w, status, Envelope{Error: &APIError{Code: code, Message: message}}); checkedErr != nil {
+	if checkedErr := httpjson.Write(w, status, Envelope{Error: &APIError{Code: code, Message: localizeUserError(code, message)}}); checkedErr != nil {
 		deferutil.Report(checkedErr, "internal/platform/httpapi/api.go:fail")
 		return
 	}

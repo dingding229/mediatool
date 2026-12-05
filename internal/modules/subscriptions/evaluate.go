@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	deferutil "media-tool/internal/platform/cleanup"
 	dbutil "media-tool/internal/platform/database"
 	"sort"
@@ -264,8 +265,10 @@ func (e Engine) Process(ctx context.Context, job jobs.Job) (result error) {
 				return err
 			}
 			var oldAction string
-			if e.DB.QueryRow(ctx, `SELECT action FROM subscription_decisions WHERE run_id=$1 AND resource_id=$2`, run.ID, resource.ID).Scan(&oldAction) == nil {
+			if decErr := e.DB.QueryRow(ctx, `SELECT action FROM subscription_decisions WHERE run_id=$1 AND resource_id=$2`, run.ID, resource.ID).Scan(&oldAction); decErr == nil {
 				continue
+			} else if !errors.Is(decErr, pgx.ErrNoRows) {
+				return decErr
 			}
 			action := "skipped"
 			matched, reasons, checks := subscriptionpolicy.Evaluate(resource, record.Media, record.Rules)

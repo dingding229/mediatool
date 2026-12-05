@@ -91,4 +91,31 @@ describe('API Layer & Build Boundary Guards', () => {
     const html = readFileSync(resolve(webRoot, 'index.html'), 'utf8')
     expect(html).not.toMatch(/__INITIAL_STATE__|__BUSINESS_DATA__|window\.__/)
   })
+
+  it('forbids bypassing OpenAPI write-request types or hardcoding task control revisions (S19)', () => {
+    const apiDir = resolve(srcRoot, 'api')
+    const violations: string[] = []
+
+    for (const file of collectSourceFiles(apiDir)) {
+      if (file.includes('/generated/') || /\.(test|spec)\./.test(file)) continue
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, idx) => {
+        if (/\bbody\s*:\s*[^,\n]+\bas\s+(?:any|unknown|never|Record<)/.test(line)) {
+          violations.push(`${file.slice(srcRoot.length + 1)}:${idx + 1}: ${line.trim()}`)
+        }
+      })
+    }
+
+    for (const file of collectSourceFiles(resolve(srcRoot, 'pages'))) {
+      if (/\.(test|spec)\./.test(file)) continue
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, idx) => {
+        if (/\bcontrolTask\([^)]*,\s*\d+\s*\)/.test(line)) {
+          violations.push(`${file.slice(srcRoot.length + 1)}:${idx + 1}: hardcoded revision in controlTask`)
+        }
+      })
+    }
+
+    expect(violations).toEqual([])
+  })
 })

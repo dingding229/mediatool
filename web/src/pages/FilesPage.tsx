@@ -229,7 +229,17 @@ export function FilesPage() {
   })
 
   const repairRetryMutation = useMutation({
-    mutationFn: (id: string) => retryStrmRepair(id, activeRepair?.digest ?? ''),
+    mutationFn: async (id: string) => {
+      let digest = activeRepair?.id === id ? activeRepair.digest : ''
+      if (!digest) {
+        const latest = await getStrmRepair(id)
+        digest = latest.digest
+      }
+      if (!digest) {
+        throw new Error('未能获取 STRM 修复批次摘要，请刷新后重试')
+      }
+      return retryStrmRepair(id, digest)
+    },
     onSuccess: (res) => {
       setActiveRepair(res)
       toast.success('已重试失败的 STRM 修复项')

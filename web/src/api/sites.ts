@@ -63,6 +63,46 @@ export function extractSiteAccountSettings(acc: SiteAccountView): SiteAccountSet
   }
 }
 
+export function buildPtSiteAccountPayload(input: {
+  siteId: string
+  name: string
+  enabled: boolean
+  userAgent: string
+  cookie: string
+  rssUrl: string
+  editing?: SiteAccountView | null
+}): {
+  kind: 'ptsite'
+  name: string
+  enabled: boolean
+  settings: Record<string, string>
+  secrets: Record<string, string>
+  revision?: number
+} {
+  const settings: Record<string, string> = { definitionId: input.siteId }
+  const prev = input.editing?.settings
+  if (prev && typeof prev === 'object') {
+    for (const k of ['endpoint', 'userId', 'rssState', 'rssSource'] as const) {
+      const val = prev[k]
+      if (typeof val === 'string' && val.trim()) {
+        settings[k] = val
+      }
+    }
+  }
+  if (input.userAgent.trim()) settings.userAgent = input.userAgent.trim()
+  const secrets: Record<string, string> = {}
+  if (input.cookie.trim()) secrets.cookie = input.cookie.trim()
+  if (input.rssUrl.trim()) secrets.rssUrl = input.rssUrl.trim()
+  return {
+    kind: 'ptsite',
+    name: input.name.trim() || input.siteId,
+    enabled: input.enabled,
+    settings,
+    secrets,
+    ...(input.editing ? { revision: input.editing.revision } : {}),
+  }
+}
+
 export function mapPtTemplates(resp: PtTemplateCatalogResponse | undefined): PtTemplateItemView[] {
   const raw = resp?.templates ?? []
   const out: PtTemplateItemView[] = []

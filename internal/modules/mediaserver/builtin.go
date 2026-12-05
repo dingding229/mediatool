@@ -21,9 +21,9 @@ func (b Builtin) Libraries(ctx context.Context, a Access) ([]Library, error) {
 	var rows pgx.Rows
 	var err error
 	if a.UserID == "" {
-		rows, err = b.DB.Query(ctx, `SELECT id,name,media_type,false FROM native_media_libraries ORDER BY id`)
+		rows, err = b.DB.Query(ctx, `SELECT id,name,CASE collection_type WHEN 'movies' THEN 'movie' ELSE 'series' END,false FROM native_libraries WHERE NOT hidden ORDER BY sort_order,id`)
 	} else {
-		rows, err = b.DB.Query(ctx, `SELECT l.id,l.name,l.media_type,g.can_play FROM native_media_libraries l JOIN media_user_library_grants g ON g.library_id=l.id JOIN media_users u ON u.id=g.user_id WHERE u.id=$1 AND u.enabled AND NOT u.must_change_password AND u.credential_version=$2 ORDER BY l.id`, a.UserID, a.Revision)
+		rows, err = b.DB.Query(ctx, `SELECT l.id,l.name,CASE l.collection_type WHEN 'movies' THEN 'movie' ELSE 'series' END,g.can_play FROM native_libraries l JOIN media_user_library_grants g ON g.library_id=l.id JOIN media_users u ON u.id=g.user_id WHERE NOT l.hidden AND u.id=$1 AND u.enabled AND NOT u.must_change_password AND u.credential_version=$2 ORDER BY l.sort_order,l.id`, a.UserID, a.Revision)
 	}
 	if err != nil {
 		return out, ErrUnavailable
@@ -61,7 +61,7 @@ func (b Builtin) authorize(ctx context.Context, a Access, library string, play b
 
 // Only confirmed, ready, present media are published. This is deliberately a
 // projection without paths, pickCodes, integration IDs, or persistent grants.
-const memberAssets = ` FROM media_assets a JOIN cloud_files f ON f.id=a.cloud_file_id JOIN media_asset_bindings b ON b.asset_id=a.id JOIN media_items m ON m.id=b.media_id JOIN native_media_libraries l ON l.media_type=m.media_type JOIN media_user_library_grants g ON g.library_id=l.id JOIN media_users u ON u.id=g.user_id WHERE u.id=$1 AND u.enabled AND NOT u.must_change_password AND u.credential_version=$2 AND l.id=$3 AND f.state='present' AND b.state='ready'`
+const memberAssets = ` FROM media_assets a JOIN cloud_files f ON f.id=a.cloud_file_id JOIN media_asset_bindings b ON b.asset_id=a.id JOIN media_items m ON m.id=b.media_id JOIN native_asset_libraries al ON al.asset_id=a.id JOIN native_libraries l ON l.id=al.library_id JOIN media_user_library_grants g ON g.library_id=l.id JOIN media_users u ON u.id=g.user_id WHERE NOT l.hidden AND u.id=$1 AND u.enabled AND NOT u.must_change_password AND u.credential_version=$2 AND l.id=$3 AND f.state='present' AND b.state='ready'`
 
 var safePoster = regexp.MustCompile(`^/[A-Za-z0-9_-]+\.(?:jpg|png|webp)$`)
 var safeUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

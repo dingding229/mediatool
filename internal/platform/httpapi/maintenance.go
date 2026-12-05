@@ -249,7 +249,11 @@ func (a *API) opsAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := a.Deps.DB.Exec(r.Context(), `UPDATE ops_alerts SET acknowledged_at=now() WHERE code=$1 AND state='active'`, r.PathValue("code"))
-	if err != nil || tag.RowsAffected() != 1 {
+	if err != nil {
+		fail(w, 503, "ops_unavailable", "确认告警失败，请稍后重试")
+		return
+	}
+	if tag.RowsAffected() != 1 {
 		opsError(w, maintenance.ErrConflict)
 		return
 	}
@@ -300,7 +304,11 @@ func (a *API) opsCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := a.Deps.DB.Exec(r.Context(), `UPDATE ops_requests SET state='cancelled',message='管理员取消' WHERE id=$1 AND state IN('preview','approved')`, r.PathValue("id"))
-	if err != nil || tag.RowsAffected() != 1 {
+	if err != nil {
+		fail(w, 503, "ops_unavailable", "取消维护单失败，请稍后重试")
+		return
+	}
+	if tag.RowsAffected() != 1 {
 		opsError(w, maintenance.ErrConflict)
 		return
 	}

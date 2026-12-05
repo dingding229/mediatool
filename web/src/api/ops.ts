@@ -574,11 +574,18 @@ export async function deleteCacheItem(kind: string, id: string) {
   return unwrap(res)
 }
 
+export async function getTaskControlStatus(kind: string, id: string) {
+  const res = await openapiClient.GET('/api/v1/tasks/{kind}/{id}/control', {
+    params: { path: { kind, id } },
+  })
+  return unwrap(res)
+}
+
 export async function controlTask(
   kind: string,
   id: string,
   action: 'retry' | 'cancel' | 'pause' | 'resume',
-  revision?: number,
+  revision: number,
 ) {
   const res = await openapiClient.POST('/api/v1/tasks/{kind}/{id}/{action}', {
     params: { path: { kind, id, action }, header: CSRF_HEADER },
