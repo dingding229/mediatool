@@ -204,6 +204,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
           fingerprint: helloDef.fingerprint,
           scopes: (helloDef.manifest?.permissions ?? []).map((p) => p.scope).filter(Boolean),
           config: {},
+          confirm: true,
           operationKey: `s19-install-${Date.now()}`,
         },
       })
