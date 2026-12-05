@@ -797,7 +797,43 @@ export function FilesPage() {
 
               {strmPreview && (
                 <div className="space-y-2 rounded-xl border border-border bg-secondary/45 p-4 text-xs">
-                  <div className="font-medium text-foreground">生成结果</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-foreground">生成结果</span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => {
+                          const text = strmPreview.content || strmPreview.url || ''
+                          void navigator.clipboard?.writeText(text)
+                          toast.success('已复制 STRM 链接内容')
+                        }}
+                      >
+                        复制完整链接
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => {
+                          const text = strmPreview.content || strmPreview.url || ''
+                          const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+                          const href = URL.createObjectURL(blob)
+                          const a = document.createElement('a')
+                          a.href = href
+                          const base = (strmPath.split('/').pop() || 'preview').replace(/\.[^.]+$/, '')
+                          a.download = `${base}.strm`
+                          a.click()
+                          URL.revokeObjectURL(href)
+                        }}
+                      >
+                        下载 .strm
+                      </Button>
+                    </div>
+                  </div>
                   <div className="rounded-lg border border-border bg-card p-3 font-mono text-[11px] break-all">
                     {strmPreview.content || strmPreview.url}
                   </div>

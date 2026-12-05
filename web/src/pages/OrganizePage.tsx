@@ -20,6 +20,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { updateAssetIdentity } from '@/api/library'
+import { searchTmdbMedia, type MetadataItem } from '@/api/search'
 import {
   batchConfirmCandidates,
   buildBatchConfirmPlan,
@@ -134,6 +135,14 @@ export function OrganizePage() {
   const [idTmdbId, setIdTmdbId] = useState('')
   const [idSeason, setIdSeason] = useState('1')
   const [idEpisodes, setIdEpisodes] = useState('1')
+  const [idSearchQuery, setIdSearchQuery] = useState('')
+  const [idSearchMatches, setIdSearchMatches] = useState<MetadataItem[]>([])
+
+  const idTmdbSearchMutation = useMutation({
+    mutationFn: () => searchTmdbMedia({ q: idSearchQuery.trim(), mediaType: idMediaType }),
+    onSuccess: (res) => setIdSearchMatches(res.items ?? []),
+    onError: (err) => toast.error(err instanceof Error ? err.message : '检索 TMDB 失败'),
+  })
 
   // S1-04: Pure mutation ScanPanel state (zero storage locks)
   const [scanRoot, setScanRoot] = useState('/115/Media')
@@ -186,19 +195,22 @@ export function OrganizePage() {
 
   const openIdentityEditor = (target: IdentityTarget) => {
     setIdentityTarget(target)
+    setIdSearchMatches([])
     if (target.kind === 'asset') {
       setIdMediaType(target.item.mediaType === 'series' ? 'series' : 'movie')
       setIdTmdbId('')
       setIdSeason('1')
       setIdEpisodes('1')
+      setIdSearchQuery(target.item.title || '')
     } else {
       const rec = recognizedById[target.item.id]
       const match = rec?.selected ?? rec?.matches?.[0]
       setIdMediaType(match?.mediaType === 'series' ? 'series' : 'movie')
       setIdTmdbId(match?.id && match.id > 0 ? String(match.id) : '')
-      setIdSeason(rec?.hint?.season ? String(rec.hint.season) : '1')
+      setIdSeason(rec?.hint?.season !== undefined ? String(rec.hint.season) : '1')
       const hintEps = rec?.hint?.episodes?.filter((n) => Number.isFinite(n) && n > 0) ?? []
       setIdEpisodes(hintEps.length > 0 ? hintEps.join(',') : '1')
+      setIdSearchQuery(match?.title || target.item.name || '')
     }
     identityMutation.reset()
   }
@@ -210,7 +222,8 @@ export function OrganizePage() {
       if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
         throw new Error('请填写有效的 TMDB ID')
       }
-      const season = idMediaType === 'series' ? Math.max(1, Number.parseInt(idSeason, 10) || 1) : 0
+      const parsedSeason = Number.parseInt(idSeason, 10)
+      const season = idMediaType === 'series' ? (Number.isFinite(parsedSeason) && parsedSeason >= 0 ? parsedSeason : 1) : 0
       const parsedEpisodes =
         idMediaType === 'series'
           ? Array.from(
@@ -956,8 +969,59 @@ export function OrganizePage() {
               目标：{identityTarget?.kind === 'candidate' ? identityTarget.item.name : identityTarget?.item.title || identityTarget?.item.path}
             </DialogDescription>
           </DialogHeader>
-          <DialogBody className="space-y-3.5">
+          <DialogBody className="max-h-[65vh] space-y-3.5 overflow-y-auto">
             {identityMutation.error && <ErrorState title="身份修正失败" error={identityMutation.error} />}
+            <div className="space-y-2 rounded-xl border border-border bg-secondary/30 p-3">
+              <div className="text-xs font-medium text-foreground">按片名搜索 TMDB 作品（点击一键填入）</div>
+              <div className="flex gap-2">
+                <Input
+                  aria-label="搜索 TMDB 作品"
+                  value={idSearchQuery}
+                  onChange={(e) => setIdSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && idSearchQuery.trim()) {
+                      e.preventDefault()
+                      idTmdbSearchMutation.mutate()
+                    }
+                  }}
+                  placeholder="输入电影或剧集名称..."
+                  className="h-8 text-xs"
+                />
+                <AsyncActionButton
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  pending={idTmdbSearchMutation.isPending}
+                  disabled={!idSearchQuery.trim()}
+                  onClick={() => idTmdbSearchMutation.mutate()}
+                >
+                  搜索 TMDB
+                </AsyncActionButton>
+              </div>
+              {idSearchMatches.length > 0 && (
+                <div className="max-h-36 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-card">
+                  {idSearchMatches.slice(0, 8).map((m) => (
+                    <button
+                      key={`${m.mediaType}-${m.id}`}
+                      type="button"
+                      onClick={() => {
+                        setIdTmdbId(String(m.id))
+                        setIdMediaType(m.mediaType === 'series' ? 'series' : 'movie')
+                      }}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-secondary/60 cursor-pointer"
+                    >
+                      <span className="truncate font-medium text-foreground">
+                        {m.title}
+                        {m.year ? ` (${m.year})` : ''}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                        {m.mediaType === 'series' ? '剧集' : '电影'} #{m.id}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">媒体类型</label>
@@ -988,12 +1052,12 @@ export function OrganizePage() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <label htmlFor="identity-season" className="text-xs font-medium text-muted-foreground">
-                    季数
+                    季数（0 表示特别篇）
                   </label>
                   <Input
                     id="identity-season"
                     type="number"
-                    min={1}
+                    min={0}
                     value={idSeason}
                     onChange={(e) => setIdSeason(e.target.value)}
                   />

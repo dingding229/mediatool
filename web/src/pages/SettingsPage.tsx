@@ -10,6 +10,7 @@ import {
   ExternalLink,
   KeyRound,
   Lock,
+  LogOut,
   Plus,
   RefreshCw,
   Shield,
@@ -53,6 +54,7 @@ import {
   type ExternalApiKeyItem,
   type NamingPreviewResult,
 } from '@/api/settings'
+import { logout } from '@/api/auth'
 import { getApplicationSettings } from '@/api/playback'
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
@@ -100,6 +102,7 @@ export function SettingsPage() {
   const [managementUrl, setManagementUrl] = useState('')
   const [memberUrl, setMemberUrl] = useState('')
   const [playbackUrl, setPlaybackUrl] = useState('')
+  const [trustedProxyCidrsText, setTrustedProxyCidrsText] = useState('')
 
   // Naming & Automation state (application settings)
   const [movieTemplate, setMovieTemplate] = useState('')
@@ -154,7 +157,7 @@ export function SettingsPage() {
   const appSettingsQuery = useQuery({
     queryKey: queryKeys.playback.appSettings,
     queryFn: getApplicationSettings,
-    enabled: tab === 'naming' || tab === 'automation',
+    enabled: tab === 'general' || tab === 'naming' || tab === 'automation',
   })
 
   useEffect(() => {
@@ -167,6 +170,7 @@ export function SettingsPage() {
     setSearchCacheSeconds(String(val.searchCacheSeconds ?? 600))
     setTmdbCacheSeconds(String(val.tmdbCacheSeconds ?? 86400))
     setSubscriptionCron(val.subscriptionCron ?? '*/30 * * * *')
+    setTrustedProxyCidrsText(Array.isArray(val.trustedProxyCidrs) ? val.trustedProxyCidrs.join('\n') : '')
   }, [appSettingsQuery.data])
 
   const apiKeysQuery = useQuery({
@@ -226,6 +230,35 @@ export function SettingsPage() {
       toast.success('访问地址设置已保存并立即生效')
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings.access })
       void queryClient.invalidateQueries({ queryKey: queryKeys.playback.settings })
+    },
+  })
+
+  const saveTrustedProxyMutation = useMutation({
+    mutationFn: async () => {
+      const current = appSettingsQuery.data ?? (await getApplicationSettings())
+      const cidrs = trustedProxyCidrsText
+        .split(/[\r\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      return saveApplicationSettings({
+        revision: current.revision,
+        value: {
+          ...current.value,
+          trustedProxyCidrs: cidrs,
+        },
+      })
+    },
+    onSuccess: () => {
+      toast.success('可信反向代理网段已保存')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playback.appSettings })
+    },
+  })
+
+  const logoutCurrentMutation = useMutation({
+    mutationFn: () => logout(),
+    onSettled: async () => {
+      queryClient.setQueryData(queryKeys.auth.session, null)
+      await navigate({ to: '/login', replace: true })
     },
   })
 
@@ -584,6 +617,46 @@ export function SettingsPage() {
                   </AsyncActionButton>
                 </form>
               )}
+            </CardContent>
+          </Card>
+
+          <Card data-testid="trusted-proxy-card">
+            <CardHeader>
+              <CardTitle>可信反向代理 IP / CIDR</CardTitle>
+              <CardDescription>
+                部署在 Nginx / Caddy / NPM 等反向代理之后时，填写可信代理 IP 或 CIDR（每行一个），以准确识别访客真实 IP 用于播放统计与 IP 黑名单。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {saveTrustedProxyMutation.error && (
+                <ErrorState title="保存可信反向代理失败" error={saveTrustedProxyMutation.error} />
+              )}
+              <textarea
+                aria-label="可信反向代理 IP 或 CIDR"
+                rows={4}
+                value={trustedProxyCidrsText}
+                onChange={(e) => setTrustedProxyCidrsText(e.target.value)}
+                placeholder={'127.0.0.1/32\n172.16.0.0/12'}
+                className="w-full rounded-xl border border-input bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <AsyncActionButton
+                  size="sm"
+                  pending={saveTrustedProxyMutation.isPending}
+                  onClick={() => saveTrustedProxyMutation.mutate()}
+                >
+                  保存可信反代
+                </AsyncActionButton>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void navigate({ to: '/files', search: { tab: 'strm' } as never })}
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  前往 STRM 工具
+                </Button>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1158,10 +1231,21 @@ export function SettingsPage() {
                 <CardTitle>管理员登录会话</CardTitle>
                 <CardDescription>查看当前活跃的管理端浏览器会话，可随时撤销其他设备的登录态。</CardDescription>
               </div>
-              <Button size="sm" variant="outline" onClick={() => void adminSessionsQuery.refetch()}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                刷新会话
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => void adminSessionsQuery.refetch()}>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  刷新会话
+                </Button>
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  pending={logoutCurrentMutation.isPending}
+                  onClick={() => logoutCurrentMutation.mutate()}
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  退出当前会话
+                </AsyncActionButton>
+              </div>
             </CardHeader>
             <CardContent>
               {adminSessionsQuery.isLoading ? (
@@ -1174,14 +1258,20 @@ export function SettingsPage() {
                 <div className="divide-y divide-border rounded-xl border border-border">
                   {(adminSessionsQuery.data ?? []).map((sess) => (
                     <div key={sess.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
-                      <div className="space-y-0.5">
+                      <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2">
                           <span className="font-mono font-medium text-foreground">{sess.id.slice(0, 12)}…</span>
                           {sess.current && <Badge variant="success">当前会话</Badge>}
                         </div>
                         <div className="text-muted-foreground">
                           IP {sess.ip || '—'} · 创建于 {sess.createdAt ? new Date(sess.createdAt).toLocaleString('zh-CN') : '—'}
+                          {sess.expiresAt ? ` · 到期 ${new Date(sess.expiresAt).toLocaleString('zh-CN')}` : ''}
                         </div>
+                        {sess.userAgent && (
+                          <div className="truncate font-mono text-[11px] text-muted-foreground" title={sess.userAgent}>
+                            UA：{sess.userAgent}
+                          </div>
+                        )}
                       </div>
                       <AsyncActionButton
                         size="sm"

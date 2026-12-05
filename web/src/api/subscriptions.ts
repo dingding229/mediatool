@@ -217,6 +217,9 @@ export interface SubscriptionFormDraft {
   season: number
   episodesText: string
   includeHistory: boolean
+  releaseSource?: string
+  codec?: string
+  rejectHR?: boolean
 }
 
 export function buildSubscriptionUpsertInput(
@@ -247,10 +250,13 @@ export function buildSubscriptionUpsertInput(
       include: parseKeywordList(draft.includeText),
       exclude: parseKeywordList(draft.excludeText),
       includeHistory: draft.includeHistory,
+      ...(draft.releaseSource && draft.releaseSource !== 'any' ? { releaseSource: draft.releaseSource } : {}),
+      ...(draft.codec && draft.codec !== 'any' ? { codec: draft.codec } : {}),
+      ...(draft.rejectHR !== undefined ? { rejectHR: draft.rejectHR } : {}),
       minSize: 0,
       maxSize: 0,
       minSeeders: 0,
-      season: draft.mediaType === 'series' ? Math.max(1, Number.isFinite(draft.season) ? draft.season : 1) : 0,
+      season: draft.mediaType === 'series' ? Math.max(0, Number.isFinite(draft.season) ? draft.season : 1) : 0,
       episodes: episodesRes.episodes,
     },
   }

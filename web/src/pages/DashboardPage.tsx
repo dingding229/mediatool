@@ -221,7 +221,12 @@ export function DashboardPage() {
     pendingTransfers: 0,
     manualDownloads: 0,
   }
-  const pendingTotal = pending.failedJobs + pending.candidates + pending.alerts
+  const pendingTotal =
+    pending.failedJobs +
+    pending.candidates +
+    pending.alerts +
+    pending.pendingTransfers +
+    pending.manualDownloads
 
   const runtime = runtimeQuery.data
   const memoryText =
@@ -586,6 +591,34 @@ export function DashboardPage() {
                     </div>
                     <Button size="sm" variant="outline" onClick={() => go('/ops', 'maintenance')}>
                       前往处理
+                    </Button>
+                  </div>
+                )}
+                {pending.pendingTransfers > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-3">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <div>
+                        <div className="text-sm font-medium">{pending.pendingTransfers} 个上传入库任务待处理</div>
+                        <div className="text-xs text-muted-foreground">前往下载页上传入库标签核对进度或重试</div>
+                      </div>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => go('/downloads', 'uploads')}>
+                      查看上传
+                    </Button>
+                  </div>
+                )}
+                {pending.manualDownloads > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-3">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <div>
+                        <div className="text-sm font-medium">{pending.manualDownloads} 个手动下载任务进行中或待确认</div>
+                        <div className="text-xs text-muted-foreground">前往下载页手动下载标签查看状态</div>
+                      </div>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => go('/downloads', 'manual')}>
+                      查看手动下载
                     </Button>
                   </div>
                 )}

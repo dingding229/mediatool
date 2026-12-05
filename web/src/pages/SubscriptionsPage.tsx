@@ -101,6 +101,11 @@ export function SubscriptionsPage() {
   const [tmdbCandidates, setTmdbCandidates] = useState<MetadataItem[]>([])
   const [ruleKeyword, setRuleKeyword] = useState('')
   const [ruleResolution, setRuleResolution] = useState('any')
+  const [ruleSource, setRuleSource] = useState('search')
+  const [ruleReleaseSource, setRuleReleaseSource] = useState('any')
+  const [ruleCodec, setRuleCodec] = useState('any')
+  const [ruleRejectHR, setRuleRejectHR] = useState(false)
+  const [ruleIncludeHistory, setRuleIncludeHistory] = useState(false)
   const [ruleFreeOnly, setRuleFreeOnly] = useState(false)
   const [ruleRegexKeywords, setRuleRegexKeywords] = useState(false)
   const [ruleSeason, setRuleSeason] = useState('1')
@@ -175,6 +180,11 @@ export function SubscriptionsPage() {
     setTmdbCandidates([])
     setRuleKeyword('')
     setRuleResolution('any')
+    setRuleSource('search')
+    setRuleReleaseSource('any')
+    setRuleCodec('any')
+    setRuleRejectHR(false)
+    setRuleIncludeHistory(false)
     setRuleFreeOnly(false)
     setRuleRegexKeywords(false)
     setRuleSeason('1')
@@ -195,9 +205,14 @@ export function SubscriptionsPage() {
     setTmdbCandidates([])
     setRuleKeyword(rec.rules?.keyword ?? '')
     setRuleResolution(rec.rules?.resolution || 'any')
+    setRuleSource(rec.source || 'search')
+    setRuleReleaseSource(rec.rules?.releaseSource || 'any')
+    setRuleCodec(rec.rules?.codec || 'any')
+    setRuleRejectHR(Boolean(rec.rules?.rejectHR))
+    setRuleIncludeHistory(Boolean(rec.rules?.includeHistory))
     setRuleFreeOnly(Boolean(rec.rules?.freeOnly))
     setRuleRegexKeywords(Boolean(rec.rules?.regexKeywords))
-    setRuleSeason(String(rec.rules?.season || 1))
+    setRuleSeason(String(rec.rules?.season ?? 1))
     setRuleEpisodesText(formatEpisodeList(rec.rules?.episodes))
     setRuleIncludeText(formatKeywordList(rec.rules?.include))
     setRuleExcludeText(formatKeywordList(rec.rules?.exclude))
@@ -223,19 +238,22 @@ export function SubscriptionsPage() {
         mediaType,
         titleFallback: chosenMedia?.title || tmdbQuery.trim(),
         enabled,
-        source: editing?.source || 'search',
+        source: ruleSource || 'search',
         revision: editing?.revision ?? 0,
         accountIds: selectedAccountIds,
         availableAccountCount: ptSites.length,
         keyword: ruleKeyword,
         resolution: ruleResolution,
+        releaseSource: ruleReleaseSource,
+        codec: ruleCodec,
+        rejectHR: ruleRejectHR,
         freeOnly: ruleFreeOnly,
         regexKeywords: ruleRegexKeywords,
         includeText: ruleIncludeText,
         excludeText: ruleExcludeText,
-        season: Number.parseInt(ruleSeason, 10) || 1,
+        season: Number.isFinite(Number.parseInt(ruleSeason, 10)) ? Number.parseInt(ruleSeason, 10) : 1,
         episodesText: ruleEpisodesText,
-        includeHistory: editing?.rules?.includeHistory ?? false,
+        includeHistory: ruleIncludeHistory,
       })
       if (built.error || !built.input) {
         throw new Error(built.error ?? '订阅表单校验失败')
@@ -692,9 +710,57 @@ export function SubscriptionsPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="any">不限分辨率</SelectItem>
-                    <SelectItem value="1080p">1080p</SelectItem>
+                    <SelectItem value="4320p">4320p (8K)</SelectItem>
                     <SelectItem value="2160p">2160p (4K)</SelectItem>
+                    <SelectItem value="1440p">1440p (2K)</SelectItem>
+                    <SelectItem value="1080p">1080p</SelectItem>
+                    <SelectItem value="1080i">1080i</SelectItem>
                     <SelectItem value="720p">720p</SelectItem>
+                    <SelectItem value="576p">576p</SelectItem>
+                    <SelectItem value="480p">480p</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">发现方式</label>
+                <Select value={ruleSource} onValueChange={setRuleSource}>
+                  <SelectTrigger aria-label="发现方式">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="search">周期站点搜索</SelectItem>
+                    <SelectItem value="rss">RSS 订阅监控</SelectItem>
+                    <SelectItem value="both">搜索 + RSS 双通道</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">资源来源偏好</label>
+                <Select value={ruleReleaseSource} onValueChange={setRuleReleaseSource}>
+                  <SelectTrigger aria-label="资源来源偏好">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="any">不限来源</SelectItem>
+                    <SelectItem value="BluRay">BluRay</SelectItem>
+                    <SelectItem value="Remux">Remux</SelectItem>
+                    <SelectItem value="WEB-DL">WEB-DL</SelectItem>
+                    <SelectItem value="WEBRip">WEBRip</SelectItem>
+                    <SelectItem value="HDTV">HDTV</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">视频编码偏好</label>
+                <Select value={ruleCodec} onValueChange={setRuleCodec}>
+                  <SelectTrigger aria-label="视频编码偏好">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="any">不限编码</SelectItem>
+                    <SelectItem value="H265">H.265 / HEVC</SelectItem>
+                    <SelectItem value="H264">H.264 / AVC</SelectItem>
+                    <SelectItem value="AV1">AV1</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -702,12 +768,12 @@ export function SubscriptionsPage() {
                 <>
                   <div className="space-y-1.5">
                     <label htmlFor="sub-season" className="text-xs font-medium text-muted-foreground">
-                      追更季数
+                      追更季数（0 表示特别篇）
                     </label>
                     <Input
                       id="sub-season"
                       type="number"
-                      min={1}
+                      min={0}
                       value={ruleSeason}
                       onChange={(e) => setRuleSeason(e.target.value)}
                     />
@@ -747,6 +813,27 @@ export function SubscriptionsPage() {
                   placeholder="如 CAM, TC"
                 />
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-secondary/30 px-3 py-2.5 text-xs">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ruleRejectHR}
+                  onChange={(e) => setRuleRejectHR(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--accent)]"
+                />
+                <span>自动拒绝 H&amp;R 种子</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ruleIncludeHistory}
+                  onChange={(e) => setRuleIncludeHistory(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--accent)]"
+                />
+                <span>首次 RSS 允许补抓历史条目</span>
+              </label>
             </div>
 
             <div className="space-y-2 rounded-xl border border-border p-3 text-xs">

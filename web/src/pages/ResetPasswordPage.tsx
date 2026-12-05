@@ -3,11 +3,12 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { KeyRound } from 'lucide-react'
-import { changeAdministratorPassword } from '@/api/auth'
+import { KeyRound, LogOut } from 'lucide-react'
+import { changeAdministratorPassword, logout } from '@/api/auth'
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ErrorState } from '@/components/common/StateViews'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 
@@ -39,6 +40,14 @@ export function ResetPasswordPage() {
     onSuccess: async () => {
       queryClient.setQueryData(queryKeys.auth.session, null)
       await navigate({ to: '/login', search: { passwordChanged: '1' } as never, replace: true })
+    },
+  })
+
+  const logoutMutation = useMutation({
+    mutationFn: () => logout(),
+    onSettled: async () => {
+      queryClient.setQueryData(queryKeys.auth.session, null)
+      await navigate({ to: '/login', replace: true })
     },
   })
 
@@ -91,6 +100,17 @@ export function ResetPasswordPage() {
             >
               保存并重新登录
             </AsyncActionButton>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full"
+              disabled={logoutMutation.isPending}
+              onClick={() => logoutMutation.mutate()}
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              退出当前账号
+            </Button>
           </form>
         </CardContent>
       </Card>

@@ -22,6 +22,7 @@ export interface SiteAccountSettingsView {
   definitionId: string
   userAgent: string
   rssUrl: string
+  userId: string
 }
 
 export interface PtTemplateItemView {
@@ -60,6 +61,7 @@ export function extractSiteAccountSettings(acc: SiteAccountView): SiteAccountSet
     definitionId: str('definitionId') || siteId,
     userAgent: str('userAgent'),
     rssUrl: str('rssUrl'),
+    userId: str('userId'),
   }
 }
 
@@ -70,6 +72,8 @@ export function buildPtSiteAccountPayload(input: {
   userAgent: string
   cookie: string
   rssUrl: string
+  userId?: string
+  passkey?: string
   editing?: SiteAccountView | null
 }): {
   kind: 'ptsite'
@@ -90,9 +94,14 @@ export function buildPtSiteAccountPayload(input: {
     }
   }
   if (input.userAgent.trim()) settings.userAgent = input.userAgent.trim()
+  if (input.userId !== undefined) {
+    if (input.userId.trim()) settings.userId = input.userId.trim()
+    else delete settings.userId
+  }
   const secrets: Record<string, string> = {}
   if (input.cookie.trim()) secrets.cookie = input.cookie.trim()
   if (input.rssUrl.trim()) secrets.rssUrl = input.rssUrl.trim()
+  if (input.passkey?.trim()) secrets.passkey = input.passkey.trim()
   return {
     kind: 'ptsite',
     name: input.name.trim() || input.siteId,
@@ -124,24 +133,28 @@ export interface SiteStatusMeta {
   label: string
   variant: 'success' | 'warning' | 'destructive' | 'secondary'
   detail: string
+  needsCookieUpdate?: boolean
 }
 
 export function siteStatusMeta(
-  acc: Pick<SiteAccountView, 'enabled' | 'lastCheckMessage'>,
+  acc: Pick<SiteAccountView, 'enabled' | 'lastCheckMessage'> & { lastCheckState?: string },
   metric: SiteMetricsCardView | undefined,
 ): SiteStatusMeta {
   if (!acc.enabled) {
     return { label: '已停用', variant: 'secondary', detail: '' }
   }
+  if (metric?.state === 'failed' || acc.lastCheckState === 'failed') {
+    const detail = metric?.message || acc.lastCheckMessage || '请检查站点登录、Cookie 或网络连接'
+    const isAuthError = /cookie|登录|失效|认证|过期|未登录/i.test(detail)
+    return {
+      label: isAuthError ? '登录失效' : '采集失败',
+      variant: 'destructive',
+      detail,
+      needsCookieUpdate: true,
+    }
+  }
   if (!metric || metric.state === 'not_synced') {
     return { label: '未采集', variant: 'secondary', detail: acc.lastCheckMessage || '尚未获取站点数据' }
-  }
-  if (metric.state === 'failed') {
-    return {
-      label: '采集失败',
-      variant: 'destructive',
-      detail: metric.message || acc.lastCheckMessage || '请检查站点登录、挑战或网络连接',
-    }
   }
   if (metric.partial) {
     return {
@@ -216,6 +229,12 @@ export function mapSiteMetricRecord(rec: SiteMetricRecord): SiteMetricsCardView 
     partial: Boolean(m?.partial),
     notes: Array.isArray(m?.notes) ? m.notes : [],
   }
+}
+
+export async function getPtBrowserUA(): Promise<string> {
+  const res = await openapiClient.GET('/api/v1/pt/ua')
+  const data = unwrap(res) as { userAgent?: string } | undefined
+  return data?.userAgent?.trim() || (typeof navigator !== 'undefined' ? navigator.userAgent : '')
 }
 
 export async function listLoadedSiteDefinitions(): Promise<SiteDefinition[]> {

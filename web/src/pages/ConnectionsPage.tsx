@@ -759,7 +759,21 @@ export function ConnectionsPage() {
             ) : (
               Object.entries(revealedSecrets?.values ?? {}).map(([k, v]) => (
                 <div key={k} className="space-y-1">
-                  <div className="font-medium text-muted-foreground">{k}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-muted-foreground">{k}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(v)
+                        toast.success(`已复制 ${k}`)
+                      }}
+                    >
+                      复制
+                    </Button>
+                  </div>
                   <Input readOnly value={v} className="font-mono text-xs" />
                 </div>
               ))

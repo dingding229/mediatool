@@ -1218,7 +1218,36 @@ export function OpsPage() {
                 className="h-8 w-64 text-xs"
               />
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={logEntries.length === 0}
+                onClick={() => {
+                  const text = logEntries.map((e) => e.rawJson || `${e.displayTime} [${e.level}] ${e.summary}`).join('\n')
+                  void navigator.clipboard?.writeText(text)
+                  toast.success(`已复制当前页 ${logEntries.length} 条日志`)
+                }}
+              >
+                复制当前页
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={logEntries.length === 0}
+                onClick={() => {
+                  const text = logEntries.map((e) => e.rawJson || `${e.displayTime} [${e.level}] ${e.summary}`).join('\n')
+                  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+                  const href = URL.createObjectURL(blob)
+                  const a = document.createElement('a')
+                  a.href = href
+                  a.download = `media-tool-logs-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`
+                  a.click()
+                  URL.revokeObjectURL(href)
+                }}
+              >
+                下载日志 (.txt)
+              </Button>
               <Button size="sm" variant="outline" onClick={() => setLogSettingsOpen(true)}>
                 <Settings className="h-3.5 w-3.5" />
                 日志设置

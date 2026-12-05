@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   CheckCircle2,
   Clock,
   Download,
   Globe,
+  KeyRound,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -12,12 +13,14 @@ import {
   Ticket,
   Trash2,
 } from 'lucide-react'
+import { revealConnectionSecrets } from '@/api/connections'
 import {
   aggregateSiteMetrics,
   buildPtSiteAccountPayload,
   createSiteAccount,
   deleteSiteAccount,
   extractSiteAccountSettings,
+  getPtBrowserUA,
   getSiteMetrics,
   getSiteMetricsSchedule,
   listLoadedSiteDefinitions,
@@ -100,6 +103,12 @@ export function SitesPage() {
   const [cookie, setCookie] = useState('')
   const [userAgent, setUserAgent] = useState('')
   const [rssUrl, setRssUrl] = useState('')
+  const [siteUserId, setSiteUserId] = useState('')
+  const [passkey, setPasskey] = useState('')
+  const [loadingSecrets, setLoadingSecrets] = useState(false)
+  const [focusCookieOnOpen, setFocusCookieOnOpen] = useState(false)
+  const [accountSearch, setAccountSearch] = useState('')
+  const cookieInputRef = useRef<HTMLInputElement | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<SiteAccountView | null>(null)
 
   // 模板选择状态（AGENTS.md: 仅在管理员选择后加载，不暴露来源/提交/版本选择器）
@@ -167,6 +176,14 @@ export function SitesPage() {
 
   const loadedDefs = definitionsQuery.data ?? []
   const accounts = accountsQuery.data ?? []
+  const filteredAccounts = useMemo(() => {
+    const q = accountSearch.trim().toLowerCase()
+    if (!q) return accounts
+    return accounts.filter((acc) => {
+      const sid = extractSiteAccountSettings(acc).siteId
+      return acc.name.toLowerCase().includes(q) || sid.toLowerCase().includes(q)
+    })
+  }, [accounts, accountSearch])
   const metricsByAccountId = useMemo(() => {
     const map = new Map<string, SiteMetricsCardView>()
     for (const rec of metricsQuery.data ?? []) {
@@ -192,18 +209,38 @@ export function SitesPage() {
     )
   }, [templatesQuery.data, templateSearch])
 
+  useEffect(() => {
+    if (!editorOpen) {
+      setCookie('')
+      setRssUrl('')
+      setPasskey('')
+      setFocusCookieOnOpen(false)
+      return
+    }
+    if (focusCookieOnOpen) {
+      const timer = window.setTimeout(() => {
+        cookieInputRef.current?.focus()
+        cookieInputRef.current?.select()
+      }, 60)
+      return () => window.clearTimeout(timer)
+    }
+  }, [editorOpen, focusCookieOnOpen])
+
   const openCreateAccount = () => {
     setEditing(null)
     setSiteId(loadedDefs[0]?.id ?? '')
     setAccountName('')
     setEnabled(true)
     setCookie('')
-    setUserAgent('')
+    setUserAgent(typeof navigator !== 'undefined' ? navigator.userAgent : '')
     setRssUrl('')
+    setSiteUserId('')
+    setPasskey('')
+    setFocusCookieOnOpen(false)
     setEditorOpen(true)
   }
 
-  const openEditAccount = (acc: SiteAccountView) => {
+  const openEditAccount = (acc: SiteAccountView, opts?: { focusCookie?: boolean }) => {
     const s = extractSiteAccountSettings(acc)
     setEditing(acc)
     setSiteId(s.siteId)
@@ -212,8 +249,40 @@ export function SitesPage() {
     setCookie('')
     setUserAgent(s.userAgent)
     setRssUrl(s.rssUrl)
+    setSiteUserId(s.userId)
+    setPasskey('')
+    setFocusCookieOnOpen(Boolean(opts?.focusCookie))
     setEditorOpen(true)
+    setLoadingSecrets(true)
+    void revealConnectionSecrets(acc.id, acc.revision, ['cookie', 'rssUrl', 'passkey'])
+      .then((vals) => {
+        if (typeof vals.cookie === 'string') setCookie(vals.cookie)
+        if (typeof vals.rssUrl === 'string' && vals.rssUrl) setRssUrl(vals.rssUrl)
+        if (typeof vals.passkey === 'string') setPasskey(vals.passkey)
+      })
+      .catch(() => {
+        // 凭据尚未设置或暂不可读取时保持空输入框，允许直接填写新值覆盖
+      })
+      .finally(() => {
+        setLoadingSecrets(false)
+      })
   }
+
+  const fillBrowserUAMutation = useMutation({
+    mutationFn: () => getPtBrowserUA(),
+    onSuccess: (ua) => {
+      if (ua) {
+        setUserAgent(ua)
+        toast.success('已填入当前浏览器 User-Agent')
+      }
+    },
+    onError: () => {
+      if (typeof navigator !== 'undefined' && navigator.userAgent) {
+        setUserAgent(navigator.userAgent)
+        toast.success('已填入当前浏览器 User-Agent')
+      }
+    },
+  })
 
   const saveAccountMutation = useMutation({
     mutationFn: async () => {
@@ -224,6 +293,8 @@ export function SitesPage() {
         userAgent,
         cookie,
         rssUrl,
+        userId: siteUserId,
+        passkey,
         editing,
       })
       if (editing) {
@@ -400,25 +471,43 @@ export function SitesPage() {
                 </div>
               </div>
 
-              {/* 桌面端：紧凑表格，1440px 一屏装下全部 6 个站点 */}
+              {/* 账号筛选条 */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Input
+                  aria-label="筛选站点账号"
+                  value={accountSearch}
+                  onChange={(e) => setAccountSearch(e.target.value)}
+                  placeholder="搜索站点名称或标识..."
+                  className="h-8 w-56 text-xs"
+                />
+                {accountSearch.trim() && (
+                  <span className="text-xs text-muted-foreground">
+                    已筛选 {filteredAccounts.length} / {accounts.length} 个站点
+                  </span>
+                )}
+              </div>
+
+              {/* 桌面端：紧凑表格 + 右侧 sticky 操作列，1280/1440/1920 下编辑与更新 Cookie 按钮始终可见 */}
               <div className="hidden overflow-x-auto rounded-xl border border-border bg-card md:block">
                 <table data-testid="site-account-table" className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border bg-secondary/40 text-[11px] font-medium text-muted-foreground">
-                      <th className="px-3.5 py-2.5">站点</th>
+                      <th className="px-3 py-2.5">站点</th>
                       <th className="px-3 py-2.5">状态</th>
-                      <th className="px-3 py-2.5 text-right">上传</th>
-                      <th className="px-3 py-2.5 text-right">下载</th>
-                      <th className="px-3 py-2.5 text-right">分享率</th>
-                      <th className="px-3 py-2.5 text-right">魔力/积分</th>
-                      <th className="px-3 py-2.5 text-right">做种</th>
-                      <th className="px-3 py-2.5">等级</th>
-                      <th className="px-3 py-2.5">最后刷新</th>
-                      <th className="px-3.5 py-2.5 text-right">操作</th>
+                      <th className="px-2.5 py-2.5 text-right">上传</th>
+                      <th className="px-2.5 py-2.5 text-right">下载</th>
+                      <th className="px-2.5 py-2.5 text-right">分享率</th>
+                      <th className="px-2.5 py-2.5 text-right">魔力/积分</th>
+                      <th className="px-2.5 py-2.5 text-right">做种</th>
+                      <th className="hidden px-2.5 py-2.5 xl:table-cell">等级</th>
+                      <th className="hidden px-2.5 py-2.5 xl:table-cell">最后刷新</th>
+                      <th className="sticky right-0 z-10 bg-card px-3 py-2.5 text-right shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.12)]">
+                        操作
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {accounts.map((acc) => {
+                    {filteredAccounts.map((acc) => {
                       const sid = extractSiteAccountSettings(acc).siteId
                       const metric = metricsByAccountId.get(acc.id)
                       const status = siteStatusMeta(acc, metric)
@@ -427,9 +516,9 @@ export function SitesPage() {
                         <tr
                           key={acc.id}
                           data-testid="site-account-row"
-                          className="transition-colors hover:bg-secondary/25"
+                          className="group transition-colors hover:bg-secondary/25"
                         >
-                          <td className="px-3.5 py-2.5">
+                          <td className="px-3 py-2.5">
                             <div className="flex items-center gap-1.5">
                               <span className="font-semibold text-foreground">{acc.name}</span>
                               {sid && (
@@ -442,8 +531,8 @@ export function SitesPage() {
                               <div className="mt-0.5 text-[11px] text-muted-foreground">{metric.username}</div>
                             )}
                           </td>
-                          <td className="max-w-[240px] px-3 py-2.5">
-                            <div className="flex items-center gap-2">
+                          <td className="max-w-[260px] px-3 py-2.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <Switch
                                 aria-label={`切换 ${acc.name} 启停`}
                                 checked={acc.enabled}
@@ -453,6 +542,18 @@ export function SitesPage() {
                                 }
                               />
                               <Badge variant={status.variant}>{status.label}</Badge>
+                              {status.needsCookieUpdate && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-6 border-rose-500/40 px-2 text-[11px] text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                                  aria-label={`更新 ${acc.name} Cookie`}
+                                  onClick={() => openEditAccount(acc, { focusCookie: true })}
+                                >
+                                  <KeyRound className="h-3 w-3" />
+                                  更新 Cookie
+                                </Button>
+                              )}
                             </div>
                             {status.detail && (
                               <div
@@ -467,30 +568,30 @@ export function SitesPage() {
                               </div>
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums text-foreground">
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-medium tabular-nums text-foreground">
                             {metric?.synced ? formatSiteBytes(metric.uploaded) : '—'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums text-foreground">
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-medium tabular-nums text-foreground">
                             {metric?.synced ? formatSiteBytes(metric.downloaded) : '—'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-foreground">
                             {metric?.synced ? formatSiteNumber(metric.ratio, 2) : '—'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-foreground">
                             {metric?.synced ? formatSiteNumber(metric.bonus, 1) : '—'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-foreground">
                             {metric?.synced && metric.seeding !== null
                               ? `${metric.seeding} 项 · ${formatSiteBytes(metric.seedingBytes)}`
                               : '—'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
+                          <td className="hidden whitespace-nowrap px-2.5 py-2.5 text-muted-foreground xl:table-cell">
                             {metric?.level || '—'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-muted-foreground">
+                          <td className="hidden whitespace-nowrap px-2.5 py-2.5 tabular-nums text-muted-foreground xl:table-cell">
                             {formatCollectedAt(metric?.collectedAt)}
                           </td>
-                          <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
+                          <td className="sticky right-0 z-10 whitespace-nowrap bg-card px-3 py-2.5 text-right shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.12)] group-hover:bg-secondary/25">
                             <div className="relative inline-flex items-center justify-end gap-1">
                               <AsyncActionButton
                                 size="sm"
@@ -580,7 +681,7 @@ export function SitesPage() {
 
               {/* 移动端（<768px）：紧凑列表，零整页横向溢出 */}
               <div className="divide-y divide-border rounded-xl border border-border bg-card md:hidden">
-                {accounts.map((acc) => {
+                {filteredAccounts.map((acc) => {
                   const sid = extractSiteAccountSettings(acc).siteId
                   const metric = metricsByAccountId.get(acc.id)
                   const status = siteStatusMeta(acc, metric)
@@ -644,6 +745,17 @@ export function SitesPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
                         <span>最后刷新：{formatCollectedAt(metric?.collectedAt)}</span>
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {status.needsCookieUpdate && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 border-rose-500/40 px-2 text-xs text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                              onClick={() => openEditAccount(acc, { focusCookie: true })}
+                            >
+                              <KeyRound className="h-3 w-3" />
+                              更新 Cookie
+                            </Button>
+                          )}
                           <AsyncActionButton
                             size="sm"
                             variant="outline"
@@ -886,6 +998,22 @@ export function SitesPage() {
                   />
                 </div>
 
+                <div className="space-y-1">
+                  <label htmlFor="site-cookie" className="text-xs font-medium text-muted-foreground">
+                    Cookie{loadingSecrets ? '（正在读取已保存凭据...）' : editing ? '（直接编辑；留空保持已保存凭据）' : ''}
+                  </label>
+                  <Input
+                    ref={cookieInputRef}
+                    id="site-cookie"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={cookie}
+                    onChange={(e) => setCookie(e.target.value)}
+                    placeholder="填写站点 Cookie"
+                  />
+                </div>
+
                 <div className="flex items-center justify-between rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5">
                   <div>
                     <div className="text-xs font-medium text-foreground">启用该站点账号</div>
@@ -895,22 +1023,21 @@ export function SitesPage() {
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="site-cookie" className="text-xs font-medium text-muted-foreground">
-                    Cookie{editing ? '（留空保持已保存凭据）' : ''}
-                  </label>
-                  <Input
-                    id="site-cookie"
-                    type="password"
-                    value={cookie}
-                    onChange={(e) => setCookie(e.target.value)}
-                    placeholder="填写站点 Cookie"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="site-ua" className="text-xs font-medium text-muted-foreground">
-                    User-Agent（可选）
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="site-ua" className="text-xs font-medium text-muted-foreground">
+                      User-Agent（可选）
+                    </label>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-[11px]"
+                      disabled={fillBrowserUAMutation.isPending}
+                      onClick={() => fillBrowserUAMutation.mutate()}
+                    >
+                      使用当前浏览器 UA
+                    </Button>
+                  </div>
                   <Input
                     id="site-ua"
                     value={userAgent}
@@ -919,12 +1046,43 @@ export function SitesPage() {
                   />
                 </div>
 
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label htmlFor="site-user-id" className="text-xs font-medium text-muted-foreground">
+                      站内用户 ID（可选）
+                    </label>
+                    <Input
+                      id="site-user-id"
+                      value={siteUserId}
+                      onChange={(e) => setSiteUserId(e.target.value)}
+                      placeholder="如 12345"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="site-passkey" className="text-xs font-medium text-muted-foreground">
+                      订阅密钥 Passkey（可选）
+                    </label>
+                    <Input
+                      id="site-passkey"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={passkey}
+                      onChange={(e) => setPasskey(e.target.value)}
+                      placeholder="留空保持已保存值"
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-1">
                   <label htmlFor="site-rss" className="text-xs font-medium text-muted-foreground">
                     RSS 订阅地址（可选）
                   </label>
                   <Input
                     id="site-rss"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
                     value={rssUrl}
                     onChange={(e) => setRssUrl(e.target.value)}
                     placeholder="https://..."

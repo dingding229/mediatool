@@ -137,6 +137,20 @@ export function PlaybackPage() {
   const [tmdbRefreshId, setTmdbRefreshId] = useState('')
   const [tmdbRefreshSeason, setTmdbRefreshSeason] = useState('')
 
+  // S23-02: Media user grants, maxStreams, expiresAt
+  const [newUserMaxStreams, setNewUserMaxStreams] = useState('')
+  const [newUserExpiresAt, setNewUserExpiresAt] = useState('')
+  const [newUserGrants, setNewUserGrants] = useState<Array<{ libraryId: string; canPlay: boolean; canDownload: boolean }>>([])
+  const [editUserMaxStreams, setEditUserMaxStreams] = useState('')
+  const [editUserExpiresAt, setEditUserExpiresAt] = useState('')
+  const [editUserGrants, setEditUserGrants] = useState<Array<{ libraryId: string; canPlay: boolean; canDownload: boolean }>>([])
+
+  // S23-03: Manual UA rule creation in players tab
+  const [manualRuleList, setManualRuleList] = useState<'whitelist' | 'blacklist'>('whitelist')
+  const [manualRuleLabel, setManualRuleLabel] = useState('')
+  const [manualRulePattern, setManualRulePattern] = useState('')
+  const [manualRuleMatchType, setManualRuleMatchType] = useState<UaMatchType>('prefix')
+
   // S1-32: UA observation -> allow / block dialog with matchType
   const [uaDialog, setUaDialog] = useState<{
     observation: PlayerAccessObservation
@@ -168,8 +182,8 @@ export function PlaybackPage() {
 
   const mappingsQuery = useQuery({
     queryKey: queryKeys.playback.mappings(1),
-    queryFn: () => listLibraryMappings(1, 25),
-    enabled: tab === 'sessions' || tab === 'settings',
+    queryFn: () => listLibraryMappings(1, 50),
+    enabled: tab === 'sessions' || tab === 'settings' || tab === 'users',
   })
 
   const sessionsQuery = useQuery({
@@ -266,19 +280,26 @@ export function PlaybackPage() {
   })
 
   const createUserMutation = useMutation({
-    mutationFn: () =>
-      createMediaUser({
+    mutationFn: () => {
+      const ms = Number.parseInt(newUserMaxStreams.trim(), 10)
+      return createMediaUser({
         username: newUsername.trim(),
         displayName: newDisplayName.trim() || newUsername.trim(),
         password: newPassword,
         enabled: true,
-        grants: [],
-      }),
+        grants: newUserGrants,
+        ...(Number.isFinite(ms) && ms > 0 ? { maxStreams: ms } : {}),
+        ...(newUserExpiresAt.trim() ? { expiresAt: new Date(newUserExpiresAt).toISOString() } : {}),
+      })
+    },
     onSuccess: () => {
       setUserDialogOpen(false)
       setNewUsername('')
       setNewDisplayName('')
       setNewPassword('')
+      setNewUserMaxStreams('')
+      setNewUserExpiresAt('')
+      setNewUserGrants([])
       void queryClient.invalidateQueries({ queryKey: ['playback', 'users'] })
       toast.success('媒体用户已创建')
     },
@@ -354,12 +375,15 @@ export function PlaybackPage() {
   const updateUserMutation = useMutation({
     mutationFn: () => {
       if (!editUserTarget) throw new Error('未选择用户')
+      const ms = Number.parseInt(editUserMaxStreams.trim(), 10)
       return updateMediaUser(editUserTarget.id, {
         username: editUserTarget.username,
         displayName: editUserDisplayName.trim() || editUserTarget.username,
         password: '',
         enabled: editUserEnabled,
-        grants: editUserTarget.grants ?? [],
+        grants: editUserGrants,
+        ...(Number.isFinite(ms) && ms > 0 ? { maxStreams: ms } : {}),
+        ...(editUserExpiresAt.trim() ? { expiresAt: new Date(editUserExpiresAt).toISOString() } : {}),
         revision: editUserTarget.revision,
       })
     },
@@ -370,6 +394,31 @@ export function PlaybackPage() {
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : '更新媒体用户失败')
+    },
+  })
+
+  const mutateSavedUaRulesMutation = useMutation({
+    mutationFn: (next: {
+      rules: NonNullable<PlayerAccessPolicy['rules']>
+      blacklistRules: NonNullable<PlayerAccessPolicy['blacklistRules']>
+    }) =>
+      savePlayerAccessPolicy(
+        buildPlayerAccessPolicyPayload({
+          enabled: policyEnabled,
+          mode: policyMode,
+          rules: next.rules,
+          blacklistRules: next.blacklistRules,
+          revision: accessPolicyQuery.data?.revision,
+        }),
+      ),
+    onSuccess: () => {
+      setManualRuleLabel('')
+      setManualRulePattern('')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playback.accessPolicy })
+      toast.success('播放器 UA 规则已更新')
+    },
+    onError: (err) => {
+      toast.error(formatPlayerAccessError(err))
     },
   })
 
@@ -873,6 +922,15 @@ export function PlaybackPage() {
                             setEditUserTarget(u)
                             setEditUserDisplayName(u.displayName || u.username)
                             setEditUserEnabled(u.enabled)
+                            setEditUserMaxStreams(u.maxStreams ? String(u.maxStreams) : '')
+                            setEditUserExpiresAt(u.expiresAt ? u.expiresAt.slice(0, 16) : '')
+                            setEditUserGrants(
+                              (u.grants ?? []).map((g) => ({
+                                libraryId: g.libraryId,
+                                canPlay: Boolean(g.canPlay),
+                                canDownload: Boolean(g.canDownload),
+                              })),
+                            )
                           }}
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -1169,6 +1227,138 @@ export function PlaybackPage() {
               >
                 保存准入策略
               </AsyncActionButton>
+            </CardContent>
+          </Card>
+
+          <Card data-testid="saved-ua-rules-card">
+            <CardHeader>
+              <CardTitle>已保存 UA 规则管理</CardTitle>
+              <CardDescription>
+                查看、手动新增或删除白名单 / 黑名单播放器 User-Agent 匹配规则。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form
+                className="grid grid-cols-1 gap-2 sm:grid-cols-5"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const pat = manualRulePattern.trim()
+                  if (!pat) return
+                  const curWhite = [...(accessPolicyQuery.data?.rules ?? [])]
+                  const curBlack = [...(accessPolicyQuery.data?.blacklistRules ?? [])]
+                  const newRule = {
+                    id: `manual-${Date.now()}`,
+                    label: manualRuleLabel.trim() || pat,
+                    pattern: pat,
+                    matchType: manualRuleMatchType,
+                    enabled: true,
+                    note: '',
+                  }
+                  if (manualRuleList === 'whitelist') curWhite.push(newRule)
+                  else curBlack.push(newRule)
+                  mutateSavedUaRulesMutation.mutate({ rules: curWhite, blacklistRules: curBlack })
+                }}
+              >
+                <Select
+                  value={manualRuleList}
+                  onValueChange={(v) => setManualRuleList(v === 'blacklist' ? 'blacklist' : 'whitelist')}
+                >
+                  <SelectTrigger aria-label="规则归属名单" className="h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="whitelist">白名单规则</SelectItem>
+                    <SelectItem value="blacklist">黑名单规则</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select
+                  value={manualRuleMatchType}
+                  onValueChange={(v) => setManualRuleMatchType(v as UaMatchType)}
+                >
+                  <SelectTrigger aria-label="手工规则匹配方式" className="h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="exact">完全匹配</SelectItem>
+                    <SelectItem value="prefix">前缀匹配</SelectItem>
+                    <SelectItem value="contains">包含匹配</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Input
+                  aria-label="UA 规则名称"
+                  value={manualRuleLabel}
+                  onChange={(e) => setManualRuleLabel(e.target.value)}
+                  placeholder="备注名（如 Infuse）"
+                  className="text-xs"
+                />
+                <Input
+                  aria-label="UA 匹配内容"
+                  value={manualRulePattern}
+                  onChange={(e) => setManualRulePattern(e.target.value)}
+                  placeholder="UA 文本（如 Infuse-Direct/）"
+                  className="font-mono text-xs"
+                />
+                <AsyncActionButton
+                  type="submit"
+                  size="sm"
+                  pending={mutateSavedUaRulesMutation.isPending}
+                  disabled={!manualRulePattern.trim()}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  添加 UA 规则
+                </AsyncActionButton>
+              </form>
+
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {(
+                  [
+                    { title: '白名单规则', kind: 'whitelist' as const, list: accessPolicyQuery.data?.rules ?? [] },
+                    { title: '黑名单规则', kind: 'blacklist' as const, list: accessPolicyQuery.data?.blacklistRules ?? [] },
+                  ] as const
+                ).map((group) => (
+                  <div key={group.kind} className="space-y-2 rounded-xl border border-border p-3">
+                    <div className="flex items-center justify-between text-xs font-medium text-foreground">
+                      <span>{group.title}</span>
+                      <Badge variant="secondary">{group.list.length} 条</Badge>
+                    </div>
+                    {group.list.length === 0 ? (
+                      <div className="text-xs text-muted-foreground">暂无规则</div>
+                    ) : (
+                      <div className="divide-y divide-border rounded-lg border border-border">
+                        {group.list.map((r, idx) => (
+                          <div key={r.id || `${group.kind}-${idx}`} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-medium text-foreground">{r.label || r.pattern}</span>
+                                <Badge variant="outline">
+                                  {r.matchType === 'prefix' ? '前缀' : r.matchType === 'contains' ? '包含' : '完全'}
+                                </Badge>
+                              </div>
+                              <div className="truncate font-mono text-[11px] text-muted-foreground">{r.pattern}</div>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-rose-600 dark:text-rose-400"
+                              disabled={mutateSavedUaRulesMutation.isPending}
+                              onClick={() => {
+                                const curWhite = [...(accessPolicyQuery.data?.rules ?? [])]
+                                const curBlack = [...(accessPolicyQuery.data?.blacklistRules ?? [])]
+                                if (group.kind === 'whitelist') curWhite.splice(idx, 1)
+                                else curBlack.splice(idx, 1)
+                                mutateSavedUaRulesMutation.mutate({ rules: curWhite, blacklistRules: curBlack })
+                              }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             </CardContent>
           </Card>
 
@@ -1491,7 +1681,7 @@ export function PlaybackPage() {
             <DialogTitle>编辑媒体播放用户</DialogTitle>
             <DialogDescription>修改「{editUserTarget?.username ?? ''}」的显示名称与启用状态。</DialogDescription>
           </DialogHeader>
-          <DialogBody className="space-y-3">
+          <DialogBody className="max-h-[65vh] space-y-3 overflow-y-auto">
             <div className="space-y-1">
               <label htmlFor="edit-media-user-display" className="text-xs text-muted-foreground">
                 显示名称
@@ -1502,10 +1692,94 @@ export function PlaybackPage() {
                 onChange={(e) => setEditUserDisplayName(e.target.value)}
               />
             </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="edit-media-user-streams" className="text-xs text-muted-foreground">
+                  同时播放上限（1–20，留空不限）
+                </label>
+                <Input
+                  id="edit-media-user-streams"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={editUserMaxStreams}
+                  onChange={(e) => setEditUserMaxStreams(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="edit-media-user-expires" className="text-xs text-muted-foreground">
+                  账号有效期（可选）
+                </label>
+                <Input
+                  id="edit-media-user-expires"
+                  type="datetime-local"
+                  value={editUserExpiresAt}
+                  onChange={(e) => setEditUserExpiresAt(e.target.value)}
+                />
+              </div>
+            </div>
             <div className="flex items-center justify-between rounded-xl border border-border bg-secondary/40 px-3 py-2 text-xs">
               <span>启用该账号</span>
               <Switch checked={editUserEnabled} onCheckedChange={setEditUserEnabled} aria-label="启用媒体用户" />
             </div>
+            {(mappingsQuery.data?.items?.length ?? 0) > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-muted-foreground">媒体库访问权限</div>
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(mappingsQuery.data?.items ?? []).map((m) => {
+                    const libId = String(m.id)
+                    const grant = editUserGrants.find((g) => g.libraryId === libId)
+                    return (
+                      <div key={libId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(grant)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setEditUserGrants((prev) => [...prev, { libraryId: libId, canPlay: true, canDownload: false }])
+                              } else {
+                                setEditUserGrants((prev) => prev.filter((g) => g.libraryId !== libId))
+                              }
+                            }}
+                            className="h-3.5 w-3.5 accent-[var(--accent)]"
+                          />
+                          <span>{m.name || m.groupName || libId}</span>
+                        </label>
+                        {grant && (
+                          <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                            <label className="flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={grant.canPlay}
+                                onChange={(e) =>
+                                  setEditUserGrants((prev) =>
+                                    prev.map((g) => (g.libraryId === libId ? { ...g, canPlay: e.target.checked } : g)),
+                                  )
+                                }
+                              />
+                              可播放
+                            </label>
+                            <label className="flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={grant.canDownload}
+                                onChange={(e) =>
+                                  setEditUserGrants((prev) =>
+                                    prev.map((g) => (g.libraryId === libId ? { ...g, canDownload: e.target.checked } : g)),
+                                  )
+                                }
+                              />
+                              可下载
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </DialogBody>
           <DialogFooter>
             <Button size="sm" variant="outline" onClick={() => setEditUserTarget(null)}>
@@ -1612,7 +1886,7 @@ export function PlaybackPage() {
             <DialogTitle>新建媒体播放用户</DialogTitle>
             <DialogDescription>创建用于 Emby / Infuse / SenPlayer 登录的播放账号。</DialogDescription>
           </DialogHeader>
-          <DialogBody className="space-y-3">
+          <DialogBody className="max-h-[65vh] space-y-3 overflow-y-auto">
             {createUserMutation.error && <ErrorState title="创建用户失败" error={createUserMutation.error} />}
             <div className="space-y-1">
               <label htmlFor="media-user-name" className="text-xs text-muted-foreground">
@@ -1637,6 +1911,90 @@ export function PlaybackPage() {
                 onChange={(e) => setNewPassword(e.target.value)}
               />
             </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="media-user-streams" className="text-xs text-muted-foreground">
+                  同时播放上限（1–20，可选）
+                </label>
+                <Input
+                  id="media-user-streams"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={newUserMaxStreams}
+                  onChange={(e) => setNewUserMaxStreams(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="media-user-expires" className="text-xs text-muted-foreground">
+                  账号有效期（可选）
+                </label>
+                <Input
+                  id="media-user-expires"
+                  type="datetime-local"
+                  value={newUserExpiresAt}
+                  onChange={(e) => setNewUserExpiresAt(e.target.value)}
+                />
+              </div>
+            </div>
+            {(mappingsQuery.data?.items?.length ?? 0) > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-muted-foreground">媒体库访问权限</div>
+                <div className="divide-y divide-border rounded-xl border border-border">
+                  {(mappingsQuery.data?.items ?? []).map((m) => {
+                    const libId = String(m.id)
+                    const grant = newUserGrants.find((g) => g.libraryId === libId)
+                    return (
+                      <div key={libId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(grant)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setNewUserGrants((prev) => [...prev, { libraryId: libId, canPlay: true, canDownload: false }])
+                              } else {
+                                setNewUserGrants((prev) => prev.filter((g) => g.libraryId !== libId))
+                              }
+                            }}
+                            className="h-3.5 w-3.5 accent-[var(--accent)]"
+                          />
+                          <span>{m.name || m.groupName || libId}</span>
+                        </label>
+                        {grant && (
+                          <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                            <label className="flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={grant.canPlay}
+                                onChange={(e) =>
+                                  setNewUserGrants((prev) =>
+                                    prev.map((g) => (g.libraryId === libId ? { ...g, canPlay: e.target.checked } : g)),
+                                  )
+                                }
+                              />
+                              可播放
+                            </label>
+                            <label className="flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={grant.canDownload}
+                                onChange={(e) =>
+                                  setNewUserGrants((prev) =>
+                                    prev.map((g) => (g.libraryId === libId ? { ...g, canDownload: e.target.checked } : g)),
+                                  )
+                                }
+                              />
+                              可下载
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </DialogBody>
           <DialogFooter>
             <Button size="sm" variant="outline" onClick={() => setUserDialogOpen(false)}>

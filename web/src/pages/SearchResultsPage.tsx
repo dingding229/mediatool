@@ -72,6 +72,9 @@ export function SearchResultsPage() {
 
   const [filterKeyword, setFilterKeyword] = useState('')
   const [siteFilter, setSiteFilter] = useState('all')
+  const [resolutionFilter, setResolutionFilter] = useState('all')
+  const [sourceFilter, setSourceFilter] = useState('all')
+  const [codecFilter, setCodecFilter] = useState('all')
   const [sort, setSort] = useState('seeders_desc')
   const [freeOnly, setFreeOnly] = useState(false)
   const [ignoreMediaIdentity, setIgnoreMediaIdentity] = useState(false)
@@ -88,19 +91,25 @@ export function SearchResultsPage() {
     () => ({
       keyword: filterKeyword.trim() || undefined,
       accountId: siteFilter !== 'all' ? siteFilter : undefined,
+      resolution: resolutionFilter !== 'all' ? resolutionFilter : undefined,
+      source: sourceFilter !== 'all' ? sourceFilter : undefined,
+      codec: codecFilter !== 'all' ? codecFilter : undefined,
       sort,
       freeOnly: freeOnly ? 'true' : undefined,
       ignoreMediaIdentity: ignoreMediaIdentity ? 'true' : undefined,
       page,
       limit: PAGE_SIZE,
     }),
-    [filterKeyword, siteFilter, sort, freeOnly, ignoreMediaIdentity, page],
+    [filterKeyword, siteFilter, resolutionFilter, sourceFilter, codecFilter, sort, freeOnly, ignoreMediaIdentity, page],
   )
 
   const runQuery = useQuery({
     queryKey: queryKeys.search.run(runId, {
       keyword: queryObj.keyword,
       accountId: queryObj.accountId,
+      resolution: queryObj.resolution,
+      source: queryObj.source,
+      codec: queryObj.codec,
       sort: queryObj.sort,
       freeOnly: queryObj.freeOnly,
       ignoreMediaIdentity: queryObj.ignoreMediaIdentity,
@@ -279,17 +288,25 @@ export function SearchResultsPage() {
                   {sites.map((s) => (
                     <div
                       key={s.accountId}
+                      title={s.message || undefined}
                       className="flex items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs"
                     >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        {s.state === 'succeeded' ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                        ) : s.state === 'failed' || s.state === 'partial' ? (
-                          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
-                        ) : (
-                          <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          {s.state === 'succeeded' ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          ) : s.state === 'failed' || s.state === 'partial' ? (
+                            <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                          )}
+                          <span className="truncate font-medium">{s.name}</span>
+                        </div>
+                        {s.message && (s.state === 'failed' || s.state === 'partial') && (
+                          <div className="mt-0.5 truncate text-[11px] text-rose-600 dark:text-rose-400">
+                            {s.message}
+                          </div>
                         )}
-                        <span className="truncate font-medium">{s.name}</span>
                       </div>
                       <span className="shrink-0 text-muted-foreground tabular-nums">{s.count} 条</span>
                     </div>
@@ -354,12 +371,65 @@ export function SearchResultsPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  <Select
+                    value={resolutionFilter}
+                    onValueChange={(v) => {
+                      setResolutionFilter(v)
+                      setPage(1)
+                    }}
+                  >
+                    <SelectTrigger aria-label="分辨率筛选" className="h-8 w-28 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">全部分辨率</SelectItem>
+                      <SelectItem value="2160p">2160p</SelectItem>
+                      <SelectItem value="1080p">1080p</SelectItem>
+                      <SelectItem value="720p">720p</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={sourceFilter}
+                    onValueChange={(v) => {
+                      setSourceFilter(v)
+                      setPage(1)
+                    }}
+                  >
+                    <SelectTrigger aria-label="来源筛选" className="h-8 w-28 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">全部来源</SelectItem>
+                      <SelectItem value="BluRay">BluRay</SelectItem>
+                      <SelectItem value="Remux">Remux</SelectItem>
+                      <SelectItem value="WEB-DL">WEB-DL</SelectItem>
+                      <SelectItem value="HDTV">HDTV</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={codecFilter}
+                    onValueChange={(v) => {
+                      setCodecFilter(v)
+                      setPage(1)
+                    }}
+                  >
+                    <SelectTrigger aria-label="编码筛选" className="h-8 w-28 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">全部编码</SelectItem>
+                      <SelectItem value="H265">H.265</SelectItem>
+                      <SelectItem value="H264">H.264</SelectItem>
+                      <SelectItem value="AV1">AV1</SelectItem>
+                    </SelectContent>
+                  </Select>
                   <Select value={sort} onValueChange={setSort}>
                     <SelectTrigger aria-label="结果排序" className="h-8 w-36 text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="seeders_desc">做种人数优先</SelectItem>
+                      <SelectItem value="seeders_desc">做种人数降序</SelectItem>
+                      <SelectItem value="seeders_asc">做种人数升序</SelectItem>
                       <SelectItem value="promotion_asc">促销优先</SelectItem>
                       <SelectItem value="size_desc">体积从大到小</SelectItem>
                       <SelectItem value="size_asc">体积从小到大</SelectItem>
