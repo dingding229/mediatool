@@ -644,26 +644,6 @@ export function DownloadsPage() {
                             恢复
                           </Button>
                           {tr.flow?.retryable && (
-                            <AsyncActionButton
-                              size="sm"
-                              variant="outline"
-                              pending={sourcePreviewMutation.isPending && sourcePreviewMutation.variables === task.id}
-                              onClick={() => sourcePreviewMutation.mutate(task.id)}
-                            >
-                              来源预览
-                            </AsyncActionButton>
-                            <AsyncActionButton
-                              size="sm"
-                              variant="outline"
-                              pending={
-                                retryPipelineMutation.isPending &&
-                                retryPipelineMutation.variables?.kind === 'downloads' &&
-                                retryPipelineMutation.variables?.id === task.id
-                              }
-                              onClick={() => retryPipelineMutation.mutate({ kind: 'downloads', id: task.id })}
-                            >
-                              重试流水线
-                            </AsyncActionButton>
                             <Button
                               size="sm"
                               variant="outline"
