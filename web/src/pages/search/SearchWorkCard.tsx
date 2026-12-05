@@ -25,7 +25,7 @@ export function SearchWorkCard({ media, onEditIdentity }: SearchWorkCardProps) {
 
   const posterSrc = media && !posterFailed ? buildTmdbPosterSrc(media.posterPath) : null
   const overview = (media?.overview ?? '').trim()
-  const canToggleOverview = overview.length > 90
+  const canToggleOverview = overview.length > 60
 
   return (
     <Card className="border-amber-500/20 bg-[var(--accent-soft)]" data-testid="search-work-card">

@@ -179,7 +179,7 @@ test.describe('S17 业主第二批反馈端到端验证', () => {
     await ensureLoggedIn(page)
 
     const longOverview =
-      '在风云变幻的盛世长安，少女凭借过人胆识与聪慧步步为营，在家族变故与朝堂暗涌之间寻得真相，与志同道合的伙伴携手守望家国安宁与心中所爱，展开一段跌宕起伏的命运传奇故事。'
+      '在风云变幻的盛世长安，少女凭借过人胆识与聪慧步步为营，在家族变故与朝堂暗涌之间寻得真相，与志同道合的伙伴携手守望家国安宁与心中所爱，历经重重考验与命运转折，最终揭开尘封多年的秘密并书写一段跌宕起伏的传奇故事。'
 
     await page.route('**/api/v1/search/run-s17-demo*', (route) =>
       fulfillTyped(route, '/api/v1/search/{id}', 'get', {
