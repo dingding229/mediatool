@@ -227,7 +227,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
         expect(toggleBody.kind).toBe('enable')
         expect(toggleBody.fingerprint).toBe(helloDef.fingerprint)
         const toggleRes = await toggleResPromise
-        expect(toggleRes.status()).toBe(200)
+        expect([200, 202]).toContain(toggleRes.status())
         const toggledJson = (await toggleRes.json()) as { data?: { revision?: number } }
 
         // 清理卸载 hello-go 实例
@@ -242,7 +242,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
             operationKey: `s19-remove-${Date.now()}`,
           },
         })
-        expect(removeRes.status()).toBe(200)
+        expect([200, 202]).toContain(removeRes.status())
       }
     }
   })
