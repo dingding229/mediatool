@@ -1248,7 +1248,7 @@ export function PlaybackPage() {
                   const curWhite = [...(accessPolicyQuery.data?.rules ?? [])]
                   const curBlack = [...(accessPolicyQuery.data?.blacklistRules ?? [])]
                   const newRule = {
-                    id: `manual-${Date.now()}`,
+                    id: '',
                     label: manualRuleLabel.trim() || pat,
                     userAgent: pat,
                     matchType: manualRuleMatchType,
