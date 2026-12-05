@@ -466,8 +466,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
       const uploadRes = await page.request.post(`/api/v1/media/assets/${subAssetId}/subtitles`, {
         headers: { 'X-Requested-With': 'media-tool' },
         multipart: {
-          uploadId: `s19-sub-${Date.now()}`,
-          language: 'zh-CN',
+          uploadId: randomUUID(),
           file: {
             name: 's19-delete-me.zh.srt',
             mimeType: 'application/x-subrip',
@@ -503,10 +502,10 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
       expect(delSubRes.status()).toBe(200)
 
       // 回读确认字幕记录已消失
-      const afterSubs = await page.request.get(`/api/v1/media/assets/${subAssetId}/subtitles`)
+      const afterSubs = await page.request.get(`/api/v1/media/library/managed/${subAssetId}/subtitles`)
       expect(afterSubs.status()).toBe(200)
-      const afterSubsJson = (await afterSubs.json()) as { data?: { items?: Array<{ id: string }> } }
-      expect((afterSubsJson.data?.items ?? []).some((s) => s.id === uploadedSub.data!.id)).toBe(false)
+      const afterSubsJson = (await afterSubs.json()) as { data?: { entries?: Array<{ id: string }> } }
+      expect((afterSubsJson.data?.entries ?? []).some((s) => s.id === uploadedSub.data!.id)).toBe(false)
     } finally {
       execTestSql(`
         DELETE FROM managed_subtitles WHERE asset_id = '${subAssetId}';
