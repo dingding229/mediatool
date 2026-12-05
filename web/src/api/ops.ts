@@ -621,18 +621,36 @@ export interface SystemOperationRecord {
 export async function listSystemOperations(): Promise<SystemOperationRecord[]> {
   const res = await openapiClient.GET('/api/v1/system/operations')
   const raw = unwrap(res)
-  const list = Array.isArray(raw)
-    ? raw
-    : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
-      ? (raw as { items: unknown[] }).items
-      : []
-  return list
-    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-    .map((x, idx) => ({
-      id: typeof x.id === 'string' ? x.id : String(idx),
-      kind: typeof x.kind === 'string' ? x.kind : typeof x.operation === 'string' ? x.operation : undefined,
-      state: typeof x.state === 'string' ? x.state : typeof x.status === 'string' ? x.status : undefined,
-      message: typeof x.message === 'string' ? x.message : undefined,
-      updatedAt: typeof x.updatedAt === 'string' ? x.updatedAt : typeof x.createdAt === 'string' ? x.createdAt : undefined,
-    }))
+  const out: SystemOperationRecord[] = []
+  if (raw.postgres) {
+    out.push({
+      id: 'postgres',
+      kind: 'PostgreSQL',
+      state: raw.postgres.state,
+      message: raw.postgres.message || `延迟 ${raw.postgres.latencyMs} ms`,
+    })
+  }
+  if (raw.migration !== null && raw.migration !== undefined) {
+    out.push({
+      id: 'migration',
+      kind: '数据库 Schema',
+      state: `v${raw.migration}`,
+      message: raw.databaseBytes ? `占用 ${(raw.databaseBytes / (1024 * 1024)).toFixed(1)} MiB` : undefined,
+    })
+  }
+  if (raw.pendingNotifications !== null && raw.pendingNotifications !== undefined) {
+    out.push({
+      id: 'notifications',
+      kind: '待发通知队列',
+      state: String(raw.pendingNotifications),
+    })
+  }
+  if (Array.isArray(raw.workers)) {
+    out.push({
+      id: 'workers',
+      kind: '后台 Worker 心跳',
+      state: `${raw.workers.length} 个`,
+    })
+  }
+  return out
 }
