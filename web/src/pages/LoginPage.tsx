@@ -239,7 +239,8 @@ export function LoginPage() {
                   />
                   <button
                     type="button"
-                    aria-label={showLoginPw ? '隐藏密码' : '显示密码'}
+                    aria-label={showLoginPw ? '隐藏明文' : '显示明文'}
+                    title={showLoginPw ? '隐藏明文' : '显示明文'}
                     onClick={() => setShowLoginPw((v) => !v)}
                     className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
                   >
