@@ -143,11 +143,20 @@ export function siteStatusMeta(
   if (!acc.enabled) {
     return { label: '已停用', variant: 'secondary', detail: '' }
   }
-  if (metric?.state === 'failed' || acc.lastCheckState === 'failed') {
-    const detail = metric?.message || acc.lastCheckMessage || '请检查站点登录、Cookie 或网络连接'
+  if (metric?.state === 'failed') {
+    const detail = metric.message || acc.lastCheckMessage || '请检查站点登录、Cookie 或网络连接'
+    return {
+      label: '采集失败',
+      variant: 'destructive',
+      detail,
+      needsCookieUpdate: true,
+    }
+  }
+  if (acc.lastCheckState === 'failed') {
+    const detail = acc.lastCheckMessage || '请检查站点登录、Cookie 或网络连接'
     const isAuthError = /cookie|登录|失效|认证|过期|未登录/i.test(detail)
     return {
-      label: isAuthError ? '登录失效' : '采集失败',
+      label: isAuthError ? '登录失效' : '检测失败',
       variant: 'destructive',
       detail,
       needsCookieUpdate: true,

@@ -250,7 +250,7 @@ export function buildSubscriptionUpsertInput(
       include: parseKeywordList(draft.includeText),
       exclude: parseKeywordList(draft.excludeText),
       includeHistory: draft.includeHistory,
-      ...(draft.releaseSource && draft.releaseSource !== 'any' ? { releaseSource: draft.releaseSource } : {}),
+      ...(draft.releaseSource && draft.releaseSource !== 'any' ? { source: draft.releaseSource } : {}),
       ...(draft.codec && draft.codec !== 'any' ? { codec: draft.codec } : {}),
       ...(draft.rejectHR !== undefined ? { rejectHR: draft.rejectHR } : {}),
       minSize: 0,

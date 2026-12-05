@@ -54,7 +54,7 @@ import {
   type ExternalApiKeyItem,
   type NamingPreviewResult,
 } from '@/api/settings'
-import { logout } from '@/api/auth'
+import { logoutAdministrator } from '@/api/auth'
 import { getApplicationSettings } from '@/api/playback'
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
@@ -255,7 +255,7 @@ export function SettingsPage() {
   })
 
   const logoutCurrentMutation = useMutation({
-    mutationFn: () => logout(),
+    mutationFn: () => logoutAdministrator(),
     onSettled: async () => {
       queryClient.setQueryData(queryKeys.auth.session, null)
       await navigate({ to: '/login', replace: true })

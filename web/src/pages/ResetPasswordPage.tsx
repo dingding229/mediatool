@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { KeyRound, LogOut } from 'lucide-react'
-import { changeAdministratorPassword, logout } from '@/api/auth'
+import { changeAdministratorPassword, logoutAdministrator } from '@/api/auth'
 import { queryKeys } from '@/api/query-client'
 import { AsyncActionButton } from '@/components/common/AsyncActionButton'
 import { ErrorState } from '@/components/common/StateViews'
@@ -44,7 +44,7 @@ export function ResetPasswordPage() {
   })
 
   const logoutMutation = useMutation({
-    mutationFn: () => logout(),
+    mutationFn: () => logoutAdministrator(),
     onSettled: async () => {
       queryClient.setQueryData(queryKeys.auth.session, null)
       await navigate({ to: '/login', replace: true })

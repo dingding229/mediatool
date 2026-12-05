@@ -206,7 +206,7 @@ export function SubscriptionsPage() {
     setRuleKeyword(rec.rules?.keyword ?? '')
     setRuleResolution(rec.rules?.resolution || 'any')
     setRuleSource(rec.source || 'search')
-    setRuleReleaseSource(rec.rules?.releaseSource || 'any')
+    setRuleReleaseSource(rec.rules?.source || 'any')
     setRuleCodec(rec.rules?.codec || 'any')
     setRuleRejectHR(Boolean(rec.rules?.rejectHR))
     setRuleIncludeHistory(Boolean(rec.rules?.includeHistory))

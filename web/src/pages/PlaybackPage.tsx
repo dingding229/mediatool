@@ -60,6 +60,7 @@ import {
   type IpBlockCheckResult,
   type MediaUser,
   type PlayerAccessObservation,
+  type PlayerAccessPolicy,
   type UaMatchType,
 } from '@/api/playback'
 import { queryKeys } from '@/api/query-client'
@@ -1249,10 +1250,9 @@ export function PlaybackPage() {
                   const newRule = {
                     id: `manual-${Date.now()}`,
                     label: manualRuleLabel.trim() || pat,
-                    pattern: pat,
+                    userAgent: pat,
                     matchType: manualRuleMatchType,
                     enabled: true,
-                    note: '',
                   }
                   if (manualRuleList === 'whitelist') curWhite.push(newRule)
                   else curBlack.push(newRule)
@@ -1329,12 +1329,12 @@ export function PlaybackPage() {
                           <div key={r.id || `${group.kind}-${idx}`} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-medium text-foreground">{r.label || r.pattern}</span>
+                                <span className="font-medium text-foreground">{r.label || r.userAgent}</span>
                                 <Badge variant="outline">
                                   {r.matchType === 'prefix' ? '前缀' : r.matchType === 'contains' ? '包含' : '完全'}
                                 </Badge>
                               </div>
-                              <div className="truncate font-mono text-[11px] text-muted-foreground">{r.pattern}</div>
+                              <div className="truncate font-mono text-[11px] text-muted-foreground">{r.userAgent}</div>
                             </div>
                             <Button
                               type="button"
