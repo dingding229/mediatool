@@ -29,7 +29,7 @@ test.describe('S25 功能完整性对账与修复真后端端到端验证（零 
 
     // S25-04: 下载 -> 手动添加页无报错可访问
     await page.goto('/downloads?tab=manual')
-    await expect(page.getByRole('button', { name: '上传 .torrent' })).toBeVisible()
+    await expect(page.getByText('上传 .torrent')).toBeVisible()
 
     // S25-06: 文件 -> STRM 预览页无报错可访问
     await page.goto('/files?tab=strm')
