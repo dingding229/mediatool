@@ -432,6 +432,8 @@ export async function saveUpdateCheckSettings(
 }
 
 export async function checkIdleUpdateConditions() {
-  const res = await openapiClient.GET('/api/v1/system/online-update/idle/check')
+  const res = await openapiClient.POST('/api/v1/system/online-update/idle/check', {
+    params: { header: CSRF_HEADER },
+  })
   return unwrap(res)
 }

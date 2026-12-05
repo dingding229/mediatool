@@ -1074,18 +1074,22 @@ export function SubscriptionsPage() {
                         )}
                         {Array.isArray(d.checks) && d.checks.length > 0 && (
                           <div className="mt-1 flex flex-wrap gap-1.5">
-                            {d.checks.map((chk, cIdx) => (
-                              <span
-                                key={`${chk.field || cIdx}-${cIdx}`}
-                                className={`rounded px-1.5 py-0.5 text-[10px] ${
-                                  chk.matched
-                                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                                    : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                                }`}
-                              >
-                                {chk.field || '规则'}：{chk.expected || '—'} / {chk.actual || '—'}
-                              </span>
-                            ))}
+                            {d.checks.map((chk, cIdx) => {
+                              const passed =
+                                chk.state === 'passed' || chk.state === 'matched' || chk.state === 'ok'
+                              return (
+                                <span
+                                  key={`${chk.key || cIdx}-${cIdx}`}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] ${
+                                    passed
+                                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                                  }`}
+                                >
+                                  {chk.label || chk.key || '规则'}：{chk.expected || '—'} / {chk.actual || '—'}
+                                </span>
+                              )
+                            })}
                           </div>
                         )}
                       </div>

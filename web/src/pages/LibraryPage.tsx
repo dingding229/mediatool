@@ -261,10 +261,10 @@ export function LibraryPage() {
                 variant="outline"
                 onClick={() => {
                   const cur = crumbs[crumbs.length - 1]
-                  if (cur) setActiveDetailId(cur.id)
+                  if (cur) setDetailId(cur.id)
                 }}
               >
-                <Pencil className="h-3.5 w-3.5" />
+                <Edit3 className="h-3.5 w-3.5" />
                 编辑当前{crumbs.length === 1 ? '剧集' : '季'}元数据
               </Button>
             )}

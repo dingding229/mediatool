@@ -1483,7 +1483,7 @@ export function PlaybackPage() {
                             <span className="truncate font-mono text-foreground">{ev.userAgent || '—'}</span>
                           </div>
                           <div className="text-muted-foreground">
-                            IP {ev.clientIp || '—'} · HTTP {ev.httpStatus || '—'}
+                            IP {ev.clientIp || '—'} · HTTP {ev.status || '—'}
                             {ev.reason ? ` · ${ev.reason}` : ''}
                           </div>
                         </div>
@@ -1821,9 +1821,9 @@ export function PlaybackPage() {
               ) : (
                 <div className="divide-y divide-border rounded-lg border border-border">
                   {(activityDevicesQuery.data?.items ?? []).map((dev) => (
-                    <div key={dev.deviceId} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <div key={dev.id} className="flex items-center justify-between gap-2 px-3 py-2">
                       <div className="min-w-0">
-                        <div className="font-medium text-foreground">{dev.deviceName || dev.deviceId}</div>
+                        <div className="font-medium text-foreground">{dev.name || dev.id}</div>
                         <div className="text-[11px] text-muted-foreground">
                           {dev.client || '未知客户端'} · {dev.lastIp || '—'}
                         </div>
@@ -1833,11 +1833,11 @@ export function PlaybackPage() {
                         variant="outline"
                         pending={
                           revokeDeviceMutation.isPending &&
-                          revokeDeviceMutation.variables?.deviceId === dev.deviceId
+                          revokeDeviceMutation.variables?.deviceId === dev.id
                         }
                         onClick={() => {
                           if (activityUser) {
-                            revokeDeviceMutation.mutate({ userId: activityUser.id, deviceId: dev.deviceId })
+                            revokeDeviceMutation.mutate({ userId: activityUser.id, deviceId: dev.id })
                           }
                         }}
                       >
@@ -1857,10 +1857,10 @@ export function PlaybackPage() {
               ) : (
                 <div className="divide-y divide-border rounded-lg border border-border">
                   {(activityHistoryQuery.data?.items ?? []).map((h, idx) => (
-                    <div key={h.id || idx} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <div key={h.itemId || idx} className="flex items-center justify-between gap-2 px-3 py-2">
                       <span className="truncate font-medium text-foreground">{h.name || h.itemId}</span>
                       <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                        {h.playedAt ? new Date(h.playedAt).toLocaleString('zh-CN') : '—'}
+                        {h.lastPlayedAt ? new Date(h.lastPlayedAt).toLocaleString('zh-CN') : '—'}
                       </span>
                     </div>
                   ))}

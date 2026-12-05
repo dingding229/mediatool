@@ -212,7 +212,7 @@ export function SettingsPage() {
   })
 
   useEffect(() => {
-    const cfg = updatesQuery.data?.settings
+    const cfg = updatesQuery.data
     if (!cfg) return
     setAutoCheckEnabled(Boolean(cfg.enabled))
     if (cfg.intervalHours) setAutoCheckIntervalHours(String(cfg.intervalHours))
@@ -223,7 +223,6 @@ export function SettingsPage() {
       saveUpdateCheckSettings({
         enabled: autoCheckEnabled,
         intervalHours: Math.max(1, Math.min(168, Number.parseInt(autoCheckIntervalHours, 10) || 12)),
-        revision: updatesQuery.data?.settings?.revision ?? 1,
       }),
     onSuccess: () => {
       toast.success('自动检查更新设置已保存')

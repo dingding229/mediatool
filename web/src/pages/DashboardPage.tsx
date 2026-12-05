@@ -242,7 +242,7 @@ export function DashboardPage() {
       label: '系统负载 (1/5/15m)',
       value:
         runtime?.load1 !== undefined
-          ? `${runtime.load1.toFixed(2)} / ${(runtime.load5 ?? 0).toFixed(2)} / ${(runtime.load15 ?? 0).toFixed(2)}`
+          ? `${runtime.load1.toFixed(2)} / ${(runtime.loadAverage?.[1] ?? 0).toFixed(2)} / ${(runtime.loadAverage?.[2] ?? 0).toFixed(2)}`
           : '—',
       icon: Cpu,
     },

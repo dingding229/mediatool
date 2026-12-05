@@ -304,15 +304,19 @@ export async function operatePluginWorkflow(input: PluginWorkflowOperationInput)
 }
 
 export async function getPluginWorkflowDefinition(id: string) {
-  const res = await openapiClient.GET('/api/v1/plugins/workflows/{id}', {
-    params: { path: { id } },
+  const res = await openapiClient.GET('/api/v1/plugins/workflows', {
+    params: { query: { view: 'definition', workflowId: id } },
   })
   return unwrap(res)
 }
 
-export async function listPluginWorkflowRuns(id: string, page = 1, pageSize = 25) {
-  const res = await openapiClient.GET('/api/v1/plugins/workflows/{id}/runs', {
-    params: { path: { id }, query: { page, pageSize } },
+export async function listPluginWorkflowRuns(
+  id: string,
+  page = 1,
+  pageSize: 10 | 20 | 25 | 50 | 100 = 25,
+) {
+  const res = await openapiClient.GET('/api/v1/plugins/workflows', {
+    params: { query: { view: 'runs', workflowId: id, page, pageSize } },
   })
   return unwrap(res)
 }

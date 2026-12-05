@@ -20,6 +20,7 @@ import {
   listSearchRuns,
   searchTmdbMedia,
   startSearchRun,
+  type DiscoverySourceCard,
   type MetadataItem,
   type SearchSubmitFailure,
 } from '@/api/search'
@@ -603,14 +604,9 @@ export function SearchPage() {
                 <Card key={`${card.instanceId}-${card.mediaType}-${card.tmdbId}`} className="overflow-hidden">
                   <CardContent className="flex flex-col justify-between gap-3 p-4">
                     <div className="flex gap-3">
-                      {card.posterUrl && (
-                        <img
-                          src={card.posterUrl}
-                          alt={card.title}
-                          loading="lazy"
-                          className="h-24 w-16 shrink-0 rounded-lg object-cover bg-secondary"
-                        />
-                      )}
+                      <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg bg-secondary/70 text-muted-foreground">
+                        <Film className="h-5 w-5" />
+                      </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center justify-between gap-2">
                           <button
@@ -626,9 +622,6 @@ export function SearchPage() {
                           {card.year > 0 ? `${card.year} · ` : ''}
                           TMDB {card.tmdbId} · 来源 {card.source || '插件'}
                         </div>
-                        {card.overview && (
-                          <p className="line-clamp-2 text-[11px] text-muted-foreground">{card.overview}</p>
-                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -684,9 +677,9 @@ export function SearchPage() {
                 关闭
               </Button>
             </div>
-            {discoverDetail.overview && (
-              <p className="text-xs leading-relaxed text-muted-foreground">{discoverDetail.overview}</p>
-            )}
+            <div className="rounded-lg border border-border bg-secondary/30 p-3 text-xs text-muted-foreground">
+              来源插件实例：{discoverDetail.instanceId || '—'} · 类别：{discoverDetail.kind || 'discover'}
+            </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button size="sm" variant="outline" onClick={() => setDiscoverDetail(null)}>
                 关闭
