@@ -156,8 +156,8 @@ export function PluginsPage() {
     mutationFn: async ({ inst, nextEnabled }: { inst: PluginInstance; nextEnabled: boolean }) => {
       let fp = catalogQuery.data?.items?.find((c) => c.manifest.id === inst.pluginId)?.fingerprint
       if (!fp) {
-        const detail = await getPluginDetail(inst.id)
-        fp = detail.definition?.fingerprint
+        const info = await inspect(inst.id)
+        fp = info.fingerprint
       }
       return operate({
         kind: nextEnabled ? 'enable' : 'disable',

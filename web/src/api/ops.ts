@@ -575,7 +575,7 @@ export async function deleteCacheItem(kind: string, id: string) {
 }
 
 export async function getTaskControlStatus(kind: string, id: string) {
-  const res = await openapiClient.GET('/api/v1/tasks/{kind}/{id}/control', {
+  const res = await openapiClient.GET('/api/v1/tasks/{kind}/{id}', {
     params: { path: { kind, id } },
   })
   return unwrap(res)
