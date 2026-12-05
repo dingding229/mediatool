@@ -8,9 +8,14 @@ function execTestSql(sql: string): string {
   if (!dbUrl || !dbUrl.includes('media_tool_test')) {
     throw new Error(`Refusing to execute E2E fixture SQL without media_tool_test DSN (got: ${dbUrl ? 'non-test' : 'empty'})`)
   }
-  return execFileSync('psql', [dbUrl, '-v', 'ON_ERROR_STOP=1', '-tAc', sql], {
-    encoding: 'utf8',
-  }).trim()
+  try {
+    return execFileSync('psql', [dbUrl, '-v', 'ON_ERROR_STOP=1', '-tAc', sql], {
+      encoding: 'utf8',
+    }).trim()
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.replace(/postgres:\/\/[^\s]+/g, 'postgres://<redacted>') : String(err)
+    throw new Error(`execTestSql failed: ${msg}`)
+  }
 }
 
 test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
@@ -301,7 +306,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
     // 在 media_tool_test 模拟插件定义权限扩大（approved_fingerprint 落后 + reason=permission_review_required）
     execTestSql(`
       UPDATE plugin_v2_instances
-      SET approved_fingerprint = 'stale-s19-fp',
+      SET approved_fingerprint = '${'0'.repeat(64)}',
           runtime_state = 'needs_action',
           desired_state = 'disabled',
           reason = 'permission_review_required'
