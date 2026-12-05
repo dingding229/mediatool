@@ -17,8 +17,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -258,9 +256,13 @@ func TestS19STRMRepairRetryAcceptsDigestPayload(t *testing.T) {
 
 type s19FakeCloudServer struct {
 	pb.UnimplementedCloudDriveFileSrvServer
+	files map[string]*pb.CloudDriveFile
 }
 
-func (s19FakeCloudServer) FindFileByPath(context.Context, *pb.FindFileByPathRequest) (*pb.CloudDriveFile, error) {
+func (s s19FakeCloudServer) FindFileByPath(_ context.Context, req *pb.FindFileByPathRequest) (*pb.CloudDriveFile, error) {
+	if f, ok := s.files[req.GetPath()]; ok {
+		return f, nil
+	}
 	return nil, status.Error(codes.NotFound, "not found")
 }
 
@@ -347,18 +349,33 @@ func TestS19OrganizeConfirmSeriesCandidateWithEpisodes(t *testing.T) {
 	ctx, store := pluginHTTPFixture(t)
 	c := cfg()
 	c.STRMOutputDir = t.TempDir()
-	localRoot := t.TempDir()
-	c.LocalBrowseRoots = []string{localRoot}
-	c.STRMAllowedRoots = []string{localRoot}
+	c.STRMAllowedRoots = []string{"/115/S19"}
 	token := legacyAdminCookie(c.SessionKey, time.Now().Add(time.Hour))
 	if _, err := fixtures.Register(t, ctx, accounts.Repository{DB: store.DB}, "s19_admin", "synthetic-password", token); err != nil {
 		t.Fatal(err)
 	}
 
-	localFile := filepath.Join(localRoot, "S19Show.S01E01E02.mkv")
-	if err := os.WriteFile(localFile, []byte("s19-series-fixture"), 0600); err != nil {
+	cloudPath := "/115/S19/S19Show.S01E01E02.mkv"
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
 		t.Fatal(err)
 	}
+	srv := grpc.NewServer()
+	pb.RegisterCloudDriveFileSrvServer(srv, s19FakeCloudServer{
+		files: map[string]*pb.CloudDriveFile{
+			cloudPath: {
+				Id:           "s19-series-file-id",
+				FullPathName: cloudPath,
+				Name:         "S19Show.S01E01E02.mkv",
+				Size:         18,
+				FileType:     pb.CloudDriveFile_File,
+				FileHashes:   map[uint32]string{},
+			},
+		},
+	})
+	go srv.Serve(lis)
+	defer srv.Stop()
+	defer lis.Close()
 
 	vault, err := secrets.New(strings.Repeat("9", 64))
 	if err != nil {
@@ -381,6 +398,16 @@ func TestS19OrganizeConfirmSeriesCandidateWithEpisodes(t *testing.T) {
 		}),
 	}
 
+	cloud, err := mgr.Repository.Save(ctx, "", integrations.Input{
+		Kind:     "clouddrive2",
+		Name:     "S19 Series CD2",
+		Enabled:  true,
+		Settings: map[string]any{"endpoint": "http://" + lis.Addr().String(), "cloudRoot": "/115/S19"},
+		Secrets:  map[string]string{"token": "s19-token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := mgr.Repository.Save(ctx, "", integrations.Input{
 		Kind:    "tmdb",
 		Name:    "S19 TMDB",
@@ -389,13 +416,12 @@ func TestS19OrganizeConfirmSeriesCandidateWithEpisodes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	storageID := jobs.UUID()
 	fileID := jobs.UUID()
 	candID := jobs.UUID()
-	if _, err := store.DB.Exec(ctx, `INSERT INTO storage_connections(id,name,provider)VALUES($1,'s19-local','local')`, storageID); err != nil {
+	if _, err := store.DB.Exec(ctx, `INSERT INTO storage_connections(id,name,provider)VALUES($1,'s19-cd2','clouddrive2')`, cloud.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB.Exec(ctx, `INSERT INTO cloud_files(id,storage_id,provider_file_id,full_path,size_bytes)VALUES($1,$2,$3,$3,$4)`, fileID, storageID, localFile, int64(len("s19-series-fixture"))); err != nil {
+	if _, err := store.DB.Exec(ctx, `INSERT INTO cloud_files(id,storage_id,provider_file_id,full_path,size_bytes)VALUES($1,$2,'s19-series-file-id',$3,18)`, fileID, cloud.ID, cloudPath); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.DB.Exec(ctx, `INSERT INTO library_candidates(id,file_id)VALUES($1,$2)`, candID, fileID); err != nil {

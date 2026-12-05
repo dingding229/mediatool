@@ -456,7 +456,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
     const subAssetId = randomUUID()
     const subMediaId = randomUUID()
     execTestSql(`
-      INSERT INTO storage_connections(id, name, provider) VALUES ('${subStorageId}', 's19-sub-store', 'local');
+      INSERT INTO storage_connections(id, name, provider) VALUES ('${subStorageId}', 's19-sub-store', 'clouddrive2');
       INSERT INTO cloud_files(id, storage_id, full_path, size_bytes) VALUES ('${subFileId}', '${subStorageId}', '/s19/sub-movie.mkv', 2048);
       INSERT INTO media_assets(id, cloud_file_id) VALUES ('${subAssetId}', '${subFileId}');
       INSERT INTO media_items(id, media_type, tmdb_id, title, release_year, metadata) VALUES ('${subMediaId}', 'movie', 990109, 'S19字幕测试影片', '2026', '{}');
@@ -524,7 +524,7 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
     const orgCandId = randomUUID()
     const localSamplePath = `${process.env.E2E_FILE_ROOT || '/tmp'}/Owned Film.mkv`
     execTestSql(`
-      INSERT INTO storage_connections(id, name, provider) VALUES ('${orgStorageId}', 's19-org-local', 'local');
+      INSERT INTO storage_connections(id, name, provider) VALUES ('${orgStorageId}', 's19-org-local', 'clouddrive2');
       INSERT INTO cloud_files(id, storage_id, provider_file_id, full_path, size_bytes)
       VALUES ('${orgFileId}', '${orgStorageId}', '${localSamplePath}', '${localSamplePath}', 40);
       INSERT INTO library_candidates(id, file_id) VALUES ('${orgCandId}', '${orgFileId}');
