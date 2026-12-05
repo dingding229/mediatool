@@ -240,7 +240,7 @@ export function PlaybackPage() {
     mutationFn: () => clearPlayerObservations(accessPolicyQuery.data?.revision),
     onSuccess: () => {
       toast.success('已清空播放器 UA 观测记录')
-      void queryClient.invalidateQueries({ queryKey: queryKeys.playback.observations })
+      void queryClient.invalidateQueries({ queryKey: ['playback', 'observations'] })
     },
   })
 

@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test'
-import { loginRealBackend } from './helpers/real-backend'
+import { ensureLoggedIn } from './helpers/typed-route'
 
 test.describe('S25 功能完整性对账与修复真后端端到端验证（零 API Mock）', () => {
   test('1. S25-00/01/02：闲时更新条件只读诊断展示后端 conditions + 播放器清空观测记录按钮可见 + 站点千分位格式', async ({ page }) => {
-    await loginRealBackend(page)
+    await ensureLoggedIn(page)
 
     // S25-01: 设置 -> 关于与更新：点击「检查执行条件」必须展示后端真实 conditions 列表
     await page.goto('/settings?tab=about')
