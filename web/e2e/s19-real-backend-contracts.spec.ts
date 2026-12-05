@@ -1,5 +1,17 @@
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { ensureLoggedIn } from './helpers/typed-route'
+
+function execTestSql(sql: string): string {
+  const dbUrl = process.env.DATABASE_URL || process.env.TEST_DATABASE_URL || ''
+  if (!dbUrl || !dbUrl.includes('media_tool_test')) {
+    throw new Error(`Refusing to execute E2E fixture SQL without media_tool_test DSN (got: ${dbUrl ? 'non-test' : 'empty'})`)
+  }
+  return execFileSync('psql', [dbUrl, '-v', 'ON_ERROR_STOP=1', '-tAc', sql], {
+    encoding: 'utf8',
+  }).trim()
+}
 
 test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
   test('1. S19-01/02/03/05/11/14/19：PT站点增改回读、改密契约、媒体用户保留授权与注销会话、插件列表启停、首页摘要与中文错误', async ({
@@ -244,6 +256,311 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
         })
         expect([200, 202]).toContain(removeRes.status())
       }
+    }
+  })
+
+  test('2. S19-06/07/08/09/12：插件权限扩大确认、运维重试真实revision、下载重试reconcile、删除外挂字幕、入库确认剧集集数', async ({
+    page,
+  }) => {
+    await ensureLoggedIn(page)
+
+    // --- S19-06: 插件权限扩大确认（kind=review + scopes）→ 回读 approvedScopes ---
+    const catalogRes = await page.request.get('/api/v1/plugins/catalog')
+    expect(catalogRes.status()).toBe(200)
+    const catalogJson = (await catalogRes.json()) as {
+      data?: {
+        items?: Array<{
+          fingerprint?: string
+          manifest?: { id?: string; permissions?: Array<{ scope?: string }> }
+        }>
+      }
+    }
+    const helloDef = catalogJson.data?.items?.find((c) => c.manifest?.id === 'hello-go')
+    expect(helloDef?.fingerprint).toBeTruthy()
+    const expectedScopes = (helloDef?.manifest?.permissions ?? [])
+      .map((p) => p.scope)
+      .filter((s): s is string => Boolean(s))
+      .sort()
+    const installRes = await page.request.post('/api/v1/plugins/operations', {
+      headers: { 'X-Requested-With': 'media-tool' },
+      data: {
+        kind: 'install',
+        pluginId: 'hello-go',
+        fingerprint: helloDef!.fingerprint,
+        scopes: expectedScopes,
+        config: {},
+        confirm: true,
+        operationKey: `s19-06-install-${Date.now()}`,
+      },
+    })
+    expect([200, 201, 202]).toContain(installRes.status())
+    const installed = (await installRes.json()) as { data?: { id?: string; revision?: number } }
+    const instId = installed.data?.id
+    expect(instId).toBeTruthy()
+
+    // 在 media_tool_test 模拟插件定义权限扩大（approved_fingerprint 落后 + reason=permission_review_required）
+    execTestSql(`
+      UPDATE plugin_v2_instances
+      SET approved_fingerprint = 'stale-s19-fp',
+          runtime_state = 'needs_action',
+          desired_state = 'disabled',
+          reason = 'permission_review_required'
+      WHERE id = '${instId}';
+      DELETE FROM plugin_v2_grants WHERE instance_id = '${instId}';
+    `)
+
+    await page.goto('/plugins?tab=installed')
+    await page.getByRole('button', { name: '审查并确认权限' }).first().click()
+    const reviewDlg = page.getByRole('dialog')
+    await expect(reviewDlg).toBeVisible()
+    const reviewReqPromise = page.waitForRequest(
+      (req) => req.url().includes('/api/v1/plugins/operations') && req.method() === 'POST',
+    )
+    const reviewResPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/plugins/operations') && res.request().method() === 'POST',
+    )
+    await reviewDlg.getByRole('button', { name: '确认新权限并启用' }).click()
+    const reviewReq = await reviewReqPromise
+    const reviewBody = reviewReq.postDataJSON() as { kind?: string; scopes?: string[]; fingerprint?: string }
+    expect(reviewBody.kind).toBe('review')
+    expect([...(reviewBody.scopes ?? [])].sort()).toEqual(expectedScopes)
+    expect(reviewBody.fingerprint).toBe(helloDef!.fingerprint)
+    const reviewRes = await reviewResPromise
+    expect([200, 202]).toContain(reviewRes.status())
+    const reviewedJson = (await reviewRes.json()) as { data?: { revision?: number } }
+
+    // 回读 review 计划确认 approvedScopes 已更新且 added 清空
+    const afterReview = await page.request.get(`/api/v1/plugins/${instId}/review`)
+    expect(afterReview.status()).toBe(200)
+    const afterReviewJson = (await afterReview.json()) as {
+      data?: { approvedScopes?: string[]; added?: string[] }
+    }
+    expect([...(afterReviewJson.data?.approvedScopes ?? [])].sort()).toEqual(expectedScopes)
+    expect(afterReviewJson.data?.added ?? []).toEqual([])
+
+    // 清理卸载测试插件实例
+    const removeRes = await page.request.post('/api/v1/plugins/operations', {
+      headers: { 'X-Requested-With': 'media-tool' },
+      data: {
+        kind: 'remove',
+        instanceId: instId,
+        expectedRevision: reviewedJson.data?.revision ?? (installed.data?.revision ?? 1) + 1,
+        fingerprint: helloDef!.fingerprint,
+        confirm: true,
+        operationKey: `s19-06-remove-${Date.now()}`,
+      },
+    })
+    expect([200, 202]).toContain(removeRes.status())
+
+    // --- S19-07: 运维页重试失败任务（非 1 真实 revision）→ 回读状态已排队 ---
+    const jobId = randomUUID()
+    execTestSql(`
+      INSERT INTO jobs(id, kind, queue, state, control_revision, payload, last_error, created_at, updated_at)
+      VALUES ('${jobId}', 'system.check', 'default', 'failed', 3, '{"source":"s19-e2e"}'::jsonb, 's19 fixture failure', now(), now());
+    `)
+    try {
+      await page.goto('/ops?tab=jobs')
+      const jobRow = page
+        .locator('div')
+        .filter({ hasText: 'system.check' })
+        .filter({ has: page.getByRole('button', { name: '重试' }) })
+        .first()
+      await expect(jobRow).toBeVisible()
+      const ctrlReqPromise = page.waitForRequest(
+        (req) => req.url().includes(`/api/v1/tasks/jobs/${jobId}/control`) && req.method() === 'POST',
+      )
+      const ctrlResPromise = page.waitForResponse(
+        (res) => res.url().includes(`/api/v1/tasks/jobs/${jobId}/control`) && res.request().method() === 'POST',
+      )
+      await jobRow.getByRole('button', { name: '重试' }).click()
+      const ctrlReq = await ctrlReqPromise
+      const ctrlBody = ctrlReq.postDataJSON() as { action?: string; revision?: number }
+      expect(ctrlBody.action).toBe('retry')
+      expect(ctrlBody.revision).toBe(3)
+      const ctrlRes = await ctrlResPromise
+      expect([200, 202]).toContain(ctrlRes.status())
+
+      const jobStatusRes = await page.request.get(`/api/v1/tasks/jobs/${jobId}`)
+      expect(jobStatusRes.status()).toBe(200)
+      const jobStatus = (await jobStatusRes.json()) as {
+        data?: { state?: string; revision?: number; queued?: boolean }
+      }
+      expect(jobStatus.data?.revision).toBeGreaterThanOrEqual(4)
+      expect(jobStatus.data?.state).not.toBe('failed')
+    } finally {
+      execTestSql(`DELETE FROM jobs WHERE id = '${jobId}';`)
+    }
+
+    // --- S19-08: 下载页传输重试发送 action=reconcile + allowRestartIfAbsent=true ---
+    const trCloudId = randomUUID()
+    const trDlId = randomUUID()
+    const trDlFileId = randomUUID()
+    const trId = randomUUID()
+    const trJobId = randomUUID()
+    execTestSql(`
+      INSERT INTO integrations(id, kind, name, enabled, settings, status)
+      VALUES ('${trCloudId}', 'clouddrive2', 's19-e2e-cd2', false, '{"endpoint":"http://127.0.0.1:1","cloudRoot":"/115/S19"}'::jsonb, 'ready');
+      INSERT INTO download_tasks(id, integration_id, external_hash, title, state)
+      VALUES ('${trDlId}', '${trCloudId}', 's19e2ehash08', 'S19 Transfer E2E', 'completed');
+      INSERT INTO download_files(id, task_id, relative_path, size_bytes)
+      VALUES ('${trDlFileId}', '${trDlId}', 'S19E2E.mkv', 1024);
+      INSERT INTO transfer_tasks(id, download_file_id, integration_id, destination, device_id, state)
+      VALUES ('${trId}', '${trDlFileId}', '${trCloudId}', '/115/S19/e2e-retry.mkv', 's19dev', 'failed');
+      INSERT INTO jobs(id, kind, queue, state, payload, idempotency_key)
+      VALUES ('${trJobId}', 'transfer.upload', 'transfer', 'failed', jsonb_build_object('transferId', '${trId}'), 'transfer:${trId}');
+    `)
+    try {
+      await page.goto('/downloads?tab=uploads')
+      const trRow = page
+        .locator('div')
+        .filter({ hasText: '/115/S19/e2e-retry.mkv' })
+        .filter({ has: page.getByRole('button', { name: '重试' }) })
+        .first()
+      await expect(trRow).toBeVisible()
+      await trRow.getByRole('button', { name: '重试' }).click()
+      const trReqPromise = page.waitForRequest(
+        (req) => req.url().includes(`/api/v1/transfers/${trId}/control`) && req.method() === 'POST',
+      )
+      const trResPromise = page.waitForResponse(
+        (res) => res.url().includes(`/api/v1/transfers/${trId}/control`) && res.request().method() === 'POST',
+      )
+      await page.getByRole('alertdialog').getByRole('button', { name: '确认执行' }).click()
+      const trReq = await trReqPromise
+      const trBody = trReq.postDataJSON() as { action?: string; allowRestartIfAbsent?: boolean }
+      expect(trBody.action).toBe('reconcile')
+      expect(trBody.allowRestartIfAbsent).toBe(true)
+      const trRes = await trResPromise
+      expect(await trRes.text()).not.toContain('unsupported control')
+    } finally {
+      execTestSql(`
+        DELETE FROM jobs WHERE id = '${trJobId}';
+        DELETE FROM transfer_tasks WHERE id = '${trId}';
+        DELETE FROM download_files WHERE id = '${trDlFileId}';
+        DELETE FROM download_tasks WHERE id = '${trDlId}';
+        DELETE FROM integrations WHERE id = '${trCloudId}';
+      `)
+    }
+
+    // --- S19-09: 媒体库上传并删除外挂字幕（携带真实 revision）→ 回读消失 ---
+    const subStorageId = randomUUID()
+    const subFileId = randomUUID()
+    const subAssetId = randomUUID()
+    const subMediaId = randomUUID()
+    execTestSql(`
+      INSERT INTO storage_connections(id, name, provider) VALUES ('${subStorageId}', 's19-sub-store', 'local');
+      INSERT INTO cloud_files(id, storage_id, full_path, size_bytes) VALUES ('${subFileId}', '${subStorageId}', '/s19/sub-movie.mkv', 2048);
+      INSERT INTO media_assets(id, cloud_file_id) VALUES ('${subAssetId}', '${subFileId}');
+      INSERT INTO media_items(id, media_type, tmdb_id, title, release_year, metadata) VALUES ('${subMediaId}', 'movie', 990109, 'S19字幕测试影片', '2026', '{}');
+      INSERT INTO media_asset_bindings(asset_id, media_id) VALUES ('${subAssetId}', '${subMediaId}');
+    `)
+    try {
+      const uploadRes = await page.request.post(`/api/v1/media/assets/${subAssetId}/subtitles`, {
+        headers: { 'X-Requested-With': 'media-tool' },
+        multipart: {
+          uploadId: `s19-sub-${Date.now()}`,
+          language: 'zh-CN',
+          file: {
+            name: 's19-delete-me.zh.srt',
+            mimeType: 'application/x-subrip',
+            buffer: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nS19 subtitle fixture\n', 'utf8'),
+          },
+        },
+      })
+      expect([200, 201]).toContain(uploadRes.status())
+      const uploadedSub = (await uploadRes.json()) as { data?: { id?: string; revision?: number } }
+      expect(uploadedSub.data?.id).toBeTruthy()
+
+      await page.goto('/library')
+      await page.getByText('S19字幕测试影片').first().click()
+      const subRow = page.getByTestId('subtitle-entry-row').filter({ hasText: 's19-delete-me.zh.srt' }).first()
+      await expect(subRow).toBeVisible()
+      await subRow.getByRole('button', { name: '删除' }).click()
+      const delSubReqPromise = page.waitForRequest(
+        (req) =>
+          req.url().includes(`/api/v1/media/assets/${subAssetId}/subtitles/${uploadedSub.data!.id}`) &&
+          req.method() === 'DELETE',
+      )
+      const delSubResPromise = page.waitForResponse(
+        (res) =>
+          res.url().includes(`/api/v1/media/assets/${subAssetId}/subtitles/${uploadedSub.data!.id}`) &&
+          res.request().method() === 'DELETE',
+      )
+      await page.getByRole('alertdialog').getByRole('button', { name: '确认删除字幕' }).click()
+      const delSubReq = await delSubReqPromise
+      const delSubBody = delSubReq.postDataJSON() as { confirm?: boolean; revision?: number }
+      expect(delSubBody.confirm).toBe(true)
+      expect(delSubBody.revision).toBe(uploadedSub.data?.revision ?? 1)
+      const delSubRes = await delSubResPromise
+      expect(delSubRes.status()).toBe(200)
+
+      // 回读确认字幕记录已消失
+      const afterSubs = await page.request.get(`/api/v1/media/assets/${subAssetId}/subtitles`)
+      expect(afterSubs.status()).toBe(200)
+      const afterSubsJson = (await afterSubs.json()) as { data?: { items?: Array<{ id: string }> } }
+      expect((afterSubsJson.data?.items ?? []).some((s) => s.id === uploadedSub.data!.id)).toBe(false)
+    } finally {
+      execTestSql(`
+        DELETE FROM managed_subtitles WHERE asset_id = '${subAssetId}';
+        DELETE FROM media_asset_bindings WHERE asset_id = '${subAssetId}';
+        DELETE FROM media_assets WHERE id = '${subAssetId}';
+        DELETE FROM media_items WHERE id = '${subMediaId}';
+        DELETE FROM cloud_files WHERE id = '${subFileId}';
+        DELETE FROM storage_connections WHERE id = '${subStorageId}';
+      `)
+    }
+
+    // --- S19-12: 入库整理确认剧集候选发送非空 episodes（1,2）而非硬编码 [] ---
+    const orgStorageId = randomUUID()
+    const orgFileId = randomUUID()
+    const orgCandId = randomUUID()
+    const localSamplePath = `${process.env.E2E_FILE_ROOT || '/tmp'}/Owned Film.mkv`
+    execTestSql(`
+      INSERT INTO storage_connections(id, name, provider) VALUES ('${orgStorageId}', 's19-org-local', 'local');
+      INSERT INTO cloud_files(id, storage_id, provider_file_id, full_path, size_bytes)
+      VALUES ('${orgFileId}', '${orgStorageId}', '${localSamplePath}', '${localSamplePath}', 40);
+      INSERT INTO library_candidates(id, file_id) VALUES ('${orgCandId}', '${orgFileId}');
+    `)
+    try {
+      await page.goto('/organize?tab=candidates')
+      const candRow = page
+        .locator('div')
+        .filter({ hasText: 'Owned Film.mkv' })
+        .filter({ has: page.getByRole('button', { name: '修正并确认' }) })
+        .first()
+      await expect(candRow).toBeVisible()
+      await candRow.getByRole('button', { name: '修正并确认' }).click()
+      const idDlg = page.getByRole('dialog')
+      await idDlg.getByRole('combobox', { name: '身份媒体类型' }).click()
+      await page.getByRole('option', { name: '剧集' }).click()
+      await idDlg.getByLabel('TMDB ID').fill('99')
+      await idDlg.getByLabel('季数').fill('1')
+      await idDlg.getByLabel('集数（逗号分隔）').fill('1, 2')
+      const confirmReqPromise = page.waitForRequest(
+        (req) => req.url().includes(`/api/v1/library/candidates/${orgCandId}/confirm`) && req.method() === 'POST',
+      )
+      const confirmResPromise = page.waitForResponse(
+        (res) => res.url().includes(`/api/v1/library/candidates/${orgCandId}/confirm`) && res.request().method() === 'POST',
+      )
+      await idDlg.getByRole('button', { name: '保存身份' }).click()
+      const confirmReq = await confirmReqPromise
+      const confirmBody = confirmReq.postDataJSON() as {
+        mediaType?: string
+        tmdbId?: number
+        season?: number
+        episodes?: number[]
+      }
+      expect(confirmBody.mediaType).toBe('series')
+      expect(confirmBody.tmdbId).toBe(99)
+      expect(confirmBody.season).toBe(1)
+      expect(confirmBody.episodes).toEqual([1, 2])
+      const confirmRes = await confirmResPromise
+      expect(await confirmRes.text()).not.toContain('series confirmation requires a season and episode coverage')
+    } finally {
+      execTestSql(`
+        DELETE FROM library_candidates WHERE id = '${orgCandId}';
+        DELETE FROM cloud_files WHERE id = '${orgFileId}';
+        DELETE FROM storage_connections WHERE id = '${orgStorageId}';
+      `)
     }
   })
 })
