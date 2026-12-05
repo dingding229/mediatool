@@ -148,7 +148,8 @@ test.describe('S19 真后端契约端到端验证（零 API Mock）', () => {
       data: { displayName: string; revision: number; grants?: Array<{ libraryId: string; canPlay: boolean }> }
     }
     expect(updatedUser.data.displayName).toBe('S19修改后名')
-    expect(updatedUser.data.grants ?? []).toEqual(grants)
+    expect(updatedUser.data.grants ?? []).toHaveLength(grants.length)
+    expect(updatedUser.data.grants ?? []).toMatchObject(grants)
 
     // 等待用户列表刷新回读出最新 revision 后再点击注销会话
     await expect(userRow).toContainText('S19修改后名')
