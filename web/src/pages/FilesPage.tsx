@@ -618,19 +618,17 @@ export function FilesPage() {
                       <Badge variant="info">
                         {activeBatch.state === 'preview'
                           ? '待确认'
-                          : activeBatch.state === 'pending'
-                            ? '排队中'
-                            : activeBatch.state === 'running'
-                              ? '执行中'
-                              : activeBatch.state === 'succeeded'
-                                ? '已完成'
-                                : activeBatch.state === 'failed'
-                                  ? '执行失败'
-                                  : activeBatch.state === 'partial'
-                                    ? '部分完成'
-                                    : activeBatch.state === 'needs_reconcile'
-                                      ? '待对账'
-                                      : activeBatch.state}
+                          : activeBatch.state === 'running'
+                            ? '执行中'
+                            : activeBatch.state === 'succeeded'
+                              ? '已完成'
+                              : activeBatch.state === 'partial'
+                                ? '部分完成'
+                                : activeBatch.state === 'expired'
+                                  ? '已过期'
+                                  : activeBatch.state === 'needs_reconcile'
+                                    ? '待对账'
+                                    : activeBatch.state}
                       </Badge>
                     </div>
                     <div className="flex items-center gap-1.5">

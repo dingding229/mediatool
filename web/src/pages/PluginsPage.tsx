@@ -887,9 +887,11 @@ export function PluginDetailPage({ id, pageKey }: { id: string; pageKey?: string
                                 ? '已完成'
                                 : run.state === 'failed'
                                   ? '执行失败'
-                                  : run.state === 'canceled' || run.state === 'cancelled'
+                                  : run.state === 'canceled'
                                     ? '已取消'
-                                    : run.state}
+                                    : run.state === 'unknown'
+                                      ? '未知状态'
+                                      : run.state}
                         </Badge>
                       </div>
                     ))}

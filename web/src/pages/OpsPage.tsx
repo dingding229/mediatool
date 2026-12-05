@@ -1100,13 +1100,17 @@ export function OpsPage() {
                                   ? '待审批'
                                   : req.state === 'approved'
                                     ? '已批准'
-                                    : req.state === 'cancelled'
-                                      ? '已取消'
-                                      : req.state === 'executed'
-                                        ? '已执行'
-                                        : req.state === 'verified'
-                                          ? '已核验'
-                                          : req.state}
+                                    : req.state === 'executing'
+                                      ? '执行中'
+                                      : req.state === 'completed'
+                                        ? '已完成'
+                                        : req.state === 'failed'
+                                          ? '执行失败'
+                                          : req.state === 'cancelled'
+                                            ? '已取消'
+                                            : req.state === 'expired'
+                                              ? '已过期'
+                                              : req.state}
                               </span>
                             </div>
                             <div className="flex items-center gap-1.5">

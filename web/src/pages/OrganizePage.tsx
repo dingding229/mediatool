@@ -535,14 +535,14 @@ export function OrganizePage() {
                     {candidatesQuery.data?.total ?? 0} 项
                   </span>
                   <div className="flex items-center gap-2">
-                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage('candidates', page - 1)}>
                       上一页
                     </Button>
                     <Button
                       size="sm"
                       variant="outline"
                       disabled={page * PAGE_SIZE >= (candidatesQuery.data?.total ?? 0)}
-                      onClick={() => setPage(page + 1)}
+                      onClick={() => setPage('candidates', page + 1)}
                     >
                       下一页
                     </Button>
@@ -633,14 +633,14 @@ export function OrganizePage() {
                     {assetsQuery.data?.total ?? 0} 项
                   </span>
                   <div className="flex items-center gap-2">
-                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage('assets', page - 1)}>
                       上一页
                     </Button>
                     <Button
                       size="sm"
                       variant="outline"
                       disabled={page * PAGE_SIZE >= (assetsQuery.data?.total ?? 0)}
-                      onClick={() => setPage(page + 1)}
+                      onClick={() => setPage('assets', page + 1)}
                     >
                       下一页
                     </Button>
@@ -870,14 +870,14 @@ export function OrganizePage() {
                       {scansQuery.data?.total ?? 0} 条
                     </span>
                     <div className="flex items-center gap-2">
-                      <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                      <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage('scans', page - 1)}>
                         上一页
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
                         disabled={page * PAGE_SIZE >= (scansQuery.data?.total ?? 0)}
-                        onClick={() => setPage(page + 1)}
+                        onClick={() => setPage('scans', page + 1)}
                       >
                         下一页
                       </Button>

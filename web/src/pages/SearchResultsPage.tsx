@@ -98,7 +98,15 @@ export function SearchResultsPage() {
   )
 
   const runQuery = useQuery({
-    queryKey: queryKeys.search.run(runId, queryObj),
+    queryKey: queryKeys.search.run(runId, {
+      keyword: queryObj.keyword,
+      accountId: queryObj.accountId,
+      sort: queryObj.sort,
+      freeOnly: queryObj.freeOnly,
+      ignoreMediaIdentity: queryObj.ignoreMediaIdentity,
+      page: String(page),
+      limit: String(PAGE_SIZE),
+    }),
     queryFn: () => getSearchRun(runId, queryObj),
     refetchInterval: (q) => {
       const state = q.state.data?.state
