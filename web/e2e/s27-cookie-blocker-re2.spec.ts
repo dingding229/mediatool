@@ -55,39 +55,39 @@ test.describe('S27 广告/Cookie 屏蔽扩展兼容与订阅 RE2 正则说明（
       expect(tagName).toBe('textarea')
 
       await page.getByRole('button', { name: '取消' }).click()
+
+      // S27-5: 订阅表单 RE2 正则模式说明可见，且非法正则在后端返回指出具体关键词的中文错误
+      await page.goto('/subscriptions')
+      await page.getByRole('button', { name: /新建订阅/ }).first().click()
+      await expect(page.getByTestId('subscription-re2-help')).toBeVisible()
+      await expect(page.getByTestId('subscription-re2-help')).toContainText('区分大小写')
+      await expect(page.getByTestId('subscription-re2-help')).toContainText('(?i)')
+
+      // 真后端校验：提交非法 RE2 正则关键词 `[unclosed`，应返回包含该关键词的中文报错
+      const badSubRes = await page.request.post('/api/v1/subscriptions', {
+        headers: { 'X-Requested-With': 'media-tool' },
+        data: {
+          mediaType: 'movie',
+          tmdbId: 693134,
+          enabled: false,
+          intervalMinutes: 30,
+          source: 'search',
+          rules: {
+            regexKeywords: true,
+            include: ['[unclosed'],
+            exclude: [],
+            accountIds: [accId],
+          },
+        },
+      })
+      expect(badSubRes.status()).toBe(400)
+      const badSubJson = await badSubRes.json()
+      expect(badSubJson.error?.message ?? '').toContain('[unclosed')
+      expect(badSubJson.error?.message ?? '').toContain('RE2')
     } finally {
       await page.request.delete(`/api/v1/integrations/${accId}`, {
         headers: { 'X-Requested-With': 'media-tool' },
       })
     }
-
-    // S27-5: 订阅表单 RE2 正则模式说明可见，且非法正则在后端返回指出具体关键词的中文错误
-    await page.goto('/subscriptions')
-    await page.getByRole('button', { name: /新建订阅/ }).first().click()
-    await expect(page.getByTestId('subscription-re2-help')).toBeVisible()
-    await expect(page.getByTestId('subscription-re2-help')).toContainText('区分大小写')
-    await expect(page.getByTestId('subscription-re2-help')).toContainText('(?i)')
-
-    // 真后端校验：提交非法 RE2 正则关键词 `[unclosed`，应返回包含该关键词的中文报错
-    const badSubRes = await page.request.post('/api/v1/subscriptions', {
-      headers: { 'X-Requested-With': 'media-tool' },
-      data: {
-        mediaType: 'movie',
-        tmdbId: 693134,
-        enabled: false,
-        intervalMinutes: 30,
-        source: 'search',
-        rules: {
-          regexKeywords: true,
-          include: ['[unclosed'],
-          exclude: [],
-          accountIds: [],
-        },
-      },
-    })
-    expect(badSubRes.status()).toBe(400)
-    const badSubJson = await badSubRes.json()
-    expect(badSubJson.error?.message ?? '').toContain('[unclosed')
-    expect(badSubJson.error?.message ?? '').toContain('RE2')
   })
 })
