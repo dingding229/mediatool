@@ -74,8 +74,9 @@ test.describe('S27 广告/Cookie 屏蔽扩展兼容与订阅 RE2 正则说明（
       data: {
         mediaType: 'movie',
         tmdbId: 693134,
-        title: 'S27-RE2-Invalid-Test',
         enabled: false,
+        intervalMinutes: 30,
+        source: 'search',
         rules: {
           regexKeywords: true,
           include: ['[unclosed'],
