@@ -39,7 +39,7 @@ test.describe('S27 广告/Cookie 屏蔽扩展兼容与订阅 RE2 正则说明（
 
     try {
       await page.goto('/sites?tab=accounts')
-      await expect(page.getByText('S27-BLOCKER-TEST')).toBeVisible()
+      await expect(page.getByTestId('site-account-table').getByText('S27-BLOCKER-TEST')).toBeVisible()
 
       // 注入与 uBlock Origin / AdGuard / I still don't care about cookies 等效的通用隐藏规则
       await page.addStyleTag({ content: BLOCKER_CSS })

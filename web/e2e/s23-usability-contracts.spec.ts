@@ -104,7 +104,7 @@ test.describe('S23 真实使用可用性与功能补齐端到端验证（零 API
       await updateCookieBtn.click()
       const cookieInput = page.locator('#site-credential-session')
       await expect(cookieInput).toBeVisible()
-      await expect(cookieInput).toHaveAttribute('type', 'text')
+      await expect(cookieInput).toHaveJSProperty('tagName', 'TEXTAREA')
       await expect(cookieInput).toHaveValue(initialCookie)
 
       // 填写新 Cookie，停用以避免测试环境联网探活，保存并回读验证
