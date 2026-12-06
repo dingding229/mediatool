@@ -2,9 +2,8 @@ package integrations
 
 import (
 	"context"
-
 	"errors"
-
+	"fmt"
 	"log/slog"
 	deferutil "media-tool/internal/platform/cleanup"
 	"net/http"
@@ -264,6 +263,22 @@ func (m *Manager) ProbeCredentials(ctx context.Context, c Credentials) (CheckRes
 			err = client.Test(bounded)
 			if err == nil {
 				message = "站点登录状态已验证；真实搜索和种子下载仍需分别验证"
+			}
+		}
+		if err != nil {
+			var statusErr *sites.StatusError
+			if errors.As(err, &statusErr) {
+				if statusErr.Challenge {
+					message = fmt.Sprintf("站点登录验证未通过：站点返回 HTTP %d 且触发安全/防爬挑战，请确认 Cookie 与浏览器 User-Agent 一致后重试", statusErr.Code)
+				} else if errors.Is(err, sites.ErrAuthentication) {
+					message = fmt.Sprintf("站点登录验证未通过：Cookie 可能已失效或不完整，请从浏览器重新复制完整 Cookie（诊断依据：站点返回 HTTP %d）", statusErr.Code)
+				} else {
+					message = fmt.Sprintf("站点连接检查失败（HTTP %d），请检查站点域名、代理网络或凭据", statusErr.Code)
+				}
+			} else if errors.Is(err, sites.ErrChallenge) {
+				message = "站点登录验证未通过：站点触发安全验证或防爬挑战，请确认 Cookie 与浏览器 User-Agent 一致后重试"
+			} else if errors.Is(err, sites.ErrAuthentication) {
+				message = "站点登录验证未通过：Cookie 可能已失效或不完整，请从浏览器重新复制完整 Cookie（诊断依据：站点返回 HTTP 200 但页面未命中已登录标识，或已跳转登录页）"
 			}
 		}
 	default:

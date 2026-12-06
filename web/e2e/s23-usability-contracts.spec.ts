@@ -102,7 +102,7 @@ test.describe('S23 真实使用可用性与功能补齐端到端验证（零 API
 
       // 点击「更新 Cookie」→ 弹窗打开且 Cookie 明文回读并自动聚焦
       await updateCookieBtn.click()
-      const cookieInput = page.locator('#site-cookie')
+      const cookieInput = page.locator('#site-credential-session')
       await expect(cookieInput).toBeVisible()
       await expect(cookieInput).toHaveAttribute('type', 'text')
       await expect(cookieInput).toHaveValue(initialCookie)
@@ -119,7 +119,7 @@ test.describe('S23 真实使用可用性与功能补齐端到端验证（零 API
 
       // 重新打开编辑弹窗验证新 Cookie 已持久化回读
       await page.getByRole('button', { name: '编辑 S23-失效测试站' }).click()
-      await expect(page.locator('#site-cookie')).toHaveValue(updatedCookie)
+      await expect(page.locator('#site-credential-session')).toHaveValue(updatedCookie)
       await page.getByRole('button', { name: '取消' }).click()
     } finally {
       execTestSql(`DELETE FROM integrations WHERE id = '${accId}';`)

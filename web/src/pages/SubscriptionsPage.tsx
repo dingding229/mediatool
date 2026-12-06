@@ -914,32 +914,39 @@ export function SubscriptionsPage() {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/40 px-3 py-2.5 text-xs">
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={ruleFreeOnly}
-                    onChange={(e) => setRuleFreeOnly(e.target.checked)}
-                    className="h-4 w-4 accent-primary"
-                  />
-                  <span>仅下载免费促销资源</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={ruleRegexKeywords}
-                    onChange={(e) => setRuleRegexKeywords(e.target.checked)}
-                    aria-label="包含/排除词使用 RE2 正则模式"
-                    className="h-4 w-4 accent-primary"
-                  />
-                  <span>RE2 正则模式</span>
-                </label>
+            <div className="space-y-2 rounded-xl border border-border bg-secondary/40 px-3 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ruleFreeOnly}
+                      onChange={(e) => setRuleFreeOnly(e.target.checked)}
+                      className="h-4 w-4 accent-primary"
+                    />
+                    <span>仅下载免费促销资源</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ruleRegexKeywords}
+                      onChange={(e) => setRuleRegexKeywords(e.target.checked)}
+                      aria-label="包含/排除词使用 RE2 正则模式"
+                      className="h-4 w-4 accent-primary"
+                    />
+                    <span>RE2 正则模式</span>
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span>启用该订阅</span>
+                  <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="启用该订阅" />
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span>启用该订阅</span>
-                <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="启用该订阅" />
-              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground" data-testid="subscription-re2-help">
+                RE2 正则模式说明：勾选后，包含/排除关键词按 RE2 正则匹配资源标题，区分大小写，可在开头加{' '}
+                <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[10px]">(?i)</code>{' '}
+                忽略大小写；不勾选时按普通文字匹配，不区分大小写。
+              </p>
             </div>
 
             <div

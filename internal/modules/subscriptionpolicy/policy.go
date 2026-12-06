@@ -4,6 +4,7 @@ package subscriptionpolicy
 
 import (
 	"errors"
+	"fmt"
 	"media-tool/internal/modules/metadata"
 	"media-tool/internal/modules/releaseattrs"
 	"media-tool/internal/modules/search"
@@ -180,15 +181,24 @@ func ValidateKeywords(rules Rules) error {
 	if len(rules.Include)+len(rules.Exclude) > 64 {
 		return errors.New("关键词最多64条")
 	}
-	for _, s := range append(append([]string{}, rules.Include...), rules.Exclude...) {
-		if len(s) > 200 || strings.TrimSpace(s) == "" {
-			return errors.New("关键词须为1～200字符")
-		}
-		if rules.RegexKeywords {
-			if _, err := regexp.Compile(s); err != nil {
-				return errors.New("正则表达式无效，请核对包含/排除关键词")
+	checkList := func(label string, list []string) error {
+		for _, s := range list {
+			if len(s) > 200 || strings.TrimSpace(s) == "" {
+				return errors.New("关键词须为1～200字符")
+			}
+			if rules.RegexKeywords {
+				if _, err := regexp.Compile(s); err != nil {
+					return fmt.Errorf("%s「%s」不是有效的 RE2 正则表达式，请检查语法后重试", label, s)
+				}
 			}
 		}
+		return nil
+	}
+	if err := checkList("包含关键词", rules.Include); err != nil {
+		return err
+	}
+	if err := checkList("排除关键词", rules.Exclude); err != nil {
+		return err
 	}
 	return nil
 }

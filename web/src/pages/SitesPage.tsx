@@ -112,7 +112,7 @@ export function SitesPage() {
   const [loadingSecrets, setLoadingSecrets] = useState(false)
   const [focusCookieOnOpen, setFocusCookieOnOpen] = useState(false)
   const [accountSearch, setAccountSearch] = useState('')
-  const cookieInputRef = useRef<HTMLInputElement | null>(null)
+  const cookieInputRef = useRef<HTMLTextAreaElement | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<SiteAccountView | null>(null)
 
   // 模板选择状态（AGENTS.md: 仅在管理员选择后加载，不暴露来源/提交/版本选择器）
@@ -1140,18 +1140,19 @@ export function SitesPage() {
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="site-cookie" className="text-xs font-medium text-muted-foreground">
+                  <label htmlFor="site-credential-session" className="text-xs font-medium text-muted-foreground">
                     Cookie{loadingSecrets ? '（正在读取已保存凭据...）' : editing ? '（直接编辑；留空保持已保存凭据）' : ''}
                   </label>
-                  <Input
+                  <textarea
                     ref={cookieInputRef}
-                    id="site-cookie"
-                    type="text"
+                    id="site-credential-session"
+                    rows={3}
                     autoComplete="off"
                     spellCheck={false}
                     value={cookie}
                     onChange={(e) => setCookie(e.target.value)}
                     placeholder="填写站点 Cookie"
+                    className="flex min-h-[76px] w-full resize-y rounded-lg border border-input bg-card px-3 py-2 font-mono text-xs shadow-2xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                   />
                 </div>
 

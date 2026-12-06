@@ -26,8 +26,10 @@ func TestRegexKeywordPolicyFailsClosedAndPreservesLegacyLiteralSemantics(t *test
 		t.Fatal(why)
 	}
 	rules.Exclude = []string{`[`}
-	if ValidateKeywords(rules) == nil {
+	if err := ValidateKeywords(rules); err == nil {
 		t.Fatal("invalid pattern accepted")
+	} else if !containsStr(err.Error(), "排除关键词") || !containsStr(err.Error(), "[") {
+		t.Fatalf("expected invalid keyword error to identify exclude keyword, got %q", err.Error())
 	}
 	if ok, _ := Filter(r, item, rules); ok {
 		t.Fatal("invalid exclusion allowed resource")
@@ -38,4 +40,13 @@ func TestRegexKeywordPolicyFailsClosedAndPreservesLegacyLiteralSemantics(t *test
 	if ok, why := Filter(r, item, rules); !ok {
 		t.Fatal("old literal matching changed", why)
 	}
+}
+
+func containsStr(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
 }
