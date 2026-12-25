@@ -26,8 +26,19 @@ func changeTouches(root string, change clouddrive2.FileChange) bool {
 	return false
 }
 
+// reconcileAfterSQL is when a reconnect may trigger its next full scan: at least
+// 15 minutes after the previous scan of that directory ended (a running scan
+// counts as ending now). Streams live about a minute, so without this bound every
+// reconnect would traverse the whole directory. NULL when never scanned.
+const reconcileAfterSQL = `(SELECT max(CASE WHEN r.state IN ('pending','running') THEN now() ELSE r.updated_at END)+interval '15 minutes' FROM library_scans r WHERE r.integration_id=s.integration_id AND r.root=s.root)`
+
+// realChangePendingSQL tells a pushed change from a mere reconnect: it is newer
+// than the last scan this schedule started.
+const realChangePendingSQL = `(s.last_change_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM library_scans r WHERE r.id=s.last_scan_id AND r.created_at>=s.last_change_at))`
+
 // recordChange coalesces into one durable dirty bit per explicit scan scope.
 // First event waits ten seconds; later events cannot postpone it indefinitely.
+// A nil hint is a reconnect: it is rate limited and never delays a real change.
 // Updates use a current connection revision and reject stopped/edited scopes.
 func (e Engine) recordChange(ctx context.Context, connection string, revision int64, hint *clouddrive2.FileChange) error {
 	tx, err := e.DB.Begin(ctx)
@@ -64,7 +75,13 @@ func (e Engine) recordChange(ctx context.Context, connection string, revision in
 		if hint != nil && !changeTouches(s.root, *hint) {
 			continue
 		}
-		if _, err = tx.Exec(ctx, `UPDATE library_scan_schedules SET change_scan_after=coalesce(change_scan_after,now()+interval '10 seconds'),last_change_at=CASE WHEN $2 THEN now() ELSE last_change_at END,updated_at=now() WHERE id=$1`, s.id, hint != nil); err != nil {
+		if hint == nil {
+			_, err = tx.Exec(ctx, `UPDATE library_scan_schedules s SET change_scan_after=coalesce(s.change_scan_after,greatest(now()+interval '10 seconds',`+reconcileAfterSQL+`)),updated_at=now() WHERE s.id=$1`, s.id)
+		} else {
+			// clock_timestamp: the row lock may have waited for a scan to be admitted.
+			_, err = tx.Exec(ctx, `UPDATE library_scan_schedules SET change_scan_after=least(change_scan_after,now()+interval '10 seconds'),last_change_at=clock_timestamp(),updated_at=now() WHERE id=$1`, s.id)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -107,7 +124,7 @@ func (e Engine) WatchWindow(ctx context.Context) error {
 		return err
 	}
 	ready := func() error {
-		// Protocol has no replay cursor: every reconnect schedules reconciliation.
+		// Protocol has no replay cursor: reconnects schedule a rate-limited reconciliation.
 		// This is a persisted hint, not a new scan on every PushMessage.
 		bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()

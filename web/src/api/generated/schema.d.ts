@@ -16415,6 +16415,20 @@ export interface components {
             };
         };
         /** @description 错误Envelope；code按分支判断，不通过message猜测是否可重试。 */
+        HTTP409_76c207b3abaf: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"] & {
+                    error?: {
+                        /** @enum {string} */
+                        code?: "schedule_changed" | "schedule_exists";
+                    };
+                };
+            };
+        };
+        /** @description 错误Envelope；code按分支判断，不通过message猜测是否可重试。 */
         HTTP409_76fae70c24c9: {
             headers: {
                 [name: string]: unknown;
@@ -27284,6 +27298,7 @@ export interface operations {
             400: components["responses"]["HTTP400_64d34aa20f43"];
             401: components["responses"]["HTTP401_171de3e3d8d6"];
             403: components["responses"]["HTTP403_2601227bedbe"];
+            409: components["responses"]["HTTP409_76c207b3abaf"];
             423: components["responses"]["HTTP423_9c3cf62a8281"];
             503: components["responses"]["HTTP503_9268009680d5"];
         };

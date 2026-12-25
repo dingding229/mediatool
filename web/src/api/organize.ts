@@ -308,8 +308,40 @@ export async function listScanSchedules(): Promise<ScanScheduleItem[]> {
   return unwrap(res) ?? []
 }
 
+export type ScanScheduleInput =
+  paths['/api/v1/library/scan-schedules']['post']['requestBody']['content']['application/json']
+
+/** Full payload for updating an existing plan; the server requires id + revision and an unchanged root. */
+export function scheduleUpdateInput(
+  item: ScanScheduleItem,
+  changes: Partial<Pick<ScanScheduleItem, 'cron' | 'enabled' | 'watchChanges'>>,
+): ScanScheduleInput {
+  return {
+    id: item.id,
+    revision: item.revision,
+    root: item.root,
+    cron: changes.cron ?? item.cron,
+    enabled: changes.enabled ?? item.enabled,
+    watchChanges: changes.watchChanges ?? item.watchChanges,
+  }
+}
+
+const WATCH_STATE_LABELS: Record<string, string> = {
+  waiting: '等待连接',
+  connecting: '连接中',
+  connected: '监听中',
+  unsupported: '当前 CloudDrive2 不支持',
+  unavailable: '已中断，将自动重连',
+}
+
+export function formatWatchState(item: Pick<ScanScheduleItem, 'enabled' | 'watchChanges' | 'watchState'>): string {
+  if (!item.watchChanges) return '未开启'
+  if (!item.enabled) return '计划停用，未监听'
+  return WATCH_STATE_LABELS[item.watchState] ?? '等待连接'
+}
+
 export async function saveScanSchedule(
-  body: paths['/api/v1/library/scan-schedules']['post']['requestBody']['content']['application/json'],
+  body: ScanScheduleInput,
 ) {
   const res = await openapiClient.POST('/api/v1/library/scan-schedules', {
     params: { header: CSRF_HEADER },

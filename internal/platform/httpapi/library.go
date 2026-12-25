@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"media-tool/internal/modules/library"
 	"net/http"
 )
@@ -127,6 +128,14 @@ func (a *API) saveScanSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved, err := e.SaveSchedule(r.Context(), in)
+	if errors.Is(err, library.ErrScheduleChanged) {
+		fail(w, 409, "schedule_changed", err.Error())
+		return
+	}
+	if errors.Is(err, library.ErrScheduleExists) {
+		fail(w, 409, "schedule_exists", err.Error())
+		return
+	}
 	if err != nil {
 		fail(w, 400, "schedule_invalid", err.Error())
 		return

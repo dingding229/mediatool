@@ -278,3 +278,216 @@ func TestUnsupportedPushDoesNotStartUnrequestedScanAndKeepsPeriodicSchedule(t *t
 		t.Fatal("periodic scan not admitted", err)
 	}
 }
+
+// Reconnects happen about every 75 seconds. They must not turn into a full
+// traversal each time, while real changes keep the ten second debounce.
+func TestReconnectReconciliationIsRateLimitedWithoutDelayingRealChanges(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("isolated PostgreSQL required")
+	}
+	ctx := context.Background()
+	db, err := database.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var dbname string
+	if err = db.QueryRow(ctx, `SELECT current_database()`).Scan(&dbname); err != nil || dbname != "media_tool_test" {
+		t.Fatal("isolated media_tool_test required")
+	}
+	vault, _ := secrets.New(strings.Repeat("a", 64))
+	m := integrations.NewManager(integrations.Repository{DB: db, Vault: vault}, config.Config{})
+	defer m.Close()
+	c, err := m.Repository.Save(ctx, "", integrations.Input{Kind: "clouddrive2", Name: "owned reconnect fixture", Enabled: true, Settings: map[string]any{"endpoint": "http://127.0.0.1:9", "cloudRoot": "/115/Reconnect"}, Secrets: map[string]string{"token": "owned-fixture"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		db.Exec(ctx, `DELETE FROM jobs WHERE payload->>'scanId' IN (SELECT id::text FROM library_scans WHERE integration_id=$1)`, c.ID)
+		db.Exec(ctx, `DELETE FROM library_scan_schedules WHERE integration_id=$1`, c.ID)
+		db.Exec(ctx, `DELETE FROM library_scans WHERE integration_id=$1`, c.ID)
+		db.Exec(ctx, `DELETE FROM integrations WHERE id=$1`, c.ID)
+	}()
+	e := Engine{DB: db, Connections: m}
+	s, err := e.SaveSchedule(ctx, ScheduleConfig{Root: "/115/Reconnect", Enabled: true, Cron: "0 0 1 1 *", WatchChanges: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Seconds until the pending trigger, or nil when nothing is pending.
+	due := func() *float64 {
+		t.Helper()
+		var v *float64
+		if err := db.QueryRow(ctx, `SELECT extract(epoch FROM change_scan_after-now())::float8 FROM library_scan_schedules WHERE id=$1`, s.ID).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	wantDue := func(what string, low, high float64) {
+		t.Helper()
+		if v := due(); v == nil || *v < low || *v > high {
+			got := "none"
+			if v != nil {
+				got = time.Duration(*v * float64(time.Second)).String()
+			}
+			t.Fatalf("%s: due in %s, want %.0f-%.0fs", what, got, low, high)
+		}
+	}
+	scans := func() (n int) {
+		t.Helper()
+		if err := db.QueryRow(ctx, `SELECT count(*) FROM library_scans WHERE integration_id=$1`, c.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	reconnect := func() {
+		t.Helper()
+		if err := e.recordChange(ctx, c.ID, c.Revision, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change := func() {
+		t.Helper()
+		if err := e.recordChange(ctx, c.ID, c.Revision, &clouddrive2.FileChange{Path: "/115/Reconnect/new.mkv"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick := func() {
+		t.Helper()
+		if err := e.Schedule(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fire := func() {
+		t.Helper()
+		exec(`UPDATE library_scan_schedules SET change_scan_after=now()-interval '1 second' WHERE id=$1`, s.ID)
+		tick()
+	}
+	finish := func(ago string) {
+		t.Helper()
+		exec(`UPDATE library_scans SET state='succeeded',completed_at=now()-$2::interval,updated_at=now()-$2::interval WHERE integration_id=$1`, c.ID, ago)
+	}
+
+	reconnect()
+	wantDue("first reconnect without any scan", 5, 11)
+	fire()
+	if scans() != 1 {
+		t.Fatal("first reconciliation not admitted")
+	}
+	finish("1 minute")
+	reconnect()
+	wantDue("reconnect one minute after a scan", 13*60, 14*60+5)
+	reconnect()
+	wantDue("repeated reconnect does not postpone", 13*60, 14*60+5)
+	change()
+	wantDue("real change overrides the deferred reconciliation", 5, 11)
+	reconnect()
+	wantDue("reconnect does not delay a real change", 5, 11)
+	fire()
+	if scans() != 2 || due() != nil {
+		t.Fatal("real change did not start a scan", scans())
+	}
+
+	// A traversal longer than the interval must not be followed back to back.
+	reconnect()
+	fire()
+	wantDue("reconnect during an active scan waits a full interval", 14*60, 15*60+5)
+	finish("1 minute")
+	fire()
+	if scans() != 2 {
+		t.Fatal("reconnect scanned again right after a scan finished")
+	}
+	wantDue("re-evaluated against the finished scan", 13*60, 14*60+5)
+	finish("16 minutes")
+	fire()
+	if scans() != 3 {
+		t.Fatal("deferred reconciliation was dropped")
+	}
+
+	// A real change during an active scan still retries every 20 seconds.
+	change()
+	fire()
+	wantDue("real change during an active scan", 15, 21)
+	fire()
+	wantDue("still pending while that scan runs", 15, 21)
+	finish("0 seconds")
+	fire()
+	if scans() != 4 {
+		t.Fatal("real change after an active scan was deferred")
+	}
+
+	// A periodic tick that only finds the running scan keeps the pending change.
+	change()
+	exec(`UPDATE library_scan_schedules SET next_run_at=now()-interval '1 second' WHERE id=$1`, s.ID)
+	tick()
+	if due() == nil {
+		t.Fatal("periodic tick swallowed a pending change")
+	}
+}
+
+func TestSaveScheduleEditsDisablesAndReportsConflicts(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("isolated PostgreSQL required")
+	}
+	ctx := context.Background()
+	db, err := database.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var dbname string
+	if err = db.QueryRow(ctx, `SELECT current_database()`).Scan(&dbname); err != nil || dbname != "media_tool_test" {
+		t.Fatal("isolated media_tool_test required")
+	}
+	vault, _ := secrets.New(strings.Repeat("a", 64))
+	m := integrations.NewManager(integrations.Repository{DB: db, Vault: vault}, config.Config{})
+	defer m.Close()
+	c, err := m.Repository.Save(ctx, "", integrations.Input{Kind: "clouddrive2", Name: "owned schedule fixture", Enabled: true, Settings: map[string]any{"endpoint": "http://127.0.0.1:9", "cloudRoot": "/115/Schedules"}, Secrets: map[string]string{"token": "owned-fixture"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		db.Exec(ctx, `DELETE FROM library_scan_schedules WHERE integration_id=$1`, c.ID)
+		db.Exec(ctx, `DELETE FROM integrations WHERE id=$1`, c.ID)
+	}()
+	e := Engine{DB: db, Connections: m}
+	created, err := e.SaveSchedule(ctx, ScheduleConfig{Root: "/115/Schedules/A", Enabled: true, Cron: "*/30 * * * *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.SaveSchedule(ctx, ScheduleConfig{Root: "/115/Schedules/A", Enabled: true, Cron: "0 * * * *"}); !errors.Is(err, ErrScheduleExists) {
+		t.Fatal("duplicate root must be reported as such", err)
+	}
+	edit := created
+	edit.Cron, edit.WatchChanges = "0 * * * *", true
+	edited, err := e.SaveSchedule(ctx, edit)
+	if err != nil || edited.Revision != created.Revision+1 || !edited.WatchChanges || edited.Cron != "0 * * * *" {
+		t.Fatal("edit lost", edited, err)
+	}
+	if _, err = e.SaveSchedule(ctx, edit); !errors.Is(err, ErrScheduleChanged) {
+		t.Fatal("stale revision must be a conflict", err)
+	}
+	// Stopping a plan must stay possible after the scan root moved away from it.
+	current, err := m.Repository.Get(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Repository.Save(ctx, c.ID, integrations.Input{Kind: c.Kind, Name: c.Name, Enabled: true, Settings: map[string]any{"endpoint": "http://127.0.0.1:9", "cloudRoot": "/115/Elsewhere"}, Revision: current.Record.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.SaveSchedule(ctx, edited); err == nil {
+		t.Fatal("enabled plan outside the allowed root accepted")
+	}
+	edited.Enabled = false
+	stopped, err := e.SaveSchedule(ctx, edited)
+	if err != nil || stopped.Enabled || stopped.WatchState != "disabled" {
+		t.Fatal("cannot disable plan", stopped, err)
+	}
+}

@@ -219,3 +219,78 @@ describe('OrganizePage 待确认列表', () => {
     )
   })
 })
+
+describe('OrganizePage 定时扫描计划', () => {
+  const path = '/api/v1/library/scan-schedules'
+  const plan = {
+    id: 'sch-1',
+    root: '/115/TV',
+    cron: '0 */6 * * *',
+    enabled: true,
+    watchChanges: false,
+    revision: 4,
+    nextRunAt: '2026-12-26T00:00:00Z',
+    lastError: '',
+    watchState: 'disabled',
+    watchMessage: '',
+  }
+
+  it('新建计划时提交变化推送选择并说明负载', async () => {
+    handlers[`GET ${path}`] = () => ({ data: [] })
+    handlers[`POST ${path}`] = () => ({ data: plan })
+    renderPage({ tab: 'scans' })
+    fireEvent.change(await screen.findByLabelText('定时扫描目录'), { target: { value: '/115/TV' } })
+    fireEvent.click(screen.getByLabelText(/变化推送/))
+    expect(screen.getByText(/至少间隔 15 分钟/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '保存扫描计划' }))
+    await waitFor(() => expect(sent('POST', path)).toHaveLength(1))
+    expect(sent('POST', path)[0]!.body).toEqual({
+      root: '/115/TV',
+      cron: '0 */6 * * *',
+      enabled: true,
+      watchChanges: true,
+    })
+  })
+
+  it('停用已有计划时带上编号与版本，其余设置不变', async () => {
+    handlers[`GET ${path}`] = () => ({ data: [{ ...plan, watchChanges: true }] })
+    handlers[`POST ${path}`] = () => ({ data: { ...plan, enabled: false } })
+    renderPage({ tab: 'scans' })
+    fireEvent.click(await screen.findByRole('button', { name: '停用 /115/TV' }))
+    await waitFor(() => expect(sent('POST', path)).toHaveLength(1))
+    expect(sent('POST', path)[0]!.body).toEqual({
+      id: 'sch-1',
+      revision: 4,
+      root: '/115/TV',
+      cron: '0 */6 * * *',
+      enabled: false,
+      watchChanges: true,
+    })
+  })
+
+  it('编辑遇到版本冲突时保留草稿、提示最新内容，再次保存用新版本', async () => {
+    let current = plan
+    handlers[`GET ${path}`] = () => ({ data: [current] })
+    handlers[`POST ${path}`] = ({ body }) => {
+      if (body?.revision === 4) {
+        current = { ...plan, revision: 5, cron: '0 3 * * *' }
+        return { status: 409, error: { code: 'schedule_changed', message: '扫描计划已被修改' } }
+      }
+      return { data: current }
+    }
+    renderPage({ tab: 'scans' })
+    fireEvent.click(await screen.findByRole('button', { name: '编辑 /115/TV' }))
+    expect(screen.getByLabelText('定时扫描目录')).toHaveAttribute('readonly')
+    fireEvent.change(screen.getByLabelText('定时扫描 Cron'), { target: { value: '*/30 * * * *' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+
+    const alert = await screen.findByTestId('schedule-conflict')
+    expect(alert).toHaveTextContent('0 3 * * *')
+    expect(screen.getByLabelText('定时扫描 Cron')).toHaveValue('*/30 * * * *')
+    expect(sent('POST', path)).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+    await waitFor(() => expect(sent('POST', path)).toHaveLength(2))
+    expect(sent('POST', path)[1]!.body).toMatchObject({ id: 'sch-1', revision: 5, cron: '*/30 * * * *' })
+  })
+})

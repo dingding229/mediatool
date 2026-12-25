@@ -5,12 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"media-tool/internal/modules/jobs"
 	deferutil "media-tool/internal/platform/cleanup"
 	"media-tool/internal/platform/scheduling"
 	"path"
 	"strings"
 	"time"
+)
+
+// ErrScheduleChanged and ErrScheduleExists are user-resolvable conflicts.
+var (
+	ErrScheduleChanged = errors.New("扫描计划已被修改，请核对最新内容后再保存")
+	ErrScheduleExists  = errors.New("该目录已有扫描计划，请直接编辑已有计划")
 )
 
 type ScheduleConfig struct {
@@ -29,7 +36,36 @@ type ScheduleConfig struct {
 	WatchMessage    string     `json:"watchMessage"`
 }
 
+// disableSchedule needs no usable connection, root or cron: a plan left behind
+// by a changed connection must still be stoppable.
+func (e Engine) disableSchedule(ctx context.Context, in ScheduleConfig) (ScheduleConfig, error) {
+	next, err := scheduling.NextOptional(in.Cron, time.Now(), 5*time.Minute)
+	if err != nil {
+		return in, err
+	}
+	tx, err := e.DB.Begin(ctx)
+	if err != nil {
+		return in, err
+	}
+	defer deferutil.Rollback(ctx, tx)
+	err = tx.QueryRow(ctx, `UPDATE library_scan_schedules SET enabled=false,cron_expression=$4,revision=revision+1,next_run_at=$5,watch_changes=$6,change_scan_after=NULL,watch_state='disabled',watch_message='',updated_at=now() WHERE id=$1 AND revision=$2 AND root=$3 RETURNING revision,next_run_at,last_error,change_scan_after,last_change_at,watch_state,watch_message`, in.ID, in.Revision, in.Root, in.Cron, next, in.WatchChanges).Scan(&in.Revision, &in.NextRun, &in.LastError, &in.ChangeScanAfter, &in.LastChangeAt, &in.WatchState, &in.WatchMessage)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return in, ErrScheduleChanged
+	}
+	if err != nil {
+		return in, err
+	}
+	raw, _ := json.Marshal(map[string]string{"scheduleId": in.ID})
+	if _, err = tx.Exec(ctx, `INSERT INTO audit_logs(actor,action,details)VALUES('administrator','library.schedule',$1)`, raw); err != nil {
+		return in, err
+	}
+	return in, tx.Commit(ctx)
+}
+
 func (e Engine) SaveSchedule(ctx context.Context, in ScheduleConfig) (ScheduleConfig, error) {
+	if in.ID != "" && !in.Enabled {
+		return e.disableSchedule(ctx, in)
+	}
 	next, cronErr := scheduling.Next(in.Cron, time.Now(), 5*time.Minute)
 	if cronErr != nil {
 		return in, cronErr
@@ -64,7 +100,11 @@ func (e Engine) SaveSchedule(ctx context.Context, in ScheduleConfig) (ScheduleCo
 		err = tx.QueryRow(ctx, `UPDATE library_scan_schedules SET enabled=$3,cron_expression=$4,revision=revision+1,next_run_at=now(),watch_changes=$7,change_scan_after=CASE WHEN $3 AND $7 THEN change_scan_after ELSE NULL END,watch_state=CASE WHEN $3 AND $7 THEN 'waiting' ELSE 'disabled' END,watch_message='',updated_at=now()WHERE id=$1 AND revision=$2 AND integration_id=$5 AND root=$6 RETURNING revision,next_run_at,change_scan_after,last_change_at,watch_state,watch_message`, in.ID, in.Revision, in.Enabled, in.Cron, c.Record.ID, in.Root, in.WatchChanges).Scan(&in.Revision, &in.NextRun, &in.ChangeScanAfter, &in.LastChangeAt, &in.WatchState, &in.WatchMessage)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return in, errors.New("schedule changed; reload before editing")
+		return in, ErrScheduleChanged
+	}
+	var constraint *pgconn.PgError
+	if errors.As(err, &constraint) && constraint.Code == "23505" {
+		return in, ErrScheduleExists
 	}
 	if err != nil {
 		return in, err
@@ -104,19 +144,21 @@ func (e Engine) Schedule(ctx context.Context) error {
 		return err
 	}
 	defer deferutil.Rollback(ctx, tx)
-	rows, err := tx.Query(ctx, `SELECT s.id::text,s.integration_id::text,s.root,s.cron_expression,coalesce(s.watch_changes AND s.change_scan_after<=now(),false) FROM library_scan_schedules s JOIN integrations i ON i.id=s.integration_id WHERE s.enabled AND i.enabled AND (s.next_run_at<=now() OR (s.watch_changes AND s.change_scan_after<=now())) ORDER BY s.next_run_at LIMIT 10 FOR UPDATE OF s SKIP LOCKED`)
+	rows, err := tx.Query(ctx, `SELECT s.id::text,s.integration_id::text,s.root,s.cron_expression,coalesce(s.watch_changes AND s.change_scan_after<=now(),false),coalesce(s.next_run_at<=now(),false),`+realChangePendingSQL+`,coalesce(`+reconcileAfterSQL+`>now(),false),coalesce(`+reconcileAfterSQL+`,now()) FROM library_scan_schedules s JOIN integrations i ON i.id=s.integration_id WHERE s.enabled AND i.enabled AND (s.next_run_at<=now() OR (s.watch_changes AND s.change_scan_after<=now())) ORDER BY s.next_run_at LIMIT 10 FOR UPDATE OF s SKIP LOCKED`)
 	if err != nil {
 		return err
 	}
 	type due struct {
 		id, connection, root string
 		cron                 string
-		dirty                bool
+		dirty, periodic      bool
+		changed, tooSoon     bool
+		reconcileAfter       time.Time
 	}
 	list := []due{}
 	for rows.Next() {
 		var s due
-		if err = rows.Scan(&s.id, &s.connection, &s.root, &s.cron, &s.dirty); err != nil {
+		if err = rows.Scan(&s.id, &s.connection, &s.root, &s.cron, &s.dirty, &s.periodic, &s.changed, &s.tooSoon, &s.reconcileAfter); err != nil {
 			rows.Close()
 			return err
 		}
@@ -128,6 +170,14 @@ func (e Engine) Schedule(ctx context.Context) error {
 		return err
 	}
 	for _, s := range list {
+		if s.dirty && !s.changed && !s.periodic && s.tooSoon {
+			// Only a reconnect asked for this scan and another one of the same
+			// directory is running or just finished: defer, never drop.
+			if _, err = tx.Exec(ctx, `UPDATE library_scan_schedules SET change_scan_after=$2,updated_at=now() WHERE id=$1`, s.id, s.reconcileAfter); err != nil {
+				return err
+			}
+			continue
+		}
 		nextRun, cronErr := scheduling.NextOptional(s.cron, time.Now(), 5*time.Minute)
 		if cronErr != nil {
 			return cronErr
@@ -135,6 +185,7 @@ func (e Engine) Schedule(ctx context.Context) error {
 		c, loadErr := e.Connections.Repository.Default(ctx, "clouddrive2")
 		message := ""
 		var scan *string
+		consumed := false
 		if loadErr != nil || c.Record.ID != s.connection {
 			message = "主连接已改变，请核对定时扫描配置"
 		} else {
@@ -154,17 +205,19 @@ func (e Engine) Schedule(ctx context.Context) error {
 				message = "扫描创建失败，请核对根目录和连接"
 			} else {
 				scan = &id
-				if s.dirty && !created {
+				consumed = created
+				if s.dirty && s.changed && !created {
 					// The active traversal may have passed the changed path.
 					// Retain the dirty hint until a genuinely new scan is admitted.
-					if _, err = tx.Exec(ctx, `UPDATE library_scan_schedules SET change_scan_after=now()+interval '20 seconds',next_run_at=CASE WHEN next_run_at IS NULL THEN NULL ELSE greatest(next_run_at,now()+interval '20 seconds') END,last_scan_id=$2,updated_at=now() WHERE id=$1`, s.id, id); err != nil {
+					// last_scan_id stays: it marks what the change is newer than.
+					if _, err = tx.Exec(ctx, `UPDATE library_scan_schedules SET change_scan_after=now()+interval '20 seconds',next_run_at=CASE WHEN next_run_at IS NULL THEN NULL ELSE greatest(next_run_at,now()+interval '20 seconds') END,updated_at=now() WHERE id=$1`, s.id); err != nil {
 						return err
 					}
 					continue
 				}
 			}
 		}
-		if _, err = tx.Exec(ctx, `UPDATE library_scan_schedules SET next_run_at=$2,last_scan_id=coalesce($3,last_scan_id),last_error=$4,change_scan_after=CASE WHEN $4='' THEN NULL ELSE change_scan_after END,updated_at=now()WHERE id=$1`, s.id, nextRun, scan, message); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE library_scan_schedules SET next_run_at=$2,last_scan_id=CASE WHEN $5 THEN $3 ELSE last_scan_id END,last_error=$4,change_scan_after=CASE WHEN $5 THEN NULL ELSE change_scan_after END,updated_at=now()WHERE id=$1`, s.id, nextRun, scan, message, consumed); err != nil {
 			return err
 		}
 	}

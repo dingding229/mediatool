@@ -28,6 +28,7 @@ import {
   classifyScanSubmitError,
   confirmCandidate,
   controlLibraryScan,
+  formatWatchState,
   listCandidates,
   listLibraryActivity,
   listLibraryScans,
@@ -41,10 +42,13 @@ import {
   revokeAssetGrant,
   rotateAssetGrant,
   saveScanSchedule,
+  scheduleUpdateInput,
   startLibraryScan,
   type LibraryCandidate,
   type LibraryRecognition,
   type MediaAssetRow,
+  type ScanScheduleInput,
+  type ScanScheduleItem,
   type ScanSubmitFailure,
 } from '@/api/organize'
 import { queryKeys } from '@/api/query-client'
@@ -154,6 +158,8 @@ export function OrganizePage() {
   const [scheduleRoot, setScheduleRoot] = useState('/115/Media')
   const [scheduleCron, setScheduleCron] = useState('0 */6 * * *')
   const [scheduleWatchChanges, setScheduleWatchChanges] = useState(false)
+  const [editingSchedule, setEditingSchedule] = useState<ScanScheduleItem | null>(null)
+  const [scheduleConflict, setScheduleConflict] = useState(false)
   const [detailAsset, setDetailAsset] = useState<(typeof assets)[number] | null>(null)
 
   const [historyQueryText, setHistoryQueryText] = useState('')
@@ -333,20 +339,59 @@ export function OrganizePage() {
     },
   })
 
+  const startEditSchedule = (item: ScanScheduleItem | null) => {
+    setEditingSchedule(item)
+    setScheduleConflict(false)
+    setScheduleRoot(item?.root ?? '/115/Media')
+    setScheduleCron(item?.cron ?? '0 */6 * * *')
+    setScheduleWatchChanges(item?.watchChanges ?? false)
+  }
+
   const saveScheduleMutation = useMutation({
-    mutationFn: () =>
-      saveScanSchedule({
-        root: scheduleRoot.trim(),
-        cron: scheduleCron.trim(),
-        enabled: true,
-      }),
+    mutationFn: () => {
+      const cron = scheduleCron.trim()
+      return saveScanSchedule(
+        editingSchedule
+          ? scheduleUpdateInput(editingSchedule, { cron, watchChanges: scheduleWatchChanges })
+          : { root: scheduleRoot.trim(), cron, enabled: true, watchChanges: scheduleWatchChanges },
+      )
+    },
     onSuccess: () => {
+      startEditSchedule(null)
       void queryClient.invalidateQueries({ queryKey: ['organize', 'scan-schedules'] })
       toast.success('定时扫描计划已保存')
     },
-    onError: (err) => {
+    onError: async (err) => {
+      if (editingSchedule && err instanceof APIError && err.code === 'schedule_changed') {
+        // Keep the draft; adopt the latest revision only so the user can compare and save again.
+        const latest = (await scanSchedulesQuery.refetch()).data?.find((item) => item.id === editingSchedule.id)
+        if (latest) {
+          setEditingSchedule(latest)
+          setScheduleConflict(true)
+          return
+        }
+      }
+      void scanSchedulesQuery.refetch()
       toast.error(err instanceof Error ? err.message : '保存定时扫描计划失败')
     },
+  })
+
+  const toggleScheduleMutation = useMutation({
+    mutationFn: (input: ScanScheduleInput) => saveScanSchedule(input),
+    onSuccess: (_data, input) => {
+      if (editingSchedule?.id === input.id) startEditSchedule(null)
+      toast.success(input.enabled ? '扫描计划已启用' : '扫描计划已停用')
+    },
+    onError: (err) => {
+      toast.error(
+        err instanceof APIError && err.code === 'schedule_changed'
+          ? '扫描计划已被修改，列表已刷新，请核对后再操作'
+          : err instanceof Error
+            ? err.message
+            : '更新扫描计划失败',
+      )
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ['organize', 'scan-schedules'] }),
   })
 
   const grantMutation = useMutation({
@@ -945,6 +990,22 @@ export function OrganizePage() {
               <CardDescription>按 Cron 周期自动扫描指定云盘目录，发现新增媒体并生成待确认候选。</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
+              {editingSchedule && (
+                <div className="font-medium text-foreground">
+                  正在编辑：<span className="font-mono">{editingSchedule.root}</span>（目录不可修改，如需更换请新建计划）
+                </div>
+              )}
+              {editingSchedule && scheduleConflict && (
+                <div
+                  role="alert"
+                  data-testid="schedule-conflict"
+                  className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-amber-900 dark:text-amber-200"
+                >
+                  该计划已在别处被修改，你的内容尚未保存。最新设置为：Cron {editingSchedule.cron}，变化推送
+                  {editingSchedule.watchChanges ? '开启' : '关闭'}，{editingSchedule.enabled ? '已启用' : '已停用'}
+                  。你填写的内容已保留，核对后再次点击「保存修改」会覆盖最新设置。
+                </div>
+              )}
               <form
                 className="flex flex-col gap-2 sm:flex-row"
                 onSubmit={(e) => {
@@ -955,6 +1016,7 @@ export function OrganizePage() {
                 <Input
                   aria-label="定时扫描目录"
                   value={scheduleRoot}
+                  readOnly={Boolean(editingSchedule)}
                   onChange={(e) => setScheduleRoot(e.target.value)}
                   placeholder="/115/Media"
                 />
@@ -981,20 +1043,54 @@ export function OrganizePage() {
                   pending={saveScheduleMutation.isPending}
                   disabled={!scheduleRoot.trim() || !scheduleCron.trim()}
                 >
-                  保存扫描计划
+                  {editingSchedule ? '保存修改' : '保存扫描计划'}
                 </AsyncActionButton>
+                {editingSchedule && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => startEditSchedule(null)}>
+                    取消编辑
+                  </Button>
+                )}
               </form>
+              <p className="text-muted-foreground">
+                变化推送：CloudDrive2 报告文件变化后约 10 秒开始扫描该目录。推送连接约每 75
+                秒重连一次，重连后会补扫整个目录以防遗漏，与该目录上次扫描结束至少间隔 15
+                分钟。目录较大时会明显增加 CloudDrive2 和数据库负载，建议先对较小的目录开启；关闭后仍按 Cron 定期扫描。
+              </p>
               {(scanSchedulesQuery.data ?? []).length > 0 && (
                 <div className="divide-y divide-border rounded-xl border border-border">
                   {(scanSchedulesQuery.data ?? []).map((sch) => (
                     <div key={sch.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
                       <div>
                         <div className="font-mono font-medium text-foreground">{sch.root}</div>
-                        <div className="text-[11px] text-muted-foreground">Cron：{sch.cron}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          Cron：{sch.cron} · 变化推送：{formatWatchState(sch)}
+                          {sch.enabled && sch.nextRunAt ? ` · 下次 ${new Date(sch.nextRunAt).toLocaleString('zh-CN')}` : ''}
+                        </div>
+                        {sch.lastError && <div className="text-[11px] text-rose-600 dark:text-rose-400">{sch.lastError}</div>}
                       </div>
-                      <Badge variant={sch.enabled ? 'success' : 'secondary'}>
-                        {sch.enabled ? '已启用' : '已停用'}
-                      </Badge>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge variant={sch.enabled ? 'success' : 'secondary'}>
+                          {sch.enabled ? '已启用' : '已停用'}
+                        </Badge>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={`编辑 ${sch.root}`}
+                          onClick={() => startEditSchedule(sch)}
+                        >
+                          <Pencil className="h-3 w-3" />
+                          编辑
+                        </Button>
+                        <AsyncActionButton
+                          size="sm"
+                          variant="outline"
+                          aria-label={`${sch.enabled ? '停用' : '启用'} ${sch.root}`}
+                          pending={toggleScheduleMutation.isPending && toggleScheduleMutation.variables?.id === sch.id}
+                          onClick={() => toggleScheduleMutation.mutate(scheduleUpdateInput(sch, { enabled: !sch.enabled }))}
+                        >
+                          {sch.enabled ? '停用' : '启用'}
+                        </AsyncActionButton>
+                      </div>
                     </div>
                   ))}
                 </div>

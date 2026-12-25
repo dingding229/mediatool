@@ -13779,6 +13779,39 @@
           "classification_invalid"
         ]
       },
+      "HTTP409_76c207b3abaf": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "schedule_changed",
+                            "schedule_exists"
+                          ],
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "description": "错误Envelope；code按分支判断，不通过message猜测是否可重试。",
+        "x-error-codes": [
+          "schedule_changed",
+          "schedule_exists"
+        ]
+      },
       "HTTP409_76fae70c24c9": {
         "content": {
           "application/json": {
@@ -64436,6 +64469,9 @@
           },
           "403": {
             "$ref": "#/components/responses/HTTP403_2601227bedbe"
+          },
+          "409": {
+            "$ref": "#/components/responses/HTTP409_76c207b3abaf"
           },
           "423": {
             "$ref": "#/components/responses/HTTP423_9c3cf62a8281"
