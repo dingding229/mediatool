@@ -49,6 +49,7 @@ import (
 	deferutil "media-tool/internal/platform/cleanup"
 	"media-tool/internal/platform/config"
 	"media-tool/internal/platform/database"
+	"media-tool/internal/platform/diagnostics"
 	"media-tool/internal/platform/httpapi"
 	"media-tool/internal/platform/logging"
 	"media-tool/internal/platform/ownerrecovery"
@@ -177,6 +178,13 @@ func run() error {
 	logger.Debug("runtime configuration validated", "role", *role)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	diagnosticsCtx, diagnosticsCancel := context.WithCancel(ctx)
+	diagnosticsDone := make(chan struct{})
+	go func() {
+		defer close(diagnosticsDone)
+		diagnostics.Run(diagnosticsCtx, c.DiagnosticsAddress, logger)
+	}()
+	defer func() { diagnosticsCancel(); <-diagnosticsDone }()
 	db, err := database.Open(ctx, c.DatabaseURL)
 	if err != nil {
 		return errors.New("invalid database configuration")

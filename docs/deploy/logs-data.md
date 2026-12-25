@@ -16,6 +16,25 @@
 
 内容保留原值，包括密码哈希、密文和完整 URL。读取授权与管理员会话绑定，不把数据库凭据发给浏览器。
 
+## CPU 与内存诊断
+
+app 主进程平均占用超过 1 个 CPU 核心并持续 10 分钟时，日志会写入一条 `sustained high CPU in the application process` 警告（每小时最多一条），只含核心数、持续分钟数、goroutine 数、GC 次数和内存数值。ffmpeg 与插件子进程不计入；若给 app 设置的 CPU 上限不高于 1 核，则不会触发。
+
+需要定位原因时，可临时打开采样入口：
+
+1. 在 `app.environment` 中加入 `DIAGNOSTICS_ADDR: 127.0.0.1:6060`，执行 `docker compose up -d app`。默认不设置，即不监听；只接受 `127.0.0.1` 或 `[::1]`，其他地址会拒绝启动。
+2. 占用升高时采样，保存到宿主机：
+
+```sh
+docker compose exec -T app wget -qO- 'http://127.0.0.1:6060/debug/pprof/profile?seconds=30' > cpu.pprof
+docker compose exec -T app wget -qO- 'http://127.0.0.1:6060/debug/pprof/heap' > heap.pprof
+docker compose exec -T app wget -qO- 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2' > goroutine.txt
+```
+
+3. 用 `go tool pprof -top cpu.pprof` 查看，完成后移除该参数并重建 app。
+
+修改参数会重启 app，正在发生的高占用可能随之消失；若问题会反复出现，请提前打开。该入口没有登录验证，不要映射到宿主端口或经反代公开；它不提供启动命令行、环境变量和业务数据，但会暴露程序内部函数名。
+
 ## 保密范围
 
 - 只在受控管理环境查看；不要公开截图、粘贴原始数据或上传到公共构建产物。

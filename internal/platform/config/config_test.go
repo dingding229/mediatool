@@ -135,6 +135,20 @@ func TestPluginTaskBudget(t *testing.T) {
 	}
 }
 
+func TestDiagnosticsListenerIsOffAndLoopbackOnly(t *testing.T) {
+	c, err := FromLookup(lookup(validEnv()))
+	if err != nil || c.DiagnosticsAddress != "" {
+		t.Fatalf("default=%q err=%v", c.DiagnosticsAddress, err)
+	}
+	for value, valid := range map[string]bool{"": true, "127.0.0.1:6060": true, "[::1]:6060": true, "0.0.0.0:6060": false, ":6060": false, "localhost:6060": false, "127.0.0.1:8080": false, "127.0.0.1:8092": false} {
+		env := validEnv()
+		env["DIAGNOSTICS_ADDR"] = value
+		if c, err := FromLookup(lookup(env)); (err == nil) != valid || (valid && c.DiagnosticsAddress != value) {
+			t.Errorf("%q: address=%q err=%v", value, c.DiagnosticsAddress, err)
+		}
+	}
+}
+
 func TestRemovedProxyFlagsCannotEnableMediaRelay(t *testing.T) {
 	for _, key := range []string{"STRM_PROXY_FALLBACK", "STRM_FORCE_PROXY"} {
 		env := validEnv()

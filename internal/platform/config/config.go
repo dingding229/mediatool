@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"media-tool/internal/platform/diagnostics"
 	"media-tool/internal/platform/requestbudget"
 )
 
@@ -26,6 +27,7 @@ type Config struct {
 	NativeStillsFrameTimeout                                 time.Duration
 	NativeStillsDecodeThreads                                int
 	MemberAddress, MemberPublicURL                           string
+	DiagnosticsAddress                                       string
 	LogDir                                                   string
 	MaintenanceDir                                           string
 	PasswordResetFile                                        string
@@ -72,7 +74,8 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 		PluginDataRoot:   get("PLUGIN_DATA_ROOT", "/data/plugins"),
 		NativeStillsRoot: get("NATIVE_STILLS_ROOT", "/data/native-media/stills"),
 		MemberAddress:    get("MEMBER_ADDR", "127.0.0.1:8092"), MemberPublicURL: get("MEMBER_PUBLIC_URL", ""),
-		LogDir: get("APP_LOG_DIR", "./data/logs"), PasswordResetFile: get("PASSWORD_RESET_FILE", "./data/password"), LocalBrowseRoots: strings.Split(get("LOCAL_BROWSE_ROOTS", "./data"), ","),
+		DiagnosticsAddress: get("DIAGNOSTICS_ADDR", ""),
+		LogDir:             get("APP_LOG_DIR", "./data/logs"), PasswordResetFile: get("PASSWORD_RESET_FILE", "./data/password"), LocalBrowseRoots: strings.Split(get("LOCAL_BROWSE_ROOTS", "./data"), ","),
 		LogLevel:       get("LOG_LEVEL", "info"),
 		HostProcDir:    get("HOST_PROC_DIR", "/proc"),
 		MaintenanceDir: get("OPS_DATA_DIR", "/data/maintenance"),
@@ -95,6 +98,12 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 		if _, _, err := net.SplitHostPort(c.MemberAddress); err != nil || c.MemberAddress == c.Address {
 			return c, errors.New("MEMBER_ADDR requires a separate valid host:port")
 		}
+	}
+	if err := diagnostics.ValidateAddress(c.DiagnosticsAddress); err != nil {
+		return c, err
+	}
+	if c.DiagnosticsAddress != "" && (c.DiagnosticsAddress == c.Address || c.DiagnosticsAddress == c.MemberAddress) {
+		return c, errors.New("DIAGNOSTICS_ADDR requires a separate address")
 	}
 	if c.MemberPublicURL != "" {
 		u, err := url.Parse(c.MemberPublicURL)
