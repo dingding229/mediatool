@@ -26,7 +26,7 @@ describe('Dashboard onboarding step mapper (S1-01 / S12)', () => {
       evaluateDependencyStatus([{ kind: 'open115', enabled: false, lastCheckState: 'ready' }], ['open115']),
     ).toEqual({ done: false, status: '待配置', variant: 'warning' })
     expect(
-      evaluateDependencyStatus([{ kind: 'qbittorrent', enabled: true, lastCheckState: 'failed' }], ['qbittorrent']),
+      evaluateDependencyStatus([{ kind: 'qbittorrent', enabled: true, lastCheckState: 'unavailable' }], ['qbittorrent']),
     ).toEqual({ done: false, status: '连接异常', variant: 'destructive' })
     expect(
       evaluateDependencyStatus([{ kind: 'tmdb', enabled: true, lastCheckState: 'ready' }], ['tmdb']),
@@ -34,12 +34,23 @@ describe('Dashboard onboarding step mapper (S1-01 / S12)', () => {
     // Fallback when summary is null uses live connection health
     const fallback = mapOnboardingSteps(null, [
       { kind: 'open115', enabled: true, lastCheckState: 'ready' },
-      { kind: 'qbittorrent', enabled: true, lastCheckState: 'failed' },
+      { kind: 'qbittorrent', enabled: true, lastCheckState: 'unavailable' },
       { kind: 'tmdb', enabled: true, lastCheckState: 'unchecked' },
     ])
     expect(fallback.steps.find((s) => s.key === 'storage')?.done).toBe(true)
     expect(fallback.steps.find((s) => s.key === 'downloader')?.done).toBe(false)
     expect(fallback.steps.find((s) => s.key === 'tmdb')?.done).toBe(true)
+  })
+
+  it('treats probe failures as failures but not a pending first probe, and still reads legacy values', () => {
+    const one = (extra: Record<string, unknown>) =>
+      evaluateDependencyStatus([{ kind: 'qbittorrent', enabled: true, lastCheckState: 'unavailable', ...extra }], ['qbittorrent'])
+        .status
+    expect(one({ readiness: { state: 'unavailable', reason: 'last_probe_failed' } })).toBe('连接异常')
+    expect(one({ readiness: { state: 'unavailable', reason: 'official_grant_missing' } })).toBe('连接异常')
+    expect(one({ readiness: { state: 'unavailable', reason: 'probe_missing_or_stale' } })).toBe('已配置')
+    expect(one({ lastCheckState: 'failed' })).toBe('连接异常')
+    expect(one({ lastCheckState: 'passed' })).toBe('已配置')
   })
 
   it('maps partial and fully completed summaries accurately', () => {

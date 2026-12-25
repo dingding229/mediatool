@@ -13,6 +13,34 @@ export type CloudAccountInfoPayload =
 export type ProxyTestPayload =
   paths['/api/v1/settings/network-proxy/test']['post']['responses'][200]['content']['application/json']['data']
 
+/** What a connection's saved check means to the user, independent of storage wording. */
+export type ConnectionHealth = 'healthy' | 'failed' | 'unknown' | 'disabled'
+
+export interface ConnectionHealthLike {
+  enabled: boolean
+  lastCheckState?: string | null
+  readiness?: { state?: string; reason?: string } | null
+}
+
+/**
+ * Single reading of the backend check state for every page.
+ * Probes store `ready` / `unavailable` (`unchecked` before the first one);
+ * `passed` / `failed` are only kept for rows written by older versions.
+ * Heartbeat kinds also report `unavailable` while no valid probe exists yet,
+ * which is "not checked", not a failure.
+ */
+export function connectionHealth(conn: ConnectionHealthLike): ConnectionHealth {
+  if (!conn.enabled) return 'disabled'
+  const state = conn.lastCheckState ?? ''
+  const pending = conn.readiness?.reason === 'probe_missing_or_stale'
+  if (state === 'failed') return 'failed'
+  if (state === 'unavailable') {
+    return pending && conn.readiness?.state === 'unavailable' ? 'unknown' : 'failed'
+  }
+  if (state === 'ready' || state === 'passed') return pending ? 'unknown' : 'healthy'
+  return 'unknown'
+}
+
 export interface ConnectionUpsertInput {
   kind: string
   name: string

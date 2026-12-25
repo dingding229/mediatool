@@ -1,4 +1,5 @@
 import { CSRF_HEADER, openapiClient, unwrap, type components, type paths } from './client'
+import { connectionHealth, type ConnectionHealthLike } from './connections'
 
 export type SiteDefinition = components['schemas']['modules_sites_Definition']
 export type SiteMetricsSchedule = components['schemas']['modules_sitemetrics_ScheduleConfig']
@@ -137,7 +138,7 @@ export interface SiteStatusMeta {
 }
 
 export function siteStatusMeta(
-  acc: Pick<SiteAccountView, 'enabled' | 'lastCheckMessage'> & { lastCheckState?: string },
+  acc: Pick<SiteAccountView, 'enabled' | 'lastCheckMessage'> & ConnectionHealthLike,
   metric: SiteMetricsCardView | undefined,
 ): SiteStatusMeta {
   if (!acc.enabled) {
@@ -152,7 +153,7 @@ export function siteStatusMeta(
       needsCookieUpdate: true,
     }
   }
-  if (acc.lastCheckState === 'failed') {
+  if (connectionHealth(acc) === 'failed') {
     const detail = acc.lastCheckMessage || '请检查站点登录、Cookie 或网络连接'
     const isAuthError = /cookie|登录|失效|认证|过期|未登录/i.test(detail)
     return {

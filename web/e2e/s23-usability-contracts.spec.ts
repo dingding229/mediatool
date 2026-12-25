@@ -63,7 +63,7 @@ test.describe('S23 真实使用可用性与功能补齐端到端验证（零 API
       execTestSql(`
         UPDATE integrations
         SET enabled = true,
-            last_check_state = 'failed',
+            last_check_state = 'unavailable',
             last_check_message = '站点登录已失效，请更新 Cookie 后重试',
             last_checked_at = now()
         WHERE id = '${accId}';

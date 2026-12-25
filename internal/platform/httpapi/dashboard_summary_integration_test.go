@@ -79,13 +79,15 @@ func TestDashboardSummaryOnboardingAndCounts(t *testing.T) {
 		t.Fatalf("expected storage/downloader/tmdb done=true, got %+v", steps)
 	}
 
-	// Mark qbittorrent failed -> downloader must become false (matching status card '连接异常')
-	if _, err = db.Exec(ctx, `UPDATE integrations SET last_check_state='failed' WHERE name='s12-dash-qb'`); err != nil {
-		t.Fatal(err)
-	}
-	steps = fetchSteps()
-	if steps["downloader"] {
-		t.Fatalf("expected failed downloader to report done=false, got %+v", steps)
+	// Mark qbittorrent failed -> downloader must become false (matching status card '连接异常').
+	// Probes store "unavailable"; "failed" only exists in legacy rows.
+	for _, state := range []string{"unavailable", "failed"} {
+		if _, err = db.Exec(ctx, `UPDATE integrations SET last_check_state=$1 WHERE name='s12-dash-qb'`, state); err != nil {
+			t.Fatal(err)
+		}
+		if steps = fetchSteps(); steps["downloader"] {
+			t.Errorf("downloader state %s must report done=false, got %+v", state, steps)
+		}
 	}
 
 	// Ensure sites step requires both loaded template in site_definitions and enabled ptsite account

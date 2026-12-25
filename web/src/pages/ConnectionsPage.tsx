@@ -16,6 +16,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import {
+  connectionHealth,
   createConnection,
   deleteConnection,
   formatNotificationState,
@@ -328,6 +329,7 @@ export function ConnectionsPage() {
         })
       : null
     const diagOpen = Boolean(openDiagIds[conn.id])
+    const health = connectionHealth(conn)
 
     return (
       <Card key={conn.id}>
@@ -341,14 +343,14 @@ export function ConnectionsPage() {
             </CardDescription>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {!conn.enabled ? (
+            {health === 'disabled' ? (
               <Badge variant="secondary">已停用</Badge>
-            ) : conn.lastCheckState === 'passed' || result?.passed ? (
-              <Badge variant="success">已连通</Badge>
-            ) : conn.lastCheckState === 'failed' || failedResult ? (
+            ) : failedResult || health === 'failed' ? (
               <Badge variant="destructive">连接异常</Badge>
+            ) : result?.passed || health === 'healthy' ? (
+              <Badge variant="success">已连通</Badge>
             ) : (
-              <Badge variant="info">已启用</Badge>
+              <Badge variant="info">待检测</Badge>
             )}
           </div>
         </CardHeader>
@@ -366,6 +368,12 @@ export function ConnectionsPage() {
               </div>
             </div>
           ) : null}
+
+          {!failedResult && health === 'failed' && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/[0.06] p-3 text-xs text-rose-700 dark:text-rose-300">
+              最近一次检测失败{conn.lastCheckMessage ? `：${conn.lastCheckMessage}` : ''}
+            </div>
+          )}
 
           {failedResult && errorDisplay && (
             <div
@@ -398,7 +406,7 @@ export function ConnectionsPage() {
             </div>
           )}
 
-          {result?.passed && (
+          {result?.passed && health !== 'failed' && (
             <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>{result.message || '连接测试通过'}</span>

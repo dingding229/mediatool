@@ -31,11 +31,12 @@ func (a *API) dashboardSummary(w http.ResponseWriter, r *http.Request) {
 		pendingTransfers, manualDownloads            int
 	)
 
+	// Probes store ready/unavailable/unchecked; 'failed' only exists in legacy rows.
 	err := a.Deps.DB.QueryRow(ctx, `SELECT
-		EXISTS(SELECT 1 FROM integrations WHERE kind IN ('open115','clouddrive2') AND enabled AND last_check_state <> 'failed'),
-		EXISTS(SELECT 1 FROM integrations WHERE kind='qbittorrent' AND enabled AND last_check_state <> 'failed'),
-		EXISTS(SELECT 1 FROM integrations WHERE kind='tmdb' AND enabled AND last_check_state <> 'failed'),
-		EXISTS(SELECT 1 FROM site_definitions) AND EXISTS(SELECT 1 FROM integrations WHERE kind='ptsite' AND enabled AND last_check_state <> 'failed'),
+		EXISTS(SELECT 1 FROM integrations WHERE kind IN ('open115','clouddrive2') AND enabled AND last_check_state NOT IN ('unavailable','failed')),
+		EXISTS(SELECT 1 FROM integrations WHERE kind='qbittorrent' AND enabled AND last_check_state NOT IN ('unavailable','failed')),
+		EXISTS(SELECT 1 FROM integrations WHERE kind='tmdb' AND enabled AND last_check_state NOT IN ('unavailable','failed')),
+		EXISTS(SELECT 1 FROM site_definitions) AND EXISTS(SELECT 1 FROM integrations WHERE kind='ptsite' AND enabled AND last_check_state NOT IN ('unavailable','failed')),
 		(SELECT count(*) FROM integrations WHERE kind='ptsite'),
 		(SELECT count(*) FROM subscriptions),
 		(SELECT count(*) FROM download_tasks),

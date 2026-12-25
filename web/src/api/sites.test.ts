@@ -50,6 +50,17 @@ describe('Sites metrics mapping & actionable status (S9)', () => {
     ).toContain('等级读取失败')
   })
 
+  it('shows a failed login check for the state the backend stores (unavailable) and the legacy one', () => {
+    const mapped = mapSiteMetricRecord({ ...baseRec, state: 'succeeded', message: '' })
+    for (const lastCheckState of ['unavailable', 'failed']) {
+      const st = siteStatusMeta({ enabled: true, lastCheckMessage: '站点登录已失效', lastCheckState }, mapped)
+      expect(st).toMatchObject({ label: '登录失效', variant: 'destructive', needsCookieUpdate: true })
+    }
+    for (const lastCheckState of ['ready', 'unchecked', '']) {
+      expect(siteStatusMeta({ enabled: true, lastCheckMessage: '', lastCheckState }, mapped).label).toBe('正常')
+    }
+  })
+
   it('aggregates total uploaded, downloaded, seeding, and failed counts', () => {
     const m1 = mapSiteMetricRecord(baseRec)
     const m2 = mapSiteMetricRecord({

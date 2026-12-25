@@ -1,10 +1,7 @@
+import { connectionHealth, type ConnectionHealthLike } from '@/api/connections'
 import type { DashboardSummary, OnboardingStepKey } from '@/api/system'
 
-export interface ConnectionHealthLike {
-  kind: string
-  enabled: boolean
-  lastCheckState?: string | null
-}
+export type DependencyConnection = ConnectionHealthLike & { kind: string }
 
 export interface DependencyCardStatus {
   done: boolean
@@ -14,14 +11,14 @@ export interface DependencyCardStatus {
 
 /**
  * Single source of truth for core dependency health on Dashboard, matching
- * backend dashboard_summary.go (`enabled AND last_check_state <> 'failed'`).
+ * backend dashboard_summary.go (enabled and the last check did not fail; not yet checked counts as configured).
  */
 export function evaluateDependencyStatus(
-  connections: ReadonlyArray<ConnectionHealthLike>,
+  connections: ReadonlyArray<DependencyConnection>,
   kinds: ReadonlyArray<string>,
 ): DependencyCardStatus {
   const matched = connections.filter((c) => kinds.includes(c.kind) && c.enabled)
-  if (matched.some((c) => c.lastCheckState !== 'failed')) {
+  if (matched.some((c) => connectionHealth(c) !== 'failed')) {
     return { done: true, status: '已配置', variant: 'success' }
   }
   if (matched.length > 0) {
@@ -85,7 +82,7 @@ const ORDERED_KEYS: OnboardingStepKey[] = ['storage', 'downloader', 'tmdb', 'sit
 
 export function mapOnboardingSteps(
   summary?: DashboardSummary | null,
-  connections?: ReadonlyArray<ConnectionHealthLike>,
+  connections?: ReadonlyArray<DependencyConnection>,
 ): {
   steps: OnboardingStepView[]
   completed: number
