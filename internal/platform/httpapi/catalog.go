@@ -9,6 +9,7 @@ import (
 	"media-tool/internal/modules/playback"
 	pluginv2 "media-tool/internal/modules/plugins/v2"
 	deferutil "media-tool/internal/platform/cleanup"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -49,6 +50,12 @@ func (a *API) listCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, 200, items)
 }
+
+// posterClient serves one request. Its transport is never reused, so keep-alive
+// would only strand the connection until the remote side closes it.
+func posterClient(dial func(context.Context, string, string) (net.Conn, error)) *http.Client {
+	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: dial, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
 func (a *API) tmdbPoster(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
 	if !regexp.MustCompile(`^/[A-Za-z0-9_-]+\.(jpg|png|webp)$`).MatchString(p) {
@@ -62,8 +69,7 @@ func (a *API) tmdbPoster(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "poster_unavailable", "海报不可用")
 		return
 	}
-	policy := playback.Policy{AllowedHosts: []string{"image.tmdb.org"}}
-	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: policy.DialContext}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := posterClient(playback.Policy{AllowedHosts: []string{"image.tmdb.org"}}.DialContext)
 	res, err := client.Do(req)
 	if err != nil {
 		fail(w, 404, "poster_unavailable", "海报不可用")

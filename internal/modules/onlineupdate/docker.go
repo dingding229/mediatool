@@ -24,7 +24,9 @@ type dockerError struct{ code int }
 
 func (e dockerError) Error() string { return fmt.Sprintf("Docker operation HTTP %d", e.code) }
 
-const socket = "/var/run/docker.sock"
+// A variable only so that tests can substitute their own listener.
+var socket = "/var/run/docker.sock"
+
 const apiVersion = "/v1.47"
 
 var containerID = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
@@ -137,8 +139,12 @@ type docker struct {
 	imageID      string
 }
 
+// newDocker is called for each status check and, every minute, for each finished
+// update. Neither dockerd nor a zero IdleConnTimeout ever closes an idle
+// connection, so a kept-alive one would leak a descriptor and two goroutines per
+// call. Dialing the local socket again for each request is cheap.
 func newDocker() *docker {
-	t := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	t := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", socket)
 	}}
 	return &docker{client: &http.Client{Transport: t, Timeout: 12 * time.Minute}, base: "http://docker", ids: map[string]bool{}}
