@@ -320,12 +320,16 @@ func (e Engine) Process(ctx context.Context, job jobs.Job) (result error) {
 			if len(buffer) == 0 {
 				return nil
 			}
-			fast, err := e.indexNewBatch(ctx, body.ScanID, generation, connectionID, expectedRevision, buffer)
+			rest, err := e.seenKnownBatch(ctx, body.ScanID, generation, connectionID, expectedRevision, buffer)
+			if err != nil {
+				return err
+			}
+			fast, err := e.indexNewBatch(ctx, body.ScanID, generation, connectionID, expectedRevision, rest)
 			if err != nil {
 				return err
 			}
 			if !fast {
-				for _, file := range buffer {
+				for _, file := range rest {
 					if err := check(); err != nil {
 						return err
 					}
