@@ -19,8 +19,9 @@ import {
   Square,
   Trash2,
 } from 'lucide-react'
-import { updateAssetIdentity } from '@/api/library'
+import { previewAssetIdentity, updateAssetIdentity, type AssetIdentityInput } from '@/api/library'
 import { searchTmdbMedia, type MetadataItem } from '@/api/search'
+import { APIError } from '@/api/client'
 import {
   batchConfirmCandidates,
   buildBatchConfirmPlan,
@@ -32,7 +33,9 @@ import {
   listLibraryScans,
   listMediaAssets,
   listScanSchedules,
+  parseSeriesNumbering,
   recognizeCandidate,
+  recognizedNumbering,
   removeLibraryActivity,
   retryArtifactRepair,
   revokeAssetGrant,
@@ -133,8 +136,8 @@ export function OrganizePage() {
   const [identityTarget, setIdentityTarget] = useState<IdentityTarget | null>(null)
   const [idMediaType, setIdMediaType] = useState<'movie' | 'series'>('movie')
   const [idTmdbId, setIdTmdbId] = useState('')
-  const [idSeason, setIdSeason] = useState('1')
-  const [idEpisodes, setIdEpisodes] = useState('1')
+  const [idSeason, setIdSeason] = useState('')
+  const [idEpisodes, setIdEpisodes] = useState('')
   const [idSearchQuery, setIdSearchQuery] = useState('')
   const [idSearchMatches, setIdSearchMatches] = useState<MetadataItem[]>([])
 
@@ -200,69 +203,82 @@ export function OrganizePage() {
     setIdSearchMatches([])
     if (target.kind === 'asset') {
       setIdMediaType(target.item.mediaType === 'series' ? 'series' : 'movie')
-      setIdTmdbId('')
-      setIdSeason('1')
-      setIdEpisodes('1')
+      setIdTmdbId(target.item.tmdbId ? String(target.item.tmdbId) : '')
+      setIdSeason(target.item.season === null ? '' : String(target.item.season))
+      setIdEpisodes((target.item.episodes ?? []).join(','))
       setIdSearchQuery(target.item.title || '')
     } else {
       const rec = recognizedById[target.item.id]
       const match = rec?.selected ?? rec?.matches?.[0]
+      const numbering = recognizedNumbering(rec)
       setIdMediaType(match?.mediaType === 'series' ? 'series' : 'movie')
       setIdTmdbId(match?.id && match.id > 0 ? String(match.id) : '')
-      setIdSeason(rec?.hint?.season !== undefined ? String(rec.hint.season) : '1')
-      const hintEps = rec?.hint?.episodes?.filter((n) => Number.isFinite(n) && n > 0) ?? []
-      setIdEpisodes(hintEps.length > 0 ? hintEps.join(',') : '1')
+      // Unknown numbering stays blank: the user fills it in, we never guess.
+      setIdSeason(numbering ? String(numbering.season) : '')
+      setIdEpisodes(numbering ? numbering.episodes.join(',') : '')
       setIdSearchQuery(match?.title || target.item.name || '')
     }
     identityMutation.reset()
+    identityPreviewMutation.reset()
+  }
+
+  const buildIdentityInput = () => {
+    if (!identityTarget) throw new Error('未选择目标对象')
+    const tmdbId = Number.parseInt(idTmdbId.trim(), 10)
+    if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
+      throw new Error('请填写有效的 TMDB ID')
+    }
+    const { season, episodes } =
+      idMediaType === 'series' ? parseSeriesNumbering(idSeason, idEpisodes) : { season: 0, episodes: [] }
+    return { tmdbId, mediaType: idMediaType, season, episodes, migrateOutputs: false, revision: identityTarget.item.revision }
   }
 
   const identityMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (approved?: AssetIdentityInput) => {
       if (!identityTarget) throw new Error('未选择目标对象')
-      const tmdbId = Number.parseInt(idTmdbId.trim(), 10)
-      if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
-        throw new Error('请填写有效的 TMDB ID')
-      }
-      const parsedSeason = Number.parseInt(idSeason, 10)
-      const season = idMediaType === 'series' ? (Number.isFinite(parsedSeason) && parsedSeason >= 0 ? parsedSeason : 1) : 0
-      const parsedEpisodes =
-        idMediaType === 'series'
-          ? Array.from(
-              new Set(
-                idEpisodes
-                  .split(/[,，\s]+/)
-                  .map((s) => Number.parseInt(s.trim(), 10))
-                  .filter((n) => Number.isFinite(n) && n > 0),
-              ),
-            )
-          : []
       if (identityTarget.kind === 'candidate') {
-        if (idMediaType === 'series' && parsedEpisodes.length === 0) {
-          throw new Error('剧集入库确认请填写至少一个有效集数（如 1 或 1,2）')
-        }
-        return confirmCandidate(identityTarget.item.id, {
-          tmdbId,
-          mediaType: idMediaType,
-          season,
-          episodes: parsedEpisodes,
-          migrateOutputs: false,
-          revision: identityTarget.item.revision,
-        })
+        return confirmCandidate(identityTarget.item.id, buildIdentityInput())
       }
-      return updateAssetIdentity(identityTarget.item.id, {
-        tmdbId,
-        mediaType: idMediaType,
-        season,
-        revision: identityTarget.item.revision,
-      })
+      return updateAssetIdentity(identityTarget.item.id, approved ?? buildIdentityInput())
     },
     onSuccess: () => {
       setIdentityTarget(null)
       invalidateAll()
       toast.success('身份修正已保存，可随时继续修正')
     },
+    // A refused plan is stale; require a fresh preview instead of resubmitting it.
+    onError: () => {
+      identityPreviewMutation.reset()
+    },
   })
+
+  const identityPreviewMutation = useMutation({
+    mutationFn: async () => {
+      const input = { ...buildIdentityInput(), migrateOutputs: true }
+      const preview = await previewAssetIdentity(identityTarget!.item.id, input)
+      return { preview, input: { ...input, planDigest: preview.planDigest } }
+    },
+    onMutate: () => {
+      identityMutation.reset()
+    },
+  })
+
+  // Output names carry the media type, season and episodes, so changing any of
+  // them has to go through the server's preview before files are migrated.
+  const identityNeedsPreview =
+    identityTarget?.kind === 'asset' &&
+    (idMediaType !== (identityTarget.item.mediaType === 'series' ? 'series' : 'movie') ||
+      (idMediaType === 'series' &&
+        (idSeason.trim() !== String(identityTarget.item.season ?? '') ||
+          idEpisodes.trim() !== (identityTarget.item.episodes ?? []).join(','))) ||
+      (identityMutation.error instanceof APIError && identityMutation.error.code === 'identity_correction_failed'))
+  const identityPreview = identityPreviewMutation.data
+  // Any edit after a preview invalidates it.
+  const editIdentity = (apply: () => void) => {
+    apply()
+    identityMutation.reset()
+    identityPreviewMutation.reset()
+  }
 
   const recognizeMutation = useMutation({
     mutationFn: (id: string) => recognizeCandidate(id),
@@ -987,7 +1003,9 @@ export function OrganizePage() {
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="max-h-[65vh] space-y-3.5 overflow-y-auto">
-            {identityMutation.error && <ErrorState title="身份修正失败" error={identityMutation.error} />}
+            {(identityMutation.error || identityPreviewMutation.error) && (
+              <ErrorState title="身份修正失败" error={identityMutation.error ?? identityPreviewMutation.error} />
+            )}
             <div className="space-y-2 rounded-xl border border-border bg-secondary/30 p-3">
               <div className="text-xs font-medium text-foreground">按片名搜索 TMDB 作品（点击一键填入）</div>
               <div className="flex gap-2">
@@ -1021,10 +1039,12 @@ export function OrganizePage() {
                     <button
                       key={`${m.mediaType}-${m.id}`}
                       type="button"
-                      onClick={() => {
-                        setIdTmdbId(String(m.id))
-                        setIdMediaType(m.mediaType === 'series' ? 'series' : 'movie')
-                      }}
+                      onClick={() =>
+                        editIdentity(() => {
+                          setIdTmdbId(String(m.id))
+                          setIdMediaType(m.mediaType === 'series' ? 'series' : 'movie')
+                        })
+                      }
                       className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-secondary/60 cursor-pointer"
                     >
                       <span className="truncate font-medium text-foreground">
@@ -1042,7 +1062,7 @@ export function OrganizePage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">媒体类型</label>
-                <Select value={idMediaType} onValueChange={(v) => setIdMediaType(v as 'movie' | 'series')}>
+                <Select value={idMediaType} onValueChange={(v) => editIdentity(() => setIdMediaType(v as 'movie' | 'series'))}>
                   <SelectTrigger aria-label="身份媒体类型">
                     <SelectValue />
                   </SelectTrigger>
@@ -1060,7 +1080,7 @@ export function OrganizePage() {
                   id="identity-tmdb-id"
                   inputMode="numeric"
                   value={idTmdbId}
-                  onChange={(e) => setIdTmdbId(e.target.value.replace(/\D/g, ''))}
+                  onChange={(e) => editIdentity(() => setIdTmdbId(e.target.value.replace(/\D/g, '')))}
                   placeholder="如 693134"
                 />
               </div>
@@ -1076,22 +1096,41 @@ export function OrganizePage() {
                     type="number"
                     min={0}
                     value={idSeason}
-                    onChange={(e) => setIdSeason(e.target.value)}
+                    onChange={(e) => editIdentity(() => setIdSeason(e.target.value))}
+                    placeholder="请核对后填写"
                   />
                 </div>
-                {identityTarget?.kind === 'candidate' && (
-                  <div className="space-y-1.5">
-                    <label htmlFor="identity-episodes" className="text-xs font-medium text-muted-foreground">
-                      集数（逗号分隔）
-                    </label>
-                    <Input
-                      id="identity-episodes"
-                      value={idEpisodes}
-                      onChange={(e) => setIdEpisodes(e.target.value)}
-                      placeholder="如 1 或 1,2"
-                    />
-                  </div>
-                )}
+                <div className="space-y-1.5">
+                  <label htmlFor="identity-episodes" className="text-xs font-medium text-muted-foreground">
+                    集数（逗号分隔）
+                  </label>
+                  <Input
+                    id="identity-episodes"
+                    value={idEpisodes}
+                    onChange={(e) => editIdentity(() => setIdEpisodes(e.target.value))}
+                    placeholder="如 1 或 1,2"
+                  />
+                </div>
+              </div>
+            )}
+            {identityNeedsPreview && !identityPreview && (
+              <p className="text-xs text-muted-foreground">
+                本次修改会影响 STRM 与资料文件的位置，请先预览影响，确认后再保存；云端媒体文件和播放链接不变。
+              </p>
+            )}
+            {identityPreview && (
+              <div className="space-y-2 rounded-xl border border-border bg-secondary/30 p-3 text-xs">
+                <div className="font-medium text-foreground">将处理以下输出文件（云端媒体文件和播放链接不变）</div>
+                <ul className="max-h-40 space-y-1 overflow-y-auto">
+                  {(identityPreview.preview.operations ?? []).map((op) => (
+                    <li key={`${op.operation}:${op.path}`} className="flex items-start gap-2">
+                      <Badge variant={op.operation === 'write' ? 'info' : 'secondary'} className="shrink-0">
+                        {op.operation === 'write' ? '写入' : '归档旧文件'}
+                      </Badge>
+                      <span className="break-all font-mono text-[11px]">{op.path}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </DialogBody>
@@ -1099,15 +1138,27 @@ export function OrganizePage() {
             <Button size="sm" variant="outline" onClick={() => setIdentityTarget(null)}>
               取消
             </Button>
-            <AsyncActionButton
-              size="sm"
-              pending={identityMutation.isPending}
-              pendingLabel="保存中..."
-              disabled={!idTmdbId.trim()}
-              onClick={() => identityMutation.mutate()}
-            >
-              保存身份
-            </AsyncActionButton>
+            {identityNeedsPreview && !identityPreview ? (
+              <AsyncActionButton
+                size="sm"
+                pending={identityPreviewMutation.isPending}
+                pendingLabel="预览中..."
+                disabled={!idTmdbId.trim()}
+                onClick={() => identityPreviewMutation.mutate()}
+              >
+                预览影响
+              </AsyncActionButton>
+            ) : (
+              <AsyncActionButton
+                size="sm"
+                pending={identityMutation.isPending}
+                pendingLabel="保存中..."
+                disabled={!idTmdbId.trim()}
+                onClick={() => identityMutation.mutate(identityPreview?.input)}
+              >
+                {identityPreview ? '确认迁移并保存' : '保存身份'}
+              </AsyncActionButton>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

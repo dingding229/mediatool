@@ -110,6 +110,17 @@ export async function updateAssetIdentity(
   return { corrected: Boolean(data.corrected) }
 }
 
+export type AssetIdentityPreview = components['schemas']['modules_library_MigrationPreview']
+
+/** Read-only: lists the output files an identity change would write or archive. */
+export async function previewAssetIdentity(assetId: string, body: AssetIdentityInput): Promise<AssetIdentityPreview> {
+  const res = await openapiClient.POST('/api/v1/media/assets/{id}/identity-preview', {
+    params: { path: { id: assetId }, header: CSRF_HEADER },
+    body,
+  })
+  return unwrap(res)
+}
+
 export type SubtitleEntry = components['schemas']['modules_subtitles_Entry']
 export type SubtitleDetection = components['schemas']['modules_subtitles_LanguageDetection']
 export type SubtitleMetadataInput = components['schemas']['modules_subtitles_Metadata']

@@ -100,4 +100,29 @@ describe('Organize batch confirm identity guard (S10)', () => {
       },
     ])
   })
+
+  const seriesRecognition = (hint: Record<string, unknown>): LibraryRecognition =>
+    ({
+      selected: { id: 1396, mediaType: 'series', title: '绝命毒师', overview: '', posterPath: '', year: '2008' },
+      hint,
+    }) as unknown as LibraryRecognition
+
+  it('keeps season 0 for specials instead of rewriting it to season 1', () => {
+    const plan = buildBatchConfirmPlan([makeCandidate({ id: 'sp' })], {
+      sp: seriesRecognition({ mediaType: 'series', season: 0, episode: 3, episodes: [3] }),
+    })
+    expect(plan.canSubmit).toBe(true)
+    expect(plan.readyItems[0]?.confirmation).toMatchObject({ season: 0, episodes: [3] })
+  })
+
+  it('blocks series without explicit season/episode evidence instead of guessing', () => {
+    const plan = buildBatchConfirmPlan([makeCandidate({ id: 'a' }), makeCandidate({ id: 'b' })], {
+      a: seriesRecognition({ mediaType: 'unknown', season: 0, episode: 0, episodes: [] }),
+      b: seriesRecognition({ mediaType: 'series', season: 2, episode: 0, episodes: null }),
+    })
+    expect(plan.canSubmit).toBe(false)
+    expect(plan.readyItems).toEqual([])
+    expect(plan.missingEpisodeIds).toEqual(['a', 'b'])
+    expect(plan.blockedReason).toContain('季集')
+  })
 })

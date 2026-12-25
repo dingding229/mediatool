@@ -13,6 +13,8 @@ export type ScanScheduleItem = NonNullable<
 export interface BatchConfirmPlan {
   readyItems: Array<{ id: string; confirmation: LibraryConfirmation }>
   missingIds: string[]
+  /** Series whose file name gave no explicit season/episode; never guessed. */
+  missingEpisodeIds: string[]
   canSubmit: boolean
   blockedReason: string
 }
@@ -20,7 +22,10 @@ export interface BatchConfirmPlan {
 /**
  * Builds batch-confirm payloads strictly from each candidate's recognized TMDB
  * identity (never hardcoding tmdbId=0). Disables submission if any selected
- * candidate lacks a valid recognized identity.
+ * candidate lacks a valid recognized identity. For series the recognized
+ * season/episodes are kept as is (season 0 = specials). The parser reports
+ * season 0 both for S00 and for "no season found", so only an explicit episode
+ * list proves the season was read from the name.
  */
 export function buildBatchConfirmPlan(
   selectedCandidates: LibraryCandidate[],
@@ -28,6 +33,7 @@ export function buildBatchConfirmPlan(
 ): BatchConfirmPlan {
   const readyItems: Array<{ id: string; confirmation: LibraryConfirmation }> = []
   const missingIds: string[] = []
+  const missingEpisodeIds: string[] = []
   for (const c of selectedCandidates) {
     const rec = recognizedById[c.id]
     const match = rec?.selected ?? rec?.matches?.[0]
@@ -36,8 +42,13 @@ export function buildBatchConfirmPlan(
       continue
     }
     const isSeries = match.mediaType === 'series'
-    const season = isSeries ? Math.max(1, rec?.hint?.season ?? 1) : 0
-    const episodes = isSeries && Array.isArray(rec?.hint?.episodes) ? rec.hint.episodes : []
+    const numbering = recognizedNumbering(rec)
+    if (isSeries && !numbering) {
+      missingEpisodeIds.push(c.id)
+      continue
+    }
+    const season = isSeries && numbering ? numbering.season : 0
+    const episodes = isSeries && numbering ? numbering.episodes : []
     readyItems.push({
       id: c.id,
       confirmation: {
@@ -51,12 +62,49 @@ export function buildBatchConfirmPlan(
       },
     })
   }
-  const canSubmit = readyItems.length > 0 && missingIds.length === 0
-  const blockedReason =
-    missingIds.length > 0
-      ? `有 ${missingIds.length} 项候选尚未识别出有效 TMDB 身份，请先点击「重新识别」或逐项「修正并确认」后再批量入库`
-      : ''
-  return { readyItems, missingIds, canSubmit, blockedReason }
+  const reasons: string[] = []
+  if (missingIds.length > 0) {
+    reasons.push(
+      `有 ${missingIds.length} 项候选尚未识别出有效 TMDB 身份，请先点击「重新识别」或逐项「修正并确认」后再批量入库`,
+    )
+  }
+  if (missingEpisodeIds.length > 0) {
+    reasons.push(`有 ${missingEpisodeIds.length} 项剧集未识别出明确季集，请逐项「修正并确认」填写季数和集数`)
+  }
+  return {
+    readyItems,
+    missingIds,
+    missingEpisodeIds,
+    canSubmit: readyItems.length > 0 && reasons.length === 0,
+    blockedReason: reasons.join('；'),
+  }
+}
+
+/** Season/episodes explicitly read from the file name, or null when unknown. */
+export function recognizedNumbering(
+  rec: LibraryRecognition | undefined,
+): { season: number; episodes: number[] } | null {
+  const season = rec?.hint?.season
+  const episodes = (rec?.hint?.episodes ?? []).filter((n) => Number.isInteger(n) && n > 0)
+  if (episodes.length === 0 || typeof season !== 'number' || !Number.isInteger(season) || season < 0) return null
+  return { season, episodes }
+}
+
+/** Parses the season/episode inputs; anything unclear is an error, never a default. */
+export function parseSeriesNumbering(seasonText: string, episodesText: string): { season: number; episodes: number[] } {
+  const seasonValue = seasonText.trim()
+  if (!/^\d{1,3}$/.test(seasonValue)) {
+    throw new Error('请填写季数（0 表示特别篇，最大 999）')
+  }
+  const tokens = episodesText.split(/[,，\s]+/).filter(Boolean)
+  if (tokens.length === 0) {
+    throw new Error('请填写至少一个集数（如 1 或 1,2）')
+  }
+  const episodes = tokens.map((t) => (/^\d{1,4}$/.test(t) ? Number(t) : 0))
+  if (episodes.some((n) => n < 1)) {
+    throw new Error('集数只能是 1 到 9999 的数字，用逗号分隔（如 1,2）')
+  }
+  return { season: Number(seasonValue), episodes: Array.from(new Set(episodes)).sort((a, b) => a - b) }
 }
 
 type Assets200Data =

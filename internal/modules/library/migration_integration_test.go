@@ -307,4 +307,25 @@ func TestIdentityMigrationKeepsFileURLArchivesOwnedOutputsAndPreservesSharedNFO(
 		t.Fatal("collapse changed original URI")
 	}
 
+	// A special wrongly stored as season 1 can be corrected back to season 0;
+	// season 0 must survive both the binding and the output name.
+	in.Revision, in.Season, in.Episodes, in.PlanDigest, in.MigrateOutputs = 6, 0, []int{3}, "", false
+	if err = e.Correct(ctx, asset, in); err == nil {
+		t.Fatal("season changed without an approved output migration")
+	}
+	in.MigrateOutputs = true
+	if preview, err = e.PreviewIdentityMigration(ctx, asset, in); err != nil {
+		t.Fatal(err)
+	}
+	in.PlanDigest = preview.PlanDigest
+	if err = e.Correct(ctx, asset, in); err != nil {
+		t.Fatal(err)
+	}
+	var boundSeason, boundEpisode int
+	if err = db.QueryRow(ctx, `SELECT b.season,b.episode,s.output_path FROM media_asset_bindings b JOIN strm_entries s ON s.asset_id=b.asset_id WHERE b.asset_id=$1`, asset).Scan(&boundSeason, &boundEpisode, &current); err != nil {
+		t.Fatal(err)
+	}
+	if boundSeason != 0 || boundEpisode != 3 || !strings.Contains(current, "S00E03") {
+		t.Fatal("specials season not preserved", boundSeason, boundEpisode, current)
+	}
 }

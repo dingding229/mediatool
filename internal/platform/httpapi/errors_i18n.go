@@ -49,6 +49,10 @@ var exactUserErrorMap = map[string]string{
 	"endpoint must be an HTTP(S) URL without embedded credentials":              "服务地址必须为合法的 HTTP/HTTPS 地址且不能内嵌账号密码",
 	"enabled integration requires an endpoint":                                  "启用连接前请填写有效的服务地址",
 	"path must be an absolute CloudDrive2 path":                                 "路径必须为以 / 开头的 CloudDrive2 绝对路径",
+	"asset changed or missing; reload before correction":                        "资产已变化、已缺失或仍在生成资料，请刷新列表后重试",
+	"asset changed or output recovery still pending":                           "资产已变化或输出仍在恢复，请刷新列表后重试",
+	"STRM required before identity correction":                                 "该资产还没有 STRM 输出，请先生成 STRM 再修正身份",
+	"output migration preview changed or missing; preview again before confirmation": "输出迁移预览已变化，请重新预览后再确认",
 	"path is outside allowed storage roots":                                     "路径超出允许的云端存储根目录范围",
 }
 

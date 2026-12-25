@@ -10561,6 +10561,65 @@ export interface components {
             };
         };
         /** @description 实际业务响应；排队/批准不等于执行完成。 */
+        HTTP200_18c529fedc44: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    data: ({
+                        items: ({
+                            artifactsState: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            episodes: number[] | null;
+                            fileScoped: boolean;
+                            id: string;
+                            mediaType: string | null;
+                            path: string;
+                            poster: string;
+                            /** Format: int64 */
+                            revision: number;
+                            revoked: boolean;
+                            season: number | null;
+                            state: string;
+                            title: string | null;
+                            tmdbId: number | null;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        /** Format: int64 */
+                        page: number;
+                        /** Format: int64 */
+                        pageSize: number;
+                        /** Format: int64 */
+                        total: number;
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        artifactsState: string;
+                        /** Format: date-time */
+                        createdAt: string;
+                        episodes: number[] | null;
+                        fileScoped: boolean;
+                        id: string;
+                        mediaType: string | null;
+                        path: string;
+                        poster: string;
+                        /** Format: int64 */
+                        revision: number;
+                        revoked: boolean;
+                        season: number | null;
+                        state: string;
+                        title: string | null;
+                        tmdbId: number | null;
+                    } & {
+                        [key: string]: unknown;
+                    })[];
+                };
+            };
+        };
+        /** @description 实际业务响应；排队/批准不等于执行完成。 */
         HTTP200_18e6bd47e409: {
             headers: {
                 [name: string]: unknown;
@@ -11016,59 +11075,6 @@ export interface components {
                     } & {
                         [key: string]: unknown;
                     };
-                };
-            };
-        };
-        /** @description 实际业务响应；排队/批准不等于执行完成。 */
-        HTTP200_436d0da03140: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": {
-                    data: ({
-                        items: ({
-                            artifactsState: string;
-                            /** Format: date-time */
-                            createdAt: string;
-                            fileScoped: boolean;
-                            id: string;
-                            mediaType: string | null;
-                            path: string;
-                            poster: string;
-                            /** Format: int64 */
-                            revision: number;
-                            revoked: boolean;
-                            state: string;
-                            title: string | null;
-                        } & {
-                            [key: string]: unknown;
-                        })[];
-                        /** Format: int64 */
-                        page: number;
-                        /** Format: int64 */
-                        pageSize: number;
-                        /** Format: int64 */
-                        total: number;
-                    } & {
-                        [key: string]: unknown;
-                    }) | ({
-                        artifactsState: string;
-                        /** Format: date-time */
-                        createdAt: string;
-                        fileScoped: boolean;
-                        id: string;
-                        mediaType: string | null;
-                        path: string;
-                        poster: string;
-                        /** Format: int64 */
-                        revision: number;
-                        revoked: boolean;
-                        state: string;
-                        title: string | null;
-                    } & {
-                        [key: string]: unknown;
-                    })[];
                 };
             };
         };
@@ -28791,7 +28797,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: components["responses"]["HTTP200_436d0da03140"];
+            200: components["responses"]["HTTP200_18c529fedc44"];
             400: components["responses"]["HTTP400_b6683b34f508"];
             401: components["responses"]["HTTP401_171de3e3d8d6"];
             403: components["responses"]["HTTP403_2601227bedbe"];
