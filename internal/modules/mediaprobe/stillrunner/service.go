@@ -180,7 +180,7 @@ func (s *Service) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	runner, err := ffx.New(ffx.Config{MaxOutputBytes: int(stillqueue.MaxImageBytes), StillTimeout: s.Repo.Limits().FrameTimeout})
+	runner, err := ffx.New(ffx.Config{MaxOutputBytes: int(stillqueue.MaxImageBytes), StillTimeout: s.Repo.Limits().FrameTimeout, DecodeThreads: s.manager.Config.NativeStillsDecodeThreads})
 	if err != nil {
 		return err
 	}

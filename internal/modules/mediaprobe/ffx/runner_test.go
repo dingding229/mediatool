@@ -76,7 +76,7 @@ func TestConfigurationAndInputWhitelist(t *testing.T) {
 	if err != nil || r.config.ProbeTimeout != 30*time.Second || r.config.StillTimeout != 45*time.Second || r.config.MaxOutputBytes != 8<<20 || r.config.AllowLocalFiles {
 		t.Fatal("defaults", err)
 	}
-	for _, c := range []Config{{ProbeTimeout: -1}, {StillTimeout: 3 * time.Minute}, {MaxOutputBytes: -1}, {MaxOutputBytes: 17 << 20}, {FFmpegPath: "sh"}, {FFprobePath: "/path\x00"}} {
+	for _, c := range []Config{{ProbeTimeout: -1}, {StillTimeout: 3 * time.Minute}, {MaxOutputBytes: -1}, {MaxOutputBytes: 17 << 20}, {DecodeThreads: -1}, {DecodeThreads: 17}, {FFmpegPath: "sh"}, {FFprobePath: "/path\x00"}} {
 		if _, err := New(c); !errors.Is(err, ErrInvalid) {
 			t.Fatal(c, err)
 		}

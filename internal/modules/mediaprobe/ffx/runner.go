@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"time"
 )
 
@@ -21,6 +22,7 @@ type Config struct {
 	FFprobePath, FFmpegPath    string
 	ProbeTimeout, StillTimeout time.Duration
 	MaxOutputBytes             int
+	DecodeThreads              int  // Still decoding only; 0 selects defaultDecodeThreads.
 	AllowLocalFiles            bool // Tests only; zero-value production configuration rejects local paths.
 }
 type Options struct {
@@ -32,6 +34,13 @@ type Options struct {
 }
 type Runner struct{ config Config }
 
+const maxDecodeThreads = 16
+
+// defaultDecodeThreads keeps one background still from occupying the host.
+// Without an input-side limit ffmpeg starts one decoder thread per CPU, and each
+// frame thread also holds its own full-resolution reference frames.
+func defaultDecodeThreads(cpus int) int { return min(2, max(1, cpus/2)) }
+
 func New(c Config) (*Runner, error) {
 	if c.ProbeTimeout == 0 {
 		c.ProbeTimeout = 30 * time.Second
@@ -41,6 +50,12 @@ func New(c Config) (*Runner, error) {
 	}
 	if c.MaxOutputBytes == 0 {
 		c.MaxOutputBytes = 8 << 20
+	}
+	if c.DecodeThreads == 0 {
+		c.DecodeThreads = defaultDecodeThreads(runtime.GOMAXPROCS(0)) // Honors container CPU quotas.
+	}
+	if c.DecodeThreads < 1 || c.DecodeThreads > maxDecodeThreads {
+		return nil, ErrInvalid
 	}
 	if !validTimeout(c.ProbeTimeout) || !validTimeout(c.StillTimeout) || c.MaxOutputBytes < 1 || c.MaxOutputBytes > 16<<20 || !validBinary(c.FFprobePath) || !validBinary(c.FFmpegPath) {
 		return nil, ErrInvalid

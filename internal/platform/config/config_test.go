@@ -97,6 +97,25 @@ func TestNativeStillStorageConfiguration(t *testing.T) {
 	}
 }
 
+func TestNativeStillDecodeThreads(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+		valid bool
+	}{
+		{"", 0, true}, {"0", 0, true}, {"1", 1, true}, {"16", 16, true}, {"-1", 0, false}, {"17", 0, false}, {"bad", 0, false},
+	} {
+		env := validEnv()
+		if tc.value != "" {
+			env["NATIVE_STILLS_DECODE_THREADS"] = tc.value
+		}
+		c, e := FromLookup(lookup(env))
+		if (e == nil) != tc.valid || (tc.valid && c.NativeStillsDecodeThreads != tc.want) {
+			t.Fatalf("%q: threads=%d err=%v", tc.value, c.NativeStillsDecodeThreads, e)
+		}
+	}
+}
+
 func TestPluginTaskBudget(t *testing.T) {
 	for _, tc := range []struct {
 		value string

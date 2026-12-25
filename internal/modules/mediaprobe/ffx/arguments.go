@@ -108,6 +108,7 @@ func (r *Runner) arguments(link string, offset time.Duration, o Options, still b
 	if o.Width < 2 || o.Width > 1920 || o.Height < 2 || o.Height > 1080 || o.Quality < 1 || o.Quality > 31 {
 		return s, nil, 0, ErrInvalid
 	}
-	args = append(args, "-nostdin", "-ss", strconv.FormatFloat(offset.Seconds(), 'f', 6, 64), "-i", s.value, "-map", "0:v:0", "-map_metadata", "-1", "-frames:v", "1", "-an", "-sn", "-dn", "-vf", "scale="+strconv.Itoa(o.Width)+":"+strconv.Itoa(o.Height)+":force_original_aspect_ratio=decrease", "-threads", "1", "-c:v", "mjpeg", "-q:v", strconv.Itoa(o.Quality), "-f", "image2pipe", "pipe:1")
+	// Options before -i bind to the decoder; the later -threads 1 only covers mjpeg.
+	args = append(args, "-threads", strconv.Itoa(r.config.DecodeThreads), "-filter_threads", "1", "-nostdin", "-ss", strconv.FormatFloat(offset.Seconds(), 'f', 6, 64), "-i", s.value, "-map", "0:v:0", "-map_metadata", "-1", "-frames:v", "1", "-an", "-sn", "-dn", "-vf", "scale="+strconv.Itoa(o.Width)+":"+strconv.Itoa(o.Height)+":force_original_aspect_ratio=decrease", "-threads", "1", "-c:v", "mjpeg", "-q:v", strconv.Itoa(o.Quality), "-f", "image2pipe", "pipe:1")
 	return s, args, timeout, nil
 }

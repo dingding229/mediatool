@@ -24,6 +24,7 @@ type Config struct {
 	NativeStillsRoot                                         string
 	NativeStillsMaxBytes                                     int64
 	NativeStillsFrameTimeout                                 time.Duration
+	NativeStillsDecodeThreads                                int
 	MemberAddress, MemberPublicURL                           string
 	LogDir                                                   string
 	MaintenanceDir                                           string
@@ -213,6 +214,11 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 	c.NativeStillsMaxBytes, err = strconv.ParseInt(get("NATIVE_STILLS_MAX_BYTES", "2147483648"), 10, 64)
 	if err != nil || c.NativeStillsMaxBytes < 1 || c.NativeStillsMaxBytes > 1<<40 {
 		return c, errors.New("NATIVE_STILLS_MAX_BYTES must be 1..1099511627776")
+	}
+	// 0 lets ffx choose from the CPU count (at most two decoder threads).
+	c.NativeStillsDecodeThreads, err = strconv.Atoi(get("NATIVE_STILLS_DECODE_THREADS", "0"))
+	if err != nil || c.NativeStillsDecodeThreads < 0 || c.NativeStillsDecodeThreads > 16 {
+		return c, errors.New("NATIVE_STILLS_DECODE_THREADS must be 0..16")
 	}
 	c.PluginMaxTasks, err = strconv.Atoi(get("PLUGIN_MAX_TASKS", "256"))
 	if err != nil || c.PluginMaxTasks < 32 || c.PluginMaxTasks > 4096 {
