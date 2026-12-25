@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { APIError } from './client'
 import {
   buildBatchConfirmPlan,
+  canRemoveHistory,
   classifyScanSubmitError,
+  historyAction,
   startLibraryScan,
   type LibraryCandidate,
   type LibraryRecognition,
@@ -124,5 +126,33 @@ describe('Organize batch confirm identity guard (S10)', () => {
     expect(plan.readyItems).toEqual([])
     expect(plan.missingEpisodeIds).toEqual(['a', 'b'])
     expect(plan.blockedReason).toContain('季集')
+  })
+})
+
+describe('Organize history actions', () => {
+  it('offers only operations the backend accepts for the record kind and state', () => {
+    expect(historyAction('output', 'conflict')?.type).toBe('retryOutput')
+    expect(historyAction('file', 'needs_reconcile')?.type).toBe('reconcileFile')
+    expect(historyAction('batch', 'needs_reconcile')?.type).toBe('reconcileBatch')
+    expect(historyAction('cleanup', 'uncertain')?.type).toBe('reconcileCleanup')
+    expect(historyAction('scan', 'paused')?.type).toBe('resumeScan')
+    for (const [kind, state] of [
+      ['output', 'failed'],
+      ['file', 'failed'],
+      ['batch', 'partial'],
+      ['transfer', 'imported'],
+      ['unknown', 'failed'],
+    ] as const) {
+      expect(historyAction(kind, state)).toBeNull()
+    }
+  })
+
+  it('mirrors the removal rules of the backend', () => {
+    expect(canRemoveHistory('scan', 'failed')).toBe(true)
+    expect(canRemoveHistory('batch', 'partial')).toBe(true)
+    expect(canRemoveHistory('transfer', 'imported')).toBe(true)
+    expect(canRemoveHistory('transfer', 'failed')).toBe(false)
+    expect(canRemoveHistory('scan', 'running')).toBe(false)
+    expect(canRemoveHistory('output', 'applied')).toBe(false)
   })
 })

@@ -389,3 +389,41 @@ export async function removeLibraryActivity(items: Array<{ id: string; kind: str
   })
   return unwrap(res)
 }
+
+export type HistoryActionType =
+  | 'retryOutput'
+  | 'reconcileFile'
+  | 'reconcileBatch'
+  | 'reconcileCleanup'
+  | 'resumeStrmRepair'
+  | 'resumeScan'
+  | 'rescan'
+  | 'openUploads'
+
+const HISTORY_ACTIONS: Record<string, { type: HistoryActionType; label: string }> = {
+  // Pending outputs are picked up by the background recovery on their own.
+  'output:conflict': { type: 'retryOutput', label: '重试修复' },
+  'file:needs_reconcile': { type: 'reconcileFile', label: '核对结果' },
+  'batch:needs_reconcile': { type: 'reconcileBatch', label: '核对结果' },
+  'cleanup:uncertain': { type: 'reconcileCleanup', label: '核对结果' },
+  'strmRepair:needs_reconcile': { type: 'resumeStrmRepair', label: '继续修复' },
+  'scan:paused': { type: 'resumeScan', label: '恢复扫描' },
+  'scan:failed': { type: 'rescan', label: '重新扫描' },
+  // Whether an upload may be retried, resumed or restarted is decided there.
+  'transfer:failed': { type: 'openUploads', label: '前往上传任务' },
+  'transfer:paused': { type: 'openUploads', label: '前往上传任务' },
+  'transfer:uncertain': { type: 'openUploads', label: '前往上传任务' },
+  'transfer:needs_output_reconciliation': { type: 'openUploads', label: '前往上传任务' },
+}
+
+/** The one operation that can move this history record forward, or null. */
+export function historyAction(kind: string, state: string): { type: HistoryActionType; label: string } | null {
+  return HISTORY_ACTIONS[`${kind}:${state}`] ?? null
+}
+
+/** Same rule as Engine.HideHistory: only ended file/batch/scan/transfer records can be removed. */
+export function canRemoveHistory(kind: string, state: string): boolean {
+  if (kind === 'transfer') return state === 'imported' || state === 'cancelled'
+  if (kind !== 'file' && kind !== 'batch' && kind !== 'scan') return false
+  return ['succeeded', 'cancelled', 'expired', 'partial', 'failed'].includes(state)
+}

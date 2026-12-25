@@ -22,13 +22,17 @@ import {
 import { previewAssetIdentity, updateAssetIdentity, type AssetIdentityInput } from '@/api/library'
 import { searchTmdbMedia, type MetadataItem } from '@/api/search'
 import { APIError } from '@/api/client'
+import { reconcileDownloadCleanup } from '@/api/downloads'
+import { getStrmRepair, reconcileFileBatch, reconcileFileOperation, retryStrmRepair } from '@/api/files'
 import {
   batchConfirmCandidates,
   buildBatchConfirmPlan,
+  canRemoveHistory,
   classifyScanSubmitError,
   confirmCandidate,
   controlLibraryScan,
   formatWatchState,
+  historyAction,
   listCandidates,
   listLibraryActivity,
   listLibraryScans,
@@ -44,7 +48,9 @@ import {
   saveScanSchedule,
   scheduleUpdateInput,
   startLibraryScan,
+  type HistoryActionType,
   type LibraryCandidate,
+  type LibraryHistoryEntry,
   type LibraryRecognition,
   type MediaAssetRow,
   type ScanScheduleInput,
@@ -89,8 +95,9 @@ function formatOrganizeState(state: string): string {
     case 'needs_confirmation':
       return '待确认'
     case 'needs_output_reconciliation':
-    case 'needs_reconcile':
       return '待核对输出'
+    case 'needs_reconcile':
+      return '结果待核对'
     case 'confirmed':
       return '已确认'
     case 'artifacts_pending':
@@ -118,6 +125,14 @@ function formatOrganizeState(state: string): string {
       return '已取消'
     case 'uncertain':
       return '状态待核对'
+    case 'applied':
+      return '已写入'
+    case 'conflict':
+      return '文件冲突'
+    case 'partial':
+      return '部分完成'
+    case 'expired':
+      return '已过期'
     default:
       return state || '待处理'
   }
@@ -411,14 +426,44 @@ export function OrganizePage() {
     },
   })
 
-  const retryRepairMutation = useMutation({
-    mutationFn: (id: string) => retryArtifactRepair(id),
-    onSuccess: () => {
+  const historyActionMutation = useMutation({
+    mutationFn: async ({ type, item }: { type: HistoryActionType; item: LibraryHistoryEntry }): Promise<string> => {
+      switch (type) {
+        case 'retryOutput':
+          await retryArtifactRepair(item.id)
+          return '输出文件已修复'
+        case 'reconcileFile':
+          await reconcileFileOperation(item.id)
+          return '已核对文件操作结果'
+        case 'reconcileBatch':
+          await reconcileFileBatch(item.id)
+          return '已核对批量操作结果'
+        case 'reconcileCleanup':
+          await reconcileDownloadCleanup(item.id)
+          return '已核对清理结果'
+        case 'resumeStrmRepair': {
+          const batch = await getStrmRepair(item.id)
+          await retryStrmRepair(item.id, batch.digest)
+          return '已继续 STRM 修复'
+        }
+        case 'resumeScan':
+          await controlLibraryScan(item.id, 'resume')
+          return '已恢复扫描'
+        case 'rescan':
+          await startLibraryScan(item.source)
+          return '已重新发起扫描，可在「目录扫描」查看进度'
+        case 'openUploads':
+          await navigate({ to: '/downloads', search: { tab: 'uploads' } as never })
+          return ''
+      }
+    },
+    onSuccess: (message) => {
+      if (!message) return
       invalidateAll()
-      toast.success('已重新排队资料修复任务')
+      toast.success(message)
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : '重试资料修复失败')
+      toast.error(err instanceof Error ? err.message : '操作失败')
     },
   })
 
@@ -769,41 +814,56 @@ export function OrganizePage() {
                 <EmptyState icon={History} title="暂无入库历史记录" description="整理、上传或入库完成后的操作轨迹会记录于此。" />
               ) : (
                 <div className="divide-y divide-border rounded-xl border border-border">
-                  {historyItems.map((h) => (
-                    <div key={h.id} className="space-y-1 px-4 py-3 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium text-foreground">{h.media?.title || h.destination || h.id}</span>
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant={h.state === 'succeeded' ? 'success' : h.state === 'failed' ? 'destructive' : 'secondary'}>
-                            {formatOrganizeState(h.state)}
-                          </Badge>
-                          {h.state === 'failed' && (
-                            <AsyncActionButton
-                              size="sm"
-                              variant="outline"
-                              pending={retryRepairMutation.isPending && retryRepairMutation.variables === h.id}
-                              onClick={() => retryRepairMutation.mutate(h.id)}
+                  {historyItems.map((h) => {
+                    const action = historyAction(h.kind, h.state)
+                    return (
+                      <div key={`${h.kind}:${h.id}`} data-testid="history-row" className="space-y-1 px-4 py-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium text-foreground">{h.media?.title || h.destination || h.id}</span>
+                          <div className="flex items-center gap-1.5">
+                            <Badge
+                              variant={
+                                h.state === 'succeeded' || h.state === 'applied' || h.state === 'imported'
+                                  ? 'success'
+                                  : h.state === 'failed' || h.state === 'conflict'
+                                    ? 'destructive'
+                                    : 'secondary'
+                              }
                             >
-                              <RotateCcw className="h-3 w-3" />
-                              重试修复
-                            </AsyncActionButton>
-                          )}
-                          <AsyncActionButton
-                            size="sm"
-                            variant="ghost"
-                            className="text-rose-600 dark:text-rose-400"
-                            pending={removeHistoryMutation.isPending && removeHistoryMutation.variables?.id === h.id}
-                            onClick={() => removeHistoryMutation.mutate({ id: h.id, kind: h.kind, updatedAt: h.updatedAt || '' })}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            移除
-                          </AsyncActionButton>
+                              {formatOrganizeState(h.state)}
+                            </Badge>
+                            {action && (
+                              <AsyncActionButton
+                                size="sm"
+                                variant="outline"
+                                pending={
+                                  historyActionMutation.isPending && historyActionMutation.variables?.item.id === h.id
+                                }
+                                onClick={() => historyActionMutation.mutate({ type: action.type, item: h })}
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                {action.label}
+                              </AsyncActionButton>
+                            )}
+                            {canRemoveHistory(h.kind, h.state) && (
+                              <AsyncActionButton
+                                size="sm"
+                                variant="ghost"
+                                className="text-rose-600 dark:text-rose-400"
+                                pending={removeHistoryMutation.isPending && removeHistoryMutation.variables?.id === h.id}
+                                onClick={() => removeHistoryMutation.mutate({ id: h.id, kind: h.kind, updatedAt: h.updatedAt || '' })}
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                移除
+                              </AsyncActionButton>
+                            )}
+                          </div>
                         </div>
+                        <div className="font-mono text-[11px] text-muted-foreground break-all">{h.destination || h.source}</div>
+                        {h.message && <div className="text-muted-foreground">{h.message}</div>}
                       </div>
-                      <div className="font-mono text-[11px] text-muted-foreground break-all">{h.destination || h.source}</div>
-                      {h.message && <div className="text-muted-foreground">{h.message}</div>}
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
               {historyTotal > PAGE_SIZE && (

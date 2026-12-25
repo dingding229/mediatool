@@ -294,3 +294,70 @@ describe('OrganizePage 定时扫描计划', () => {
     expect(sent('POST', path)[1]!.body).toMatchObject({ id: 'sch-1', revision: 5, cron: '*/30 * * * *' })
   })
 })
+
+describe('OrganizePage 历史记录操作', () => {
+  const entry = (kind: string, state: string, extra: Record<string, unknown> = {}) => ({
+    id: `${kind}-1`,
+    kind,
+    state,
+    source: `/115/${kind}`,
+    destination: '',
+    message: '',
+    media: { title: '' },
+    updatedAt: '2026-12-25T00:00:00Z',
+    createdAt: '2026-12-25T00:00:00Z',
+    ...extra,
+  })
+  const show = async (item: Record<string, unknown>) => {
+    handlers['GET /api/v1/library/activity'] = () => ({ data: { ...emptyPage, items: [item], total: 1 } })
+    renderPage({ tab: 'history' })
+    await screen.findByText('共 1 条记录')
+  }
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+
+  it('输出冲突可以重试修复', async () => {
+    await show(entry('output', 'conflict'))
+    expect(screen.getByText('文件冲突')).toBeInTheDocument()
+    click('重试修复')
+    await waitFor(() => expect(sent('POST', '/api/v1/library/artifact-repairs/output-1/retry')).toHaveLength(1))
+  })
+
+  it('失败的扫描不再误用资料修复接口，而是重新扫描该目录', async () => {
+    await show(entry('scan', 'failed'))
+    expect(screen.queryByRole('button', { name: '重试修复' })).not.toBeInTheDocument()
+    handlers['POST /api/v1/library/scans'] = () => ({ status: 202, data: { id: 'scan-2' } })
+    click('重新扫描')
+    await waitFor(() => expect(sent('POST', '/api/v1/library/scans')[0]?.body).toEqual({ root: '/115/scan' }))
+  })
+
+  it('STRM 修复中断时用批次摘要继续修复', async () => {
+    await show(entry('strmRepair', 'needs_reconcile'))
+    handlers['GET /api/v1/strm/repairs/strmRepair-1'] = () => ({ data: { id: 'strmRepair-1', digest: 'dig' } })
+    click('继续修复')
+    await waitFor(() =>
+      expect(sent('POST', '/api/v1/strm/repairs/strmRepair-1/retry')[0]?.body).toEqual({ confirm: true, digest: 'dig' }),
+    )
+  })
+
+  it('上传失败跳转到上传任务处理', async () => {
+    await show(entry('transfer', 'failed'))
+    click('前往上传任务')
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith(expect.objectContaining({ to: '/downloads', search: { tab: 'uploads' } })),
+    )
+    expect(screen.queryByRole('button', { name: '移除' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['output', 'applied'],
+    ['output', 'pending'],
+    ['scan', 'running'],
+    ['cleanup', 'succeeded'],
+    ['strmRepair', 'succeeded'],
+  ])('%s/%s 没有可用操作时不显示按钮', async (kind, state) => {
+    await show(entry(kind, state))
+    for (const name of [/重试/, /修复/, /扫描$/, /核对/, /前往/, '移除']) {
+      expect(within(screen.getByTestId('history-row')).queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+  })
+})
