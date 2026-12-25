@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: {fetch-depth: 0}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with: {go-version: '1.26.11', cache: true}
+        with: {go-version: '1.26.12', cache: true}
       - name: Check Go module graph is tidy
         run: go mod tidy -diff
       - name: Scan Go source for reachable vulnerabilities
@@ -159,7 +159,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: {fetch-depth: 0}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with: {go-version: '1.26.11', cache: true}
+        with: {go-version: '1.26.12', cache: true}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with: {node-version: '22', cache: npm, cache-dependency-path: web/package-lock.json}
       - name: Resolve Git build metadata
@@ -246,7 +246,7 @@ jobs:
           test -n "$HUB_USERNAME" && test -n "$HUB_TOKEN" && test -n "$HUB_REPOSITORY" || { echo 'Configure Docker Hub Actions variables and secret first.'; exit 1; }
           [[ "$HUB_REPOSITORY" =~ ^[a-z0-9_-]+/[a-z0-9_-]+$ ]] || exit 1
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with: {go-version: '1.26.11', cache: true}
+        with: {go-version: '1.26.12', cache: true}
       - name: Resolve Git build metadata
         id: meta
         run: go run ./cmd/media-tool-dev build-meta github >> "$GITHUB_OUTPUT"
