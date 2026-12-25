@@ -113,3 +113,45 @@ func TestStderrEvidenceNeverPersistsEnvironmentSecrets(t *testing.T) {
 		}
 	}
 }
+
+// Operators may cap the app container; an online update must recreate it with
+// the same limits and refuse a request that changes them.
+func TestResourceLimitsSurviveUpdate(t *testing.T) {
+	d := testDocker()
+	d.self.Config["Hostname"] = d.self.ID[:12]
+	d.self.NetworkSettings.Networks = map[string]json.RawMessage{"owned_default": json.RawMessage(`{"Aliases":["app","owned-app-1"],"IPAMConfig":null}`)}
+	limits := map[string]float64{"NanoCpus": 2e9, "Memory": 2 << 30, "MemorySwap": 4 << 30}
+	for k, v := range limits {
+		d.self.HostConfig[k] = v
+	}
+	d.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		id := d.self.Image
+		if strings.Contains(r.URL.Path, d.target) {
+			id = "sha256:fixture"
+		}
+		body, _ := json.Marshal(map[string]any{"Id": id, "Config": map[string]any{}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body))), Header: make(http.Header)}, nil
+	})}
+	body, e := d.appCreate(context.Background())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = d.preflightCreate(body); e != nil {
+		t.Fatal(e, string(body))
+	}
+	for k, want := range limits {
+		var c map[string]any
+		if e := json.Unmarshal(body, &c); e != nil {
+			t.Fatal(e)
+		}
+		h := c["HostConfig"].(map[string]any)
+		if h[k] != want {
+			t.Fatalf("%s=%v want %v", k, h[k], want)
+		}
+		h[k] = want / 2
+		changed, _ := json.Marshal(c)
+		if e := d.preflightCreate(changed); e == nil {
+			t.Fatalf("changed %s accepted", k)
+		}
+	}
+}
