@@ -189,3 +189,33 @@ describe('OrganizePage 候选确认季集', () => {
     expect(within(dialog).getByLabelText(/集数/)).toHaveValue('')
   })
 })
+
+describe('OrganizePage 待确认列表', () => {
+  const row = (id: string, state: string) => ({ id, name: `${id}.mkv`, path: `/115/${id}.mkv`, size: 1, state, revision: 1 })
+  // Mirrors the server: without a state every candidate is returned.
+  const all = [row('todo', 'pending'), row('redo', 'needs_output_reconciliation'), row('done', 'confirmed')]
+  const serve = (rows: () => typeof all, pageSize = 25) => {
+    handlers['GET /api/v1/library/candidates'] = ({ query }) => {
+      const matched = rows().filter((r) => query.get('state') !== 'needs_confirmation' || r.state !== 'confirmed')
+      const page = Number(query.get('page'))
+      return { data: { items: matched.slice((page - 1) * pageSize, page * pageSize), total: matched.length, page, pageSize } }
+    }
+  }
+
+  it('只列出仍需确认的候选，数量与列表一致', async () => {
+    serve(() => all)
+    renderPage({ tab: 'candidates' })
+    expect(await screen.findByText('todo.mkv')).toBeInTheDocument()
+    expect(screen.getByText('redo.mkv')).toBeInTheDocument()
+    expect(screen.queryByText('done.mkv')).not.toBeInTheDocument()
+    expect(screen.getByText('共 2 条候选等待确认或修正身份')).toBeInTheDocument()
+  })
+
+  it('当前页处理完后回到仍有内容的最后一页', async () => {
+    serve(() => all)
+    renderPage({ tab: 'candidates', page: 3 })
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith(expect.objectContaining({ search: { tab: 'candidates', page: 1 } })),
+    )
+  })
+})

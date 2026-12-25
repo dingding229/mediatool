@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import {
@@ -159,8 +159,11 @@ export function OrganizePage() {
   const [historyQueryText, setHistoryQueryText] = useState('')
 
   const candidatesQuery = useQuery({
-    queryKey: queryKeys.organize.candidates(tab === 'candidates' ? page : 1),
-    queryFn: () => listCandidates({ page: tab === 'candidates' ? page : 1, pageSize: PAGE_SIZE }),
+    // The server treats this state as "everything still needing the user" (pending,
+    // needs_confirmation, needs_output_reconciliation), same as the dashboard count.
+    queryKey: queryKeys.organize.candidates(tab === 'candidates' ? page : 1, 'needs_confirmation'),
+    queryFn: () =>
+      listCandidates({ page: tab === 'candidates' ? page : 1, pageSize: PAGE_SIZE, state: 'needs_confirmation' }),
   })
 
   const assetsQuery = useQuery({
@@ -422,6 +425,14 @@ export function OrganizePage() {
     })
   }
 
+  // Confirmed candidates leave the list, so the current page can become empty.
+  const candidateLastPage = Math.max(1, Math.ceil(candidatesTotal / PAGE_SIZE))
+  const candidatePageGone =
+    tab === 'candidates' && candidatesQuery.isSuccess && !candidatesQuery.isFetching && page > candidateLastPage
+  useEffect(() => {
+    if (candidatePageGone) setPage('candidates', candidateLastPage)
+  }, [candidatePageGone, candidateLastPage])
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -466,7 +477,7 @@ export function OrganizePage() {
                 <CardTitle>待确认媒体候选</CardTitle>
                 <CardDescription className="mt-1 tabular-nums">共 {candidatesTotal} 条候选等待确认或修正身份</CardDescription>
               </div>
-              {selectedCandidateIds.length > 0 && (
+              {selectedCandidates.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
@@ -474,13 +485,13 @@ export function OrganizePage() {
                     title={batchPlan.blockedReason || '使用已识别的真实 TMDB 身份批量确认入库'}
                     onClick={() => setBatchConfirmOpen(true)}
                   >
-                    批量确认入库（{selectedCandidateIds.length}）
+                    批量确认入库（{selectedCandidates.length}）
                   </Button>
                 </div>
               )}
             </CardHeader>
             <CardContent className="space-y-3">
-              {selectedCandidateIds.length > 0 && batchPlan.blockedReason && (
+              {selectedCandidates.length > 0 && batchPlan.blockedReason && (
                 <div
                   role="alert"
                   data-testid="batch-confirm-blocked-reason"
@@ -1210,7 +1221,7 @@ export function OrganizePage() {
         open={batchConfirmOpen}
         onOpenChange={setBatchConfirmOpen}
         title="确认批量入库？"
-        description={`将按已识别结果批量确认 ${selectedCandidateIds.length} 个媒体候选入库。`}
+        description={`将按已识别结果批量确认 ${selectedCandidates.length} 个媒体候选入库。`}
         confirmLabel="确认批量入库"
         pending={batchConfirmMutation.isPending}
         onConfirm={() => batchConfirmMutation.mutate()}
